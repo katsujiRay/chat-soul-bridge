@@ -398,7 +398,7 @@ function createOpenAICompatibleClient({
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(fnTools.length > 0 ? { tools: fnTools } : {}),
       };
-      const res = await fetch(endpoint, {
+      let res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -408,7 +408,33 @@ function createOpenAICompatibleClient({
         signal: AbortSignal.timeout(60000),
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        const errText = (await res.text()).slice(0, 300);
+        // 兼容纯文本 OpenAI 协议模型：若附带 image_url 触发 400/422 不支持多模态，自动剥离图片块重试一次
+        const hasImgBlock = working.some(
+          (m) => Array.isArray(m.content) && m.content.some((p) => p?.type === 'image_url')
+        );
+        if (hasImgBlock && (res.status === 400 || res.status === 422) && /image|vision|multimodal|unknown variant/i.test(errText)) {
+          for (const m of working) {
+            if (Array.isArray(m.content) && m.content.some((p) => p?.type === 'image_url')) {
+              const txt = m.content.filter((p) => p?.type === 'text').map((p) => p.text).join('\n');
+              m.content = txt ? `${txt}\n（当前模型不支持直接看图，已略过图片数据）` : '（当前模型不支持直接看图）';
+            }
+          }
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({ ...body, messages: working }),
+            signal: AbortSignal.timeout(60000),
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+          }
+        } else {
+          throw new Error(`HTTP ${res.status}: ${errText}`);
+        }
       }
       const data = await res.json();
       const msg = data?.choices?.[0]?.message;

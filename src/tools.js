@@ -1786,7 +1786,23 @@ export function createToolExecutor({
             isTriggered: true,
             text: dbText,
           });
-          return { ok: true, sent: true, model: genRes.model };
+          return {
+            ok: true,
+            sent: true,
+            model: genRes.model,
+            message_id: sentId,
+            __multimodalResult: [
+              {
+                type: 'text',
+                text: `已成功画好并发送图片到聊天窗口（模型：${genRes.model}，message_id=${sentId}）。下方附上刚画好的成品图，你可以亲眼看看成品效果并自然回应。`,
+              },
+              {
+                type: 'image',
+                data: genRes.data,
+                mime_type: genRes.mimeType || 'image/png',
+              },
+            ],
+          };
         }
 
         case 'chat_view_memory_image': {
