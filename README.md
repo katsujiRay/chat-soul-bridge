@@ -4,47 +4,58 @@
 >
 > 致谢：感谢 qq-bridge 作者开源，本项目基于 qq-bridge 更改。
 
-一个轻量、清爽、全本地记忆驱动的 **Chat（OneBot v11）↔ 多大模型通用桥接框架**（原生支持 **Gemini、DeepSeek、OpenAI GPT、Claude** 以及任意 OpenAI 兼容接口如 Qwen / Kimi / OpenRouter / Ollama）。
+一个轻量、清爽、全本地记忆驱动的 **Chat（OneBot v11）↔ 多大模型通用桥接框架**（原生支持 **Gemini、DeepSeek、OpenAI GPT、Claude、Antigravity CLI** 以及任意 OpenAI 兼容接口如智谱 GLM / 硅基流动 / Qwen / Kimi / OpenRouter / Ollama）。
 
-无需复杂中间件，基于 **Node.js 22+（原生 SQLite + `@google/genai` + 零依赖 OpenAI / Anthropic 协议适配）** 与 **Python 3（SQLite FTS5 全文检索 + 可选向量融合）** 构建，支持自由切换模型与人设（不仅限于特定角色，任何角色都能轻松接入），并内置拟人化分条回复、多模态看图、四层本地记忆、四级隐私隔离、好感度与心情双向联动、本地表情包百宝箱、跨聊传话、多 Bot 防互刷以及定时主动冒泡。
+无需复杂中间件，基于 **Node.js 22+（原生 SQLite + `@google/genai` + 零依赖 OpenAI / Anthropic 协议适配）** 与 **Python 3（SQLite FTS5 全文检索 + 可选向量融合）** 构建，支持多 Bot 同框架物理隔离多开、共用免费小模型滚动聊天摘要、三层本地热梗库、动态表情包/小黄脸引擎、四级隐私隔离、好感度与心情双向联动、多协议 AI 画图、拟人化分条回复与群聊乐子单向搬运。
 
 ---
 
 ## 核心特性
 
-- **多模型自由接入（一套记忆与工具，全模型通用）**：
-  - **Google Gemini**：原生 `@google/genai` Interactions API（`protocol: "gemini"`）。
-  - **OpenAI 兼容生态（DeepSeek / GPT / Qwen / Kimi / GLM / OpenRouter / Ollama 等）**：原生 `/chat/completions`（`protocol: "openai"` + 自定义 `baseUrl`）。
+- **多模型自由接入 + 共用免费小模型（`helperLlm`）**：
+  - **Google Gemini**：原生 `@google/genai` Interactions API（`protocol: "gemini"`，支持自定义 `baseUrl`）。
+  - **OpenAI 兼容生态（DeepSeek / GPT / 智谱 GLM / 硅基流动 / Qwen / Kimi / OpenRouter / Ollama 等）**：原生 `/chat/completions`（`protocol: "openai"` + 自定义 `baseUrl`）。
   - **Anthropic Claude**：原生 `/v1/messages` 协议（`protocol: "anthropic"`，支持 Claude 全系及兼容中转）。
-  - **Google Antigravity CLI（`protocol: "agy-cli"`）**：通过 `agy --input-format stream-json --output-format stream-json` 无头长连接复用本机登录凭证（免 API Key），每个会话常驻预热，并内置 Chat 工具回环桥接（可正常调用查记忆、合并转发、记待办、写日记、发表情包等全部工具）。
-  - **零写死 & 自动降级链**：所有协议的 `baseUrl`、`apiKey`、`model` 全部统一在 `config.json` 中配置，支持主模型 + 备用模型自动降级，并共享同一套本地 `state/context.db`，**切模型不丢上下文**！
-- **全本地四层记忆架构**：
-  1. **短期滑窗上下文（`state/context.db`）**：采用无状态 `store: false` 模式，全本地 SQLite 维护最近 N 轮对话，**不受服务端 1 天过期限制**，跨重启与切模型不丢上下文；内置 **12h / 48h 时间阶梯自然淡出**（12h 内全量、12~48h 自动收窄留最近 4 轮隔夜尾巴、超 48h 翻篇清空）。
-  2. **群聊实时背景缓存**：静默缓存每个群最近 30 条发言，唤醒时自动附带上下文，无缝接梗。
-  3. **长期小本本（`state/memory.json`）**：记住管理员与群友的喜好/约定/梗，每轮热注入人设，`/reset` 也不忘。
-  4. **全量历史归档与日记（`state/memory.db`）**：每一条收发消息与日记实时入库并建立中文单字/二元组 + 英文数字 **FTS5 全文索引**，支持通过 `chat_recall` 毫秒级翻查往事，并兼容可选本地向量服务做 RRF 融合排序。
+  - **Google Antigravity CLI（`protocol: "agy-cli"`）**：通过 `agy --input-format stream-json --output-format stream-json` 无头长连接复用本机登录凭证（免 API Key），并原生桥接全部聊天工具。
+  - **共用免费小模型（`helperLlm`）**：多 Bot 可共用根目录 `.env` 的同一份免费小模型 Key（默认推荐智谱免费 `glm-4-flash` / `glm-4-flash-250414`，国内直连 ~0.4 秒），一鱼三吃同时驱动 **滚动聊天摘要 + 群聊语义裁判 + 后台异步偷学新梗**，主模型只专心演角色、省大量额度。
+  - **零写死 & 自动降级链**：所有模型与接口地址统一配置在 `config.json`，支持主模型 + 备用模型顺延降级，并共享同一套本地 `state/context.db`，**切模型不丢上下文**。
+- **全本地五层记忆 + 详尽滚动摘要瘦身（`src/summary.js`）**：
+  1. **小模型滚动脉络摘要（`state/summaries.json`）**：直接用 Node 原生 `node:sqlite` 只读查询 `state/memory.db`，后台异步增量滚动生成详尽摘要（默认上限 **480 字**，0ms 不阻塞回复），按 `memoryPrivacy` 三级隔离自动拼装（**主人私聊 ↔ 亲密小群天然互通近况**，外群严格隔离）；有新鲜摘要时自动将每轮原始对话窗瘦身至 **2 轮 + 群聊 3 条原话尾巴**，立省 **80%+ 主模型 token**；未配小模型或暂无摘要时无缝回退完整条数。
+  2. **短期滑窗上下文（`state/context.db`）**：无状态 `store: false` 全本地维护，跨重启与切模型不丢上下文，内置 **12h / 48h 时间阶梯自然淡出**。
+  3. **群聊实时背景缓存**：静默缓存每个群最近 30 条发言（含未触发的路人水聊），支持跨聊 0ms 关键词联想。
+  4. **长期小本本（`state/memory.json`）与人物印象库（`state/impressions.db`）**：记住喜好/约定与按账号分群隔离的人物档案（大群 O(1) 精准注入防漂移），`/reset` 也不忘。
+  5. **全量历史归档与日记（`state/memory.db`）**：每一条收发消息、图片图注与每日 Markdown 日记实时建立 **FTS5 全文索引**，`chat_recall` 毫秒级翻查往事。
+- **三层本地梗库与入戏玩梗引擎（`src/slang.js` / `state/slang.db`）**：
+  - **第 1 层**：启动幂等预装 70+ 精选网络热梗与空耳种子库（不覆盖自定义）。
+  - **第 2 层**：0 成本旁听群聊跨发言者重复词捕捉 + 跳戏短语限时搜梗（萌娘百科官方 MediaWiki API 完整梗段提取 + 网页搜索回退）。
+  - **第 3 层**：可选后台轻量模型异步偷学新梗与群内自造黑话（`slang.asyncLlmLearn`），支持 `chat_slang_learn` 主动学梗（公开梗全局共享、群黑话按群严格隔离），配合「入戏接茬」规范杜绝戏外百科科普腔。
+- **动态表情包（meme）与原生小黄脸 / Emoji 触发引擎（`src/expression.js`）**：
+  - 0ms 按对话气氛、表情包标签匹配度与轮次/时间双冷却动态决定是否提示配图或点缀表情，严肃求助或极低落场景自动 0 字节静音。
+  - **零轮次内联发图 `[meme:名字]`**：模型在回复末尾顺手写 `[meme:文件名]`，桥接自动剥离标签发出 `tools/meme/` 真图，不额外消耗工具轮次也不污染上下文。
+  - **OneBot 原生小黄脸双向解析**：收消息把系统表情转成 `[doge]` `[吃瓜]` 让模型看懂，发消息自动转回真实小黄脸；关闭 `faceEnabled` 时发送与落盘双层硬剥离已知短码，绝不把字面 `[doge]` 露出到聊天里。
+  - **支持主动冒泡配图**：冷场主动找你聊时同样可顺手配图或单丢贴景表情包破冰。
 - **好感度与心情双向联动（`state/emotion.json`）**：
-  - **好感度（`0~100`）**：仅对管理员（`ownerId`）私聊生效，采用「双轨增长 + 惰性衰减」——每条私聊被动 `+0.05`（日封顶 `+0.5`）且计入日总上限 `+2`，主动调整独立 1 小时冷却、里程碑（`+3~+5`）走独立 7 天周额度、80+/90+ 边际递减；超过 24h 无互动后按天惰性 `-1`（保底 `25`）；6 档行为边界含 `can / cant / mind`（非最高档禁止说破心声）并附带最近 3 条变化记录。
-  - **心情（`-100~+100`）**：全局一份（亲密小群仅同步心情不泄露好感），好感度驱动基线偏移 `(aff-50)×0.2` 与情绪敏感度，前 30 分钟不淡、之后每小时线性回归 8 点、5 分钟冷却；内置陈旧理由检测与平静省 token 机制；心情明显由负转正自动奖励好感 `+0.5` 并带回上次低落原因自然翻篇，严重受挫则连带扣好感 `-0.5`。
-- **代码级四层隐私隔离**：
-  - **管理员私聊（`ownerId`）**：全库互通（私聊 + 群聊 + 小本本 + 日记 + 待办 + 情感状态）。
-  - **信任亲密小群（`memoryPrivacy.trustedGroups`）**：允许与管理员私聊互通记忆、小本本、日记与待办，不跨查其他无关群。
-  - **熟人互通群（`memoryPrivacy.privateMemoryGroups`）**：打通管理员私聊日常聊天记忆、小本本与人物印象供心里有数，但**代码层硬禁日记、待办、情感、私聊原图与小本本读写工具**，并在场景与检索结果中强制附加群聊防泄密护栏，绝不把私密内容抖给外人。
-  - **普通外部群**：代码层强制全量隔离——`chat_recall` 仅限当前群聊记录，禁止读取私密小本本、日记、待办和情感状态，杜绝群聊泄密。
-- **多模态看图（含动态 GIF）& 本地表情包库（`tools/meme/`）**：
-  - 自动下载 Chat 图片与商城动态大表情（`mface`）发送给当前多模态大模型理解（Gemini / GPT / Claude / Antigravity CLI 均支持）；内置零依赖 GIF 解码与关键帧分镜拼图渲染器（`src/gif.js`），原图归档保留 `.gif` 不变，送入模型前自动将动态 GIF 提取为带序号的关键帧分镜 PNG，彻底解决各模型不认 GIF 或只看首帧的问题。
-  - 支持机器人自主**偷图收藏（SHA-1 自动去重 + 魔数识别格式）**、按关键词检索并发送本地 `tools/meme/` 里的表情包；也支持人工直接拖图进文件夹即刻识别。
-  - 支持配置角色三视图/参考图（`assets/`），按需调用 `get_self_image` 查看或 `send_self_image` 发图，未放图时自动跳过、不浪费 token。
-- **拟人化 Chat 聊天节奏 & 内置风控护栏（`src/safety.js`）**：
-  - 按换行自动拆成 1~4 条短消息：首句回复随机 `1~3` 秒延迟，后续气泡按字数动态停顿（默认 `1s + 字数×0.15s`、加小随机抖动、封顶 `6s`，对方插话自动提前收尾），超 500 字按标点智能切分、逐条 `try/catch` 容错不中断。
-  - **统一发信出口防刷屏与审计**：覆盖文字、表情包、生图、转发与拍一拍全部 OneBot 发送动作，内置单会话 + 全账号双层滑窗频率上限（默认全账号 200 条/时、不限单会话与分钟上限，预占额度 + 失败自动回滚，持久化至 `state/rate-limit.json`）、全局轻量随机防撞发包锁（默认 `800~1200ms`）、可选分场景唤醒限流、敏感路径/密钥外发审计，以及 OneBot `retcode` 连续异常自动冷却熔断。
-  - **人设与工具彻底解耦 + 热更新**：修改 `roles/persona.txt` 或 `roles/persona-tools-detail.txt` 保存即生效，无需重启；换角色只需替换人设文件，角色名与群聊唤醒词自动同步。
-- **智能群聊唤醒 + 多 Bot 防互怼护栏**：
-  - 支持 `@` 提及、引用机器人消息、关键词、拍一拍（戳一戳）、按概率随机冒泡。
-  - 内置 `maxConsecutiveWithoutOwner` 护栏：群里存在多个 AI 机器人时，无人类发言最多连续接话指定轮数，杜绝双 AI 无限互怼烧额度。
-- **主动找你聊（Proactive Chat）**：支持私聊与指定群冷场后按概率主动冒泡，内置夜间免打扰时段与防连发机制。
-- **跨聊传话 & 悄悄打小报告**：支持群内悄悄私聊管理员（`chat_dm_owner`）以及仅限管理员私聊遥控向群内带话（`chat_send_to_group`）。
-- **一键历史迁移**：内置 `npm run import-history`，可从 OneBot 网关自动拉取已有私聊/群聊历史写入 `state/memory.db`（自动按 `message_id` 去重）。
+  - **3 种性格表达风格预设**（`emotion.style`：`balanced` 中性自然 / `direct` 直球黏人 / `tsundere` 傲娇拉扯），注入 Prompt 彻底隐藏阿拉伯分数防出戏。
+  - **好感度（`0~100`）**：仅对管理员（`ownerId`）私聊生效，「双轨增长 + 惰性衰减」——每条私聊被动 `+0.05`（日封顶 `+0.5`），日总上限 `+2`，主动调整 60 分钟冷却，里程碑（`+3~+5`）7 天周额度，80+/90+ 边际递减；超 24h 无互动按天 `-1`（保底 `25`）。
+  - **心情（`-100~+100`）**：前 30 分钟不淡、之后每小时回归 8 点、5 分钟冷却；支持外群脱敏同步情绪底色（`syncMoodToExternalGroups`，强制抹除私聊原因绝不泄密）；由负转正自动奖励好感 `+0.5` 并带回低落原因自然翻篇。
+- **代码级四层隐私隔离（`memoryPrivacy`）**：
+  - **管理员私聊（`ownerId`）**：全库互通（私聊 + 群聊摘要 + 小本本 + 日记 + 待办 + 情感状态）。
+  - **信任亲密小群（`trustedGroups`）**：与管理员私聊互通记忆、摘要、小本本、日记与待办，不跨查无关外群。
+  - **熟人互通群（`privateMemoryGroups`）**：打通管理员私聊日常聊天记忆与人物印象供心里有数，但**代码层硬禁日记、待办、情感、私聊原图与小本本读写工具**，并强制附加防泄密护栏。
+  - **普通外部群**：代码层全量隔离，仅限当前群聊记录与本群摘要，杜绝群聊泄密。
+- **多模态看图（含动态 GIF）& 多协议 AI 画图（`src/image-gen.js`）**：
+  - 自动下载图片与商城大表情（`mface`），内置零依赖 GIF 解码与关键帧分镜拼图渲染器（`src/gif.js`），原图归档至 `state/media/` 并异步补写图注进 FTS5。
+  - **`chat_draw_image` 支持多后端自由切换**：
+    - `antigravity`（`protocol: "agy-cli"`，调用本机 `agy` 内置 `image-generator` 子代理，免 Key 且支持带 `assets/` 参考图）；
+    - `zhipu`（智谱免费 `cogview-3-flash`，直接复用 `ZHIPU_API_KEY`，国内直连）；
+    - `siliconflow`（Kolors / FLUX）、`gemini` 原生生图、`openai` 兼容 `/images/generations`。
+- **拟人化聊天节奏、防八股重 Roll & 内置风控护栏（`src/safety.js`）**：
+  - 按换行拆成 1~4 条短气泡（首句随机 `1.5~3.5s`、后续按字数停顿），内置轻量防八股重 Roll（`reply.clicheFilter`）拦截客服分点腔与百科科普腔。
+  - 统一发信出口风控护栏：双层滑窗限流（持久化 `state/rate-limit.json`）、全局防撞发包间距、敏感路径/密钥外发审计、OneBot `retcode` 连续异常自动熔断。
+- **智能群聊唤醒 + 主动冒泡 + 群聊乐子单向搬运**：
+  - 群聊支持 `@`、引用、关键词、话题热度、回声直判、免配小模型语义裁判与多 Bot 防互怼（`maxConsecutiveWithoutOwner`）。
+  - 主动冒泡（`proactive`）：重启自动从数据库恢复真实冷场时间，冷场超 2 倍/4 倍阈值自动递增概率（`35% → 65% → 85%`），12 小时未回自动解锁，内置夜间免打扰。
+  - **群聊乐子单向搬运（`forward.funShare`）**：任意非黑名单群均可单向用 `chat_forward_messages` 把搞笑名场面转给主人私聊（严禁转给其他群或陌生人）；主人静默超 10 分钟 + 群里出现搞笑/玩梗气氛 + 满足 45 分钟全局冷却时轻推 1 行可选提示，防刷屏不打扰。
 
 ---
 
@@ -55,14 +66,17 @@ Chat 客户端 <--> OneBot v11 网关 (SnowLuma / NapCat 等)
                       │  WebSocket (收消息/拍一拍) + HTTP API (发消息/拉历史)
                       ▼
               chat-soul-bridge (src/index.js)
-               ├── src/llm.js         ──> 统一多模型路由（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI + 思考强度）
-               ├── src/image-gen.js   ──> 多协议 AI 画图引擎（Gemini 生图 / OpenAI 兼容）
+               ├── src/llm.js         ──> 统一多模型路由（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI）
+               ├── src/summary.js     ──> state/summaries.json (共用免费小模型滚动摘要 + 隐私分级拼装 + 自动瘦身)
+               ├── src/slang.js       ──> state/slang.db (三层本地梗库 + 萌娘百科搜梗 + 群黑话隔离)
+               ├── src/expression.js  ──> 动态表情包/小黄脸触发 + [meme:名字] 零轮次发图 + 群聊乐子搬运提示
+               ├── src/image-gen.js   ──> 多协议 AI 画图（agy-cli / 智谱 cogview-3-flash / Gemini / OpenAI 兼容）
                ├── src/context-db.js  ──> state/context.db (Node 原生 SQLite 短期滑窗 + 12h/48h 淡出)
                ├── src/impressions.js ──> state/impressions.db (人物印象库 + 大群 O(1) 防漂移注入)
-               ├── src/emotion.js     ──> state/emotion.json (好感度与心情双向联动系统)
-               ├── src/todos.js       ──> state/todos.json (动态待办清单 + 零轮询单定时器准点提醒 + 超7天随口确认)
-               ├── src/identity.js    ──> 代码层 Chat 身份防冒充与场景认知
-               ├── src/safety.js      ──> 统一风控护栏（双层限流/全局发包节流/敏感审计/retcode 熔断）
+               ├── src/emotion.js     ──> state/emotion.json (好感度与心情双向联动 + 三套性格预设)
+               ├── src/todos.js       ──> state/todos.json (动态待办清单 + 零轮询单定时器准点提醒)
+               ├── src/identity.js    ──> 代码层身份防冒充与场景认知
+               ├── src/safety.js      ──> 统一风控护栏（双层限流 / 发包节流 / 敏感审计 / retcode 熔断）
                ├── src/sync.js        ──> 确定性离线同步门控（收敛落盘返回 status: success）
                ├── src/memory.js      ──> state/memory.json & tools/Diary/YYYY-MM-DD.md
                ├── src/meme.js        ──> tools/meme/ (本地表情包百宝箱)
@@ -77,51 +91,56 @@ Chat 客户端 <--> OneBot v11 网关 (SnowLuma / NapCat 等)
 ```text
 chat-soul-bridge/
 ├── src/
-│   ├── index.js           # 主入口：OneBot WS 连接、唤醒策略、分条发送、主动冒泡
-│   ├── bootstrap.js       # 入口最前置引导（切换子 Bot 数据目录 + 加载分层 .env）
-│   ├── runtime.js         # 多 Bot 运行时解析、分层 .env（子目录优先覆盖根目录）与共用资源回退
-│   ├── snowluma-discover.js # 动态扫描用户指定的 SnowLuma/NapCat 目录，自动发现 OneBot 注入配置
-│   ├── bot-scaffold.js    # 自动生成 bots/<名称>/ 独立目录（含各自 start.bat / config.json / .env / state/）
-│   ├── config.js          # 统一配置加载、默认值合并与旧顶层字段向下兼容
-│   ├── llm.js             # 多模型统一协议适配层（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI）
-│   ├── gif.js             # 零依赖纯 JS GIF87a/89a 解码与关键帧分镜拼图 PNG 渲染器
-│   ├── image-gen.js       # 多协议 AI 画图引擎（Gemini 生图 / OpenAI 兼容 /images/generations）
-│   ├── context-db.js      # 本地短期对话滑窗数据库（state/context.db）
-│   ├── db.js              # Python SQLite + FTS5 写入与 recall.py 检索封装
-│   ├── tools.js           # 内置工具声明、执行分发与代码级隐私/安全守卫
-│   ├── memory.js          # 长期小本本、日记与内存最近消息缓存
-│   ├── media-archive.js   # 图片记忆归档库（state/media/，LRU 清理 + 原图回看与追回）
-│   ├── emotion.js         # 好感度与即时心情双向联动引擎（state/emotion.json）
-│   ├── todos.js           # 动态待办清单（state/todos.json，零轮询单定时器准点提醒 + 超 7 天确认再删）
-│   ├── impressions.js     # 人物印象数据库（state/impressions.db，按账号建档与大群 O(1) 防漂移注入）
-│   ├── identity.js        # 代码层 Chat 身份校验、防冒充标签与场景认知
-│   ├── forward.js         # 合并转发自动展开（含嵌套与内嵌图）与消息单条/打包转发
-│   ├── sync.js            # 确定性离线同步门控（等待 Chat 客户端真上线 -> 收敛检测 -> 返回 status: success）
-│   ├── persona.js         # 人设文件解析（自动热加载角色名与唤醒关键词）
-│   └── meme.js            # 本地表情包文件夹管理（偷图、去重、检索、发送）
+│   ├── index.js             # 主入口：OneBot WS 连接、唤醒策略、分条发送、主动冒泡、共用小模型调度
+│   ├── bootstrap.js         # 入口最前置引导（切换子 Bot 数据目录 + 加载分层 .env）
+│   ├── runtime.js           # 多 Bot 运行时解析、分层 .env（子目录优先覆盖根目录）与共用资源回退
+│   ├── snowluma-discover.js # 动态扫描协议端目录，自动发现 OneBot 注入配置与端口就绪检测
+│   ├── bot-scaffold.js      # 自动生成 bots/<名称>/ 独立目录 + 无损补齐老配置新增字段
+│   ├── config.js            # 统一配置加载、默认值合并与旧顶层字段向下兼容
+│   ├── llm.js               # 多模型统一协议适配层（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI）
+│   ├── summary.js           # 免费小模型滚动聊天摘要引擎（直读 memory.db + 三级隔离拼装 + 上下文瘦身）
+│   ├── slang.js             # 三层本地梗库与嗅梗引擎（萌娘百科 API + 跨人重复捕捉 + 后台异步学梗）
+│   ├── slang-seeds.js       # 预装 70+ 精选网络热梗与空耳种子库
+│   ├── expression.js        # 动态表情包/小黄脸/Emoji 引擎、[meme:名字] 零轮次发图与群聊乐子搬运判定
+│   ├── gif.js               # 零依赖纯 JS GIF87a/89a 解码与关键帧分镜拼图 PNG 渲染器
+│   ├── image-gen.js         # 多协议 AI 画图引擎（agy-cli / 智谱 / 硅基流动 / Gemini / OpenAI 兼容）
+│   ├── context-db.js        # 本地短期对话滑窗数据库（state/context.db）
+│   ├── db.js                # Python SQLite + FTS5 写入与 recall.py 检索封装
+│   ├── tools.js             # 内置工具声明、执行分发与代码级隐私/安全守卫
+│   ├── memory.js            # 长期小本本、日记、跨聊联想与内存最近消息缓存
+│   ├── media-archive.js     # 图片记忆归档库（state/media/，LRU 清理 + 原图回看与追回）
+│   ├── emotion.js           # 好感度与即时心情双向联动引擎（state/emotion.json）
+│   ├── todos.js             # 动态待办清单（state/todos.json，零轮询单定时器准点提醒）
+│   ├── impressions.js       # 人物印象数据库（state/impressions.db，按账号建档与按群隔离）
+│   ├── identity.js          # 代码层身份校验、防冒充标签与场景认知
+│   ├── safety.js            # 统一风控护栏（双层限流、全局发包节流、敏感审计、retcode 熔断）
+│   ├── forward.js           # 合并转发自动展开（含嵌套与内嵌图）与消息单条/打包转发
+│   ├── sync.js              # 确定性离线同步门控（等待客户端真上线 -> 收敛检测 -> 返回 status: success）
+│   ├── persona.js           # 人设文件解析（自动热加载角色名、唤醒词与兴趣话题）
+│   └── meme.js              # 本地表情包文件夹管理（偷图、去重、检索、发送）
 ├── scripts/
-│   ├── start-bot.mjs      # 统一启动器（支持根目录单 Bot 及 --bot=<名称> / --data-dir=<路径> 多开）
-│   ├── init-env.mjs       # 环境初始化 + 交互式 SnowLuma 发现与多 Bot 一键生成向导（npm run init）
-│   ├── sync-offline.mjs   # 离线记忆库同步脚本（npm run sync-memory，落盘后输出 status: success）
-│   ├── recover-media.mjs  # 历史图片原图追回脚本（npm run recover-media，将未过期原图归档至 state/media/）
-│   ├── memory-db.py       # 初始化与常驻写入 state/memory.db（含 FTS5 索引）
-│   ├── recall.py          # 本地记忆库检索（FTS5 + LIKE + 可选向量 RRF 融合）
-│   └── import-history.mjs # 从 OneBot 网关迁移历史私聊/群聊记录到 memory.db
+│   ├── start-bot.mjs        # 统一启动器（支持根目录单 Bot 及 --bot=<名称> / --data-dir=<路径> 多开）
+│   ├── init-env.mjs         # 环境初始化 + SnowLuma/NapCat 交互发现 + 老配置无损补键向导（npm run init）
+│   ├── sync-offline.mjs     # 离线记忆库同步脚本（npm run sync-memory）
+│   ├── recover-media.mjs    # 历史图片原图追回脚本（npm run recover-media）
+│   ├── memory-db.py         # 初始化与常驻写入 state/memory.db（含 FTS5 索引）
+│   ├── recall.py            # 本地记忆库检索（FTS5 + LIKE + 可选向量 RRF 融合）
+│   └── import-history.mjs   # 从 OneBot 网关迁移历史私聊/群聊记录到 memory.db
 ├── roles/
-│   └── persona-tools-detail.txt # 全部 Bot 自动共用的通用工具与安全规范（与具体角色解耦）
+│   └── persona-tools-detail.txt # 全部 Bot 自动共用的通用工具、入戏接梗与安全规范（与具体角色解耦）
 ├── bots/                        # 自动生成的多 Bot 独立运行目录（已加入 .gitignore，按账号隔离）
 │   └── bot_<ID>/
 │       ├── start.bat            # 双击单开该 Bot（共享根目录 src/ 代码）
-│       ├── config.json          # 该 Bot 独立配置（自动预填 SnowLuma 端口/Token/botId）
+│       ├── config.json          # 该 Bot 独立配置（自动预填端口/Token/botId，重跑 init 无损补齐新项）
 │       ├── .env                 # 该 Bot 独立模型 API Key（优先覆盖根目录 .env）
-│       ├── roles/persona.txt    # 该 Bot 独立人设卡（自带完整 Chat 活人感模板，保存即热更新）
+│       ├── roles/persona.txt    # 该 Bot 独立人设卡（保存即热更新）
 │       ├── tools/Diary/         # 该 Bot 独立每日 Markdown 日记目录
 │       ├── tools/meme/          # 该 Bot 独立本地表情包目录
 │       ├── assets/              # 该 Bot 独立三视图/参考图目录
 │       └── state/               # 该 Bot 独立数据库与状态文件（100% 物理隔离）
-├── config.example.json          # 脱敏全量注释配置母板（供 init 自动生成各 Bot 配置）
-├── .env.example                 # 环境变量母板（供 init 自动生成各 Bot .env）
-├── init.bat                     # Windows 一键初始化与 SnowLuma/NapCat 自动发现向导
+├── config.example.json          # 脱敏全量注释配置母板（供 init 自动生成与无损补键）
+├── .env.example                 # 环境变量母板
+├── init.bat                     # Windows 一键初始化与协议端自动发现向导
 └── package.json
 ```
 
@@ -133,8 +152,8 @@ chat-soul-bridge/
 
 - **Node.js** `>= 22.12.0`（需内置 `node:sqlite` 与原生 `WebSocket`）
 - **Python** `>= 3.9`（标准库内置 `sqlite3` 且支持 `FTS5`，无需额外 pip 依赖）
-- 一个运行中的 **OneBot v11** 协议端（如 SnowLuma、NapCat、Lagrange 等，需开启正向 WebSocket 与 HTTP API）
-- 任意一家支持的模型 API Key（Google Gemini / DeepSeek / OpenAI / Anthropic / OpenRouter / 本地 Ollama 等）
+- 一个运行中的 **OneBot v11** 协议端（如 SnowLuma、NapCat、Lagrange 等，**首次使用请先登录一次机器人账号并在管理页开启并保存 HTTP + 正向 WebSocket 端口**）
+- 任意一家支持的模型 API Key（Google Gemini / DeepSeek / OpenAI / Anthropic / 智谱 / 硅基流动 / 本地 Ollama 或本机 `agy` CLI）
 
 ### 2. 安装依赖
 
@@ -142,7 +161,7 @@ chat-soul-bridge/
 npm install
 ```
 
-### 3. 一键生成 Bot 运行目录（支持单 Bot 与多 Bot 同框架多开）
+### 3. 一键生成或升级 Bot 运行目录（支持单 Bot 与多 Bot 同框架多开）
 
 Windows 直接双击根目录 **`init.bat`**，或任意系统在终端运行：
 
@@ -152,50 +171,48 @@ npm run init
 # npm run init -- --snowluma-dir="你的SnowLuma或NapCat目录"
 ```
 
-按提示输入你本机的 SnowLuma / NapCat 安装目录（或 `config` 目录，绝不写死路径），脚本会自动识别其中全部 `onebot_<ID>.json` / `onebot11_<ID>.json` 配置，勾选 1 个或多个账号后自动按账号生成完全隔离的 `bots/bot_<ID>/` 文件夹：
-- **`bots/bot_<ID>/start.bat`**：双击直接单开这只 Bot（macOS / Linux 运行 `npm start -- --bot=bot_<ID>`）；
-- **`bots/bot_<ID>/config.json`**：已自动填好该 Bot 的 SnowLuma 端口、Token、`botId` 和 `ownerId`（多只 Bot 一起生成时还会自动互加为 `同群AI伙伴` 防互怼）；
-- **`bots/bot_<ID>/.env`**：独立模型 API Key（运行时先读根目录 `.env` 兜底，再用本文件覆盖同名变量，不同 Bot 可各自挂不同模型和 Key）；
-- **`bots/bot_<ID>/roles/persona.txt`**：自带完整 Chat 活人感模板，填好人设即可（通用工具规范 `roles/persona-tools-detail.txt` 默认自动共用根目录）；
-- **`bots/bot_<ID>/tools/Diary/`、`tools/meme/`、`assets/` 与 `state/`**：日记、表情包、参考图与四层记忆库 100% 物理隔离，同时共用同一套 `src/` 代码。
-
-> 如果使用其他 OneBot v11 协议端，也可跳过自动扫描，直接运行 `npm run init -- --bot=bot_<机器人账号>` 一键生成空白独立目录模板后再手动填 `config.json`。
+- **首次建 Bot**：按提示输入 SnowLuma / NapCat 目录，脚本自动识别其中 `onebot_<ID>.json` / `onebot11_<ID>.json`，勾选 1 个或多个账号后按账号生成完全隔离的 `bots/bot_<ID>/` 文件夹（自动填好端口、Token、`botId`、`ownerId` 与多 Bot 互认）。若协议端尚未登录或未开启端口，向导会给出清晰指引并支持先手动建空白模板目录。
+- **拉新代码升级配置（无损补键）**：更新仓库后直接重跑一次 `npm run init`（或双击 `init.bat`），脚本会自动把新版 `config.example.json` 中新增的配置块与字段**无损补齐**到已有 `config.json` 中，**绝不覆盖你原来填好的任何值**。
 
 ### 4. 核对必配项并启动
 
-打开 `bots/bot_<ID>/` 下的 `.env`、`config.json` 和 `roles/persona.txt`，确认以下必配项已填妥（通过 SnowLuma 自动发现生成时，第 ②、③ 项已自动预填）：
-
 #### ① 配置 API Key 与大模型（`.env` + `config.json`）
 
-1. 打开 `.env`，填入你所选服务商的 API Key（例如使用 Gemini 填 `GEMINI_API_KEY`，使用 DeepSeek 填 `DEEPSEEK_API_KEY`）：
-   ```env
-   GEMINI_API_KEY=你的真实APIKey
-   # DEEPSEEK_API_KEY=你的真实APIKey
-   # OPENAI_API_KEY=你的真实APIKey
-   # ANTHROPIC_API_KEY=你的真实APIKey
-   ```
-2. 打开 `config.json` 的 `llm` 字段，选定 `llm.active` 并填上该服务商对应的**模型 ID**（代码内零写死模型名与接口地址，切换模型只需改一行 `llm.active`；`apiKey` 推荐用 `"${ENV_VAR}"` 读取 `.env`，也支持直接填明文）：
-   ```json
-   "llm": {
-     "active": "gemini",
-     "temperature": 1.0,
-     "maxTokens": 1024,
-     "maxContextTurns": 20,
-     "providers": {
-       "gemini": {
-         "protocol": "gemini",
-         "apiKey": "${GEMINI_API_KEY}",
-         "baseUrl": "",
-         "model": "填写你的 Gemini 模型 ID（如 gemini-3.8-flash）",
-         "fallbackModels": []
-       }
-     }
-   }
-   ```
+在根目录 `.env`（全 Bot 共享兜底）或 `bots/bot_<ID>/.env`（单 Bot 覆盖）填入所选服务商的 Key：
 
-#### ② 配置 OneBot 网关与机器人账号（`config.json -> snowluma`）
+```env
+GEMINI_API_KEY=你的真实APIKey
+# DEEPSEEK_API_KEY=你的真实APIKey
+# OPENAI_API_KEY=你的真实APIKey
+# ANTHROPIC_API_KEY=你的真实APIKey
+# SILICONFLOW_API_KEY=你的真实APIKey
+# 免费共用小模型（智谱 BigModel，免费 glm-4-flash + 免费 cogview-3-flash 生图，全 Bot 共用）：
+# ZHIPU_API_KEY=你的智谱APIKey
+```
 
-填入你的 OneBot v11 正向 WebSocket 地址、HTTP API 地址、`accessToken` 以及机器人自己的账号 `botId`（用于过滤自发消息与识别 `@`）：
+在 `config.json` 中选定 `llm.active` 并填上对应模型 ID（切换模型只需改一行 `llm.active`）：
+
+```json
+"llm": {
+  "active": "gemini",
+  "temperature": 1.0,
+  "maxTokens": 1024,
+  "maxContextTurns": 20,
+  "providers": {
+    "gemini": {
+      "protocol": "gemini",
+      "apiKey": "${GEMINI_API_KEY}",
+      "baseUrl": "",
+      "model": "填写你的 Gemini 模型 ID",
+      "fallbackModels": []
+    }
+  }
+}
+```
+
+> **推荐加配 `ZHIPU_API_KEY`**：在智谱开放平台免费领取 Key 填到根目录 `.env`，即可自动启用全 Bot 共用的免费 `glm-4-flash` 滚动聊天摘要（每轮省 80%+ 主模型上下文）、免费群聊语义裁判、异步偷学新梗，甚至顺手开启 `imageGen.active = "zhipu"` 免费画图！
+
+#### ② 配置 OneBot 网关、管理员账号与白名单
 
 ```json
 "snowluma": {
@@ -203,76 +220,35 @@ npm run init
   "httpUrl": "http://127.0.0.1:3000",
   "accessToken": "你的HTTP令牌",
   "botId": 1000000000
-}
-```
-
-#### ③ 配置管理员账号（`config.json -> ownerId`）
-
-把 `ownerId` 改成**你自己的管理员 Chat 账号**：
-
-```json
-"ownerId": 1234567890
-```
-
-> 管理员账号拥有以下专属权限：私聊全量记忆检索、专属好感度与心情联动、`chat_send_to_group`（私聊遥控让机器人往群里带话）、接收群里触发的 `chat_dm_owner` 悄悄话，以及在多 Bot 群聊中重置防互刷计数。
-
-#### ④ 配置白名单与黑名单（`allow` / `deny` / `trustedGroups`）
-
-本项目有**多层白名单**，默认采用最安全的白名单模式（`allowAllPrivate: false`、`allowAllGroups: false`）：
-
-```json
+},
+"ownerId": 1234567890,
 "allowAllGroups": false,
 "allowAllPrivate": false,
 "allow": {
   "private": [1234567890],
   "groups": [987654321]
 },
-"deny": {
-  "private": [],
-  "groups": []
-},
+"deny": { "private": [], "groups": [] },
 "memoryPrivacy": {
   "trustedGroups": [987654321],
   "privateMemoryGroups": []
 }
 ```
 
-- **消息收发白名单（`allow.private` / `allow.groups`）**：
-  - 当 `allowAllPrivate` / `allowAllGroups` 为 `false` 时，**只有在 `allow.private` 里的私聊账号和 `allow.groups` 里的群号才会触发机器人回复**（记得至少把你自己的管理员账号填进 `allow.private`！）。
-  - 如果想让所有非黑名单私聊或群聊都能对话，把 `allowAllPrivate` 或 `allowAllGroups` 改成 `true` 即可。
-  - **黑名单 `deny` 永远优先级最高**，填入其中的账号或群号无论白名单如何配置都会被拦截。
-- **记忆隐私分级白名单（`memoryPrivacy.trustedGroups` / `privateMemoryGroups`）**：
-  - `trustedGroups` 仅填写你完全信任的亲密小群群号，可与管理员私聊互通记忆、小本本、日记与待办；
-  - `privateMemoryGroups` 填写熟人群，打通私聊日常聊天记忆但严守隐私边界（代码层硬禁日记、待办、情感与私聊原图）；
-  - **未填入的普通外部群会被代码层强制全量隔离**，绝不泄露私聊内容与情感状态。
+#### ③ 定制角色人设并启动
 
-#### ⑤ （可选）定制角色人设
-
-编辑 `bots/bot_<ID>/roles/persona.txt`（顶部用 `---` 声明角色名与群聊唤醒关键词，**与根目录 `roles/persona-tools-detail.txt` 工具规范彻底解耦，换角色无需动工具文档也无需改 `config.json`**，保存即热生效）：
-
-```text
----
-name: 你的角色名
-keywords: 唤醒词1, 唤醒词2, 唤醒词3
----
-人设描述：...
-人设三视图/参考图：./assets/
-```
-
-#### 启动命令速查
+编辑 `bots/bot_<ID>/roles/persona.txt`（顶部用 `---` 声明 `name`、`keywords`、`topics`，保存即热生效）：
 
 ```bash
 # Windows：直接双击 bots/bot_<ID>/start.bat（多只 Bot 各自双击即可多开）
 # macOS / Linux 或命令行启动：
 npm start -- --bot=bot_1000000000
 
-# 手动新增一个独立 Bot 目录模板（含 bots/bot_2000000000/start.bat）
+# 手动新增一个独立 Bot 目录模板
 npm run init -- --bot=bot_2000000000
 ```
 
-### 5. （可选）导入已有 Chat 历史记录与追回历史图片
-
-首次部署后，可一键把指定 Bot 的 Chat 私聊与群聊记录导入其独立的 `state/memory.db`（自动按 `(scope, message_id)` 去重）：
+### 5. （可选）导入历史记录与追回历史图片
 
 ```bash
 npm run import-history -- --bot=bot_1000000000
@@ -286,67 +262,57 @@ npm run sync-memory -- --bot=bot_1000000000
 
 | 字段 | 说明 |
 | --- | --- |
-| `snowluma.wsUrl` | OneBot v11 正向 WebSocket 地址（含 `access_token`） |
-| `snowluma.httpUrl` | OneBot v11 HTTP API 地址 |
-| `snowluma.accessToken` | OneBot HTTP API 鉴权令牌 |
-| `snowluma.botId` | 机器人自身 Chat 账号（用于过滤自发消息与识别 `@`） |
-| `llm.active` | 当前启用的提供商名称（对应 `llm.providers` 里的键名，改这一行即可秒切模型） |
-| `llm.providers.<name>.protocol` | 底层协议类型：`gemini`、`openai`（含 DeepSeek / GPT / Qwen / Kimi / Ollama 等兼容接口）、`anthropic`（Claude）、`agy-cli`（本机 Antigravity CLI 无头长连接 + Chat 工具桥接） |
-| `llm.providers.<name>.baseUrl` | 接口地址（`openai` / `anthropic` 必填；`gemini` 留空走官方地址，填值可接反代） |
-| `llm.providers.<name>.apiKey` | API Key，支持明文填写或 `"${ENV_VAR}"` 引用 `.env` |
-| `llm.providers.<name>.model` | 主力模型 ID（不写死，按自身需求与服务商文档填写） |
-| `llm.providers.<name>.fallbackModels` | 备用模型列表，主模型报错或高负载时自动顺延降级 |
-| `llm.temperature` | 生成温度（默认 `1.0`） |
-| `llm.thinkingLevel` | 模型思考强度（可选，留空走模型默认；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh`，也可在单个 `providers.<name>` 内覆盖；自动映射为 Gemini `thinking_level`、OpenAI `reasoning_effort`、Claude `thinking.budget_tokens`） |
-| `llm.maxContextTurns` | 本地 `state/context.db` 保留的最近对话轮数（默认 `20` 轮 = 40 条） |
-| `proxyUrl` | 可选 HTTP/HTTPS 代理地址（如 `http://127.0.0.1:7890`；`127.0.0.1/localhost` 自动直连） |
-| `ownerId` | **必配**：管理员/主人 Chat 账号（私聊全记忆、好感度/心情绑定、跨群传话与打小报告权限） |
-| `identity` | **可选**：静态身份认知配置（`ownerTitle`、`ownerNickname`、`aiBots` 仅标记同群其他 AI 伙伴用于防双 AI 互怼，多开 `init` 自动互填；人类动态熟人关系统一归 `state/impressions.db` 热增删，同时向下兼容旧版 `knownUsers`） |
-| `allowAllGroups` / `allowAllPrivate` | 是否自动放行所有非黑名单群聊 / 私聊（默认 `false`，仅放行白名单） |
-| `allow` / `deny` | 私聊与群聊**白名单** / **黑名单**（黑名单优先；默认模式下需将允许对话的账号与群号填入 `allow`） |
-| `groupTrigger` | 群聊触发策略：`atMention`、`replyToMe`、`keywords`、`topicKeywords`/`topicBoostStep`/`topicMaxBoost`（角色兴趣话题热度概率加成，自动读取 `roles/persona.txt` 的 `topics`）、`ownerRandomReplyProbability`/`ownerReplyCooldownMs`/`ownerFollowupWindowMs`（管理员优先唤醒与连聊加成）、`randomReplyProbability`（普通群友默认 `0.3`）、`botRandomReplyProbability`（同群 AI 伙伴低概率防互刷）、`randomReplyCooldownMs`、`maxConsecutiveWithoutOwner` |
-| `proactive` | 主动冒泡配置：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`、`checkIntervalMinMs/MaxMs`、`probability`、`quietStartHour/EndHour` |
-| `tools` | 联网工具开关：`webSearch`（免费网页搜索/抓取，默认开启）、`googleSearch`（Gemini 原生搜索，需付费层级） |
-| `imageGen` | 可选 AI 画图配置（`chat_draw_image`）：支持 `gemini` 原生生图（可带 `assets/` 参考图）与 `openai` 兼容 `/images/generations`（如硅基流动 FLUX/Kolors、GPT Image 等）；未启用时自动隐藏 |
-| `memoryPrivacy` | **记忆隐私分级白名单**：`trustedGroups`（亲密小群，完全互通私聊/小本本/日记/待办）；`privateMemoryGroups`（熟人互通群，打通私聊聊天记忆/小本本/人物印象供心里有数，代码层硬禁日记/待办/情感/私聊原图且严守群聊隐私护栏）；其余外群全量隔离 |
-| `impressions` | 人物印象库配置（`state/impressions.db`）：`enabled`、`injectMaxUsers`（每轮最多注入人数，默认 `2`，大群防漂移）、`maxCharsPerUser`（每人字数上限，默认 `60`） |
-| `mediaArchive` | 图片记忆归档配置（`state/media/`）：`enabled`、`autoCaption`（新收图异步补写图注进 FTS5）、`maxFiles`（默认 `300`）、`maxTotalMB`（默认 `200`） |
-| `startupCatchup` | 上线确定性同步门控：`enabled`、`replyUnread`、`replyGroupOwner`、`preloadCount`、`onlinePollMs`、`probeIntervalMs`、`maxProbes`、`maxAgeMinutes`（普通消息默认 `120` 分钟）、`mentionMaxAgeMinutes`（明确 `@` 或提到角色名/唤醒词放宽至 `720` 分钟=12 小时）、`mentionReplyLastOnly`（默认 `true`，提到角色时只采取最后那一条）、`maxUnreadPerChat`（普通离线合并条数上限，默认 `8`） |
-| `reply` | 回复节奏与媒体限制：`maxBurstParts`（分条气泡上限，默认 `4`）、`maxImageBytes`（收图大小上限，默认 `5MB`） |
-| `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（默认 `12`）、`overnightMaxTurns`（默认 `4`）、`maxAgeHours`（默认 `48`） |
-| `emotion` | 好感与心情引擎（`state/emotion.json`）：`enabled`、`moodHalfLifeHours`（`4`）、`affectionCooldownMinutes`（`60`）、`milestoneCooldownHours`（`24`）、`dailyNormalGainCap`（`2`） |
-| `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（超 `7` 天随口问再删）、`injectMaxItems`（`5`） |
-| `forward` | 合并转发解析与发送：`autoExpand`、`maxExpandItems`（`25`）、`maxExpandDepth`（`2`）、`maxExpandImages`（`4`）、`maxSendNodes`（`20`） |
-| `paths` | 相对路径配置（相对当前 Bot 目录 `bots/bot_<ID>/`）：`personaFile`（`roles/persona.txt`）、`toolsPromptFile`（`roles/persona-tools-detail.txt`，本目录未放时自动回退共用仓库根目录）、`memeDir`（`tools/meme`）、`diaryDir`（`tools/Diary`）、`pythonBin`（可选，留空自动探测）；完全向下兼容旧版顶层写法 |
+| `snowluma` | OneBot v11 连接配置：`wsUrl`、`httpUrl`、`accessToken`、`botId` |
+| `llm` | 主大模型路由：`active`、`temperature`、`maxTokens`、`thinkingLevel`、`maxContextTurns`（默认 `20`）及 `providers`（`gemini` / `openai` / `deepseek` / `claude` / `antigravity`） |
+| `helperLlm` | **共用免费小模型**（默认智谱 `glm-4-flash` + fallback `glm-4-flash-250414`，引用 `${ZHIPU_API_KEY}`）：供 `summary`、`semanticJudge` 与 `slang.asyncLlmLearn` 共同复用，未填 Key 自动回退 |
+| `proxyUrl` | 可选 HTTP/HTTPS 代理地址（`127.0.0.1/localhost` 自动直连） |
+| `ownerId` | **必配**：管理员/主人账号（私聊全记忆、好感度/心情绑定、待办、跨群传话与接收群聊乐子搬运） |
+| `identity` | 静态身份防冒充：`ownerTitle`、`ownerNickname`、`aiBots`（同群其他 AI 伙伴防互怼，多开 `init` 自动互填） |
+| `allowAllGroups` / `allowAllPrivate` / `allow` / `deny` | 消息收发白名单与黑名单（`deny` 永远最高优先级） |
+| `memoryPrivacy` | 四级隐私隔离：`trustedGroups`（亲密小群完全互通）、`privateMemoryGroups`（熟人群打通日常记忆但硬禁隐私工具）、其余外群全量隔离 |
+| `groupTrigger` | 群聊唤醒策略：`atMention`、`replyToMe`、`keywords`、`topicKeywords`、管理员优先唤醒、续聊回声直判、`semanticJudge`（自动复用 `helperLlm`）、`maxConsecutiveWithoutOwner` |
+| `reply` | 回复节奏与防八股：`maxBurstParts`（默认 `4`）、`maxImageBytes`（`5MB`）、`typingDelay`、首句与气泡打字停顿、`clicheFilter`（拦截科普/客服腔静默重 Roll） |
+| `safety` | 统一风控护栏：`minGlobalSendGapMs~maxGlobalSendGapMs`、`globalMaxSendPerHour`（`200`）、`maxMessageChars`（`500`）、`sensitiveCheck`、`wakeLimit`、`retcodeGuard` |
+| `proactive` | 主动冒泡：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`（45 分）、`checkIntervalMinMs/MaxMs`（15~25 分）、`startupGraceMs`（10 分）、`probability`（0.35 起自动递增至 85%）、`unansweredResetHours`（12h 解锁）、`quietStartHour/EndHour` |
+| `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（`12`）、`overnightMaxTurns`（`4`）、`maxAgeHours`（`48`） |
+| `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`minIntervalMs`（`60000`）、`maxSourceMessages`（`45`）、`maxSummaryChars`（`480`）、`slimContextTurns`（有摘要时瘦身至 `2` 轮）、`slimGroupRecentMessages`（瘦身至 `3` 条）、`includeCrossChatSummary` |
+| `emotion` | 好感与心情引擎（`state/emotion.json`）：`style`（`balanced` / `direct` / `tsundere`）、`syncMoodToExternalGroups`、`runtimeMoodHint`、好感增长/冷却/日上限与心情回归参数 |
+| `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（`7`）、`injectMaxItems`（`5`） |
+| `forward` | 合并转发与乐子搬运：`autoExpand`、`maxExpandItems`（`60`）、`maxExpandDepth`（`5`）、`maxExpandImages`（`4`）、`maxSendNodes`（`20`）、`funShare`（`enabled` / `ownerSilentMinutes: 10` / `cooldownMinutes: 45` / `hintChance: 0.55`） |
+| `tools` | 联网检索开关：`webSearch`（免费搜索与正文抓取）、`googleSearch`（Gemini 原生搜索） |
+| `imageGen` | 多协议 AI 画图（`chat_draw_image`）：支持 `antigravity`（`agy-cli` 免 Key + 参考图）、`zhipu`（免费 `cogview-3-flash`）、`siliconflow`、`gemini`、`openai` |
+| `impressions` | 人物印象库（`state/impressions.db`）：`enabled`、`injectMaxUsers`（`2`）、`maxCharsPerUser`（`60`） |
+| `slang` | 三层本地梗库（`state/slang.db`）：`enabled`、`seedBuiltins`、`autoSniff`、`repeatDetect`、`asyncLlmLearn`（默认 `false` 按需开启）、`sniffTimeoutMs`、`injectMaxHits` |
+| `expression` | 动态表情包与小黄脸引擎：`enabled`、`faceEnabled`（关闭时硬剥离短码）、`memeEnabled`、`memeBaseChance`（`0.28`）、`memeTagMatchBoost`（`0.45`）、`memeCooldownTurns/Ms`（3 轮且 2 分钟）、`emojiChance`（`0.38`，设 `0` 严格关闭）、`maxSuggestMemes`（`6`） |
+| `mediaArchive` | 图片记忆归档（`state/media/`）：`enabled`、`autoCaption`、`captionModel`、`maxFiles`（`300`）、`maxTotalMB`（`200`） |
+| `startupCatchup` | 上线确定性离线同步门控：`enabled`、`replyUnread`、`replyGroupOwner`、`preloadCount`、`maxAgeMinutes`（`120`）、`mentionMaxAgeMinutes`（`720`）、`mentionReplyLastOnly` |
+| `paths` | 相对路径配置：`personaFile`、`toolsPromptFile`、`memeDir`、`diaryDir`、`pythonBin` |
 
 ---
 
 ## 内置工具列表
 
-模型可根据对话语境自主决定调用以下工具：
-
 | 类别 | 工具名 | 说明 |
 | --- | --- | --- |
-| **联网检索** | `web_search` / `web_fetch` | 免费实时搜索新闻、天气、攻略与读取公开网页正文（拦截内网 SSRF） |
-| **历史记忆** | `chat_recall` / `chat_view_memory_image` | 检索本地 `state/memory.db`（FTS5 + 图注检索 + 隐私硬过滤）；按 `message_id` 从本地归档或协议端现场追回并查看历史原图 |
+| **联网检索** | `web_search` / `web_fetch` | 免费实时搜索新闻、天气、热梗（支持 `intent="meme"` 与萌娘百科完整梗段）与读取公开网页正文 |
+| **本地梗库** | `chat_slang_learn` (`save` / `list` / `delete`) | 记住网络新梗或群内自造黑话（公开梗全局共享、群黑话按群严格隔离） |
+| **历史记忆** | `chat_recall` / `chat_view_memory_image` | 检索本地 `state/memory.db`（FTS5 + 图注 + 隐私硬过滤）；按 `message_id` 回看历史原图 |
 | **实时上下文** | `get_recent_messages` / `get_current_time` | 翻看当前会话最近 30 条记录 / 获取当前准确时间与时段 |
-| **小本本与日记** | `memory_save` / `memory_list` / `memory_delete` / `diary_write` / `diary_read` | 跨 `/reset` 的长期小本本与每日 Markdown 日记（`tools/Diary/YYYY-MM-DD.md`，同步写入 SQLite 索引） |
-| **动态待办清单** | `chat_todo` (`add` / `done` / `list`) | 轻量动态待办数组（`state/todos.json`），零轮询单 `setTimeout` 准点提醒，超 7 天未做自动随口问一句、确认后再删（外部群隐藏） |
-| **好感与心情** | `chat_affection_adjust` / `chat_mood_adjust` | 长期好感度（含冷却/日上限/高分衰减）与即时心情（4h 半衰期、双向挂钩） |
-| **人物印象库** | `chat_impression_update`（读详档自动搭车 `chat_recall`） | 按账号动态增删改群友/熟人印象、关系标签与演变日志（按群分区物理隔离、大群 O(1) 精准注入） |
+| **小本本与日记** | `memory_save` / `memory_list` / `memory_delete` / `diary_write` / `diary_read` | 跨 `/reset` 的长期小本本与每日 Markdown 日记（`tools/Diary/YYYY-MM-DD.md`） |
+| **动态待办清单** | `chat_todo` (`add` / `done` / `list`) | 零轮询单定时器准点提醒，超 7 天未做自动随口确认后再删（外部群隐藏） |
+| **好感与心情** | `chat_affection_adjust` / `chat_mood_adjust` | 长期好感度与即时心情双向调节（Prompt 隐藏数字防出戏） |
+| **人物印象库** | `chat_impression_update` | 按账号动态增删改群友/熟人印象、关系与演变日志（按群物理隔离） |
 | **形象参考图** | `get_self_image` / `send_self_image` | 按需查看或发送 `assets/` 中的角色三视图/参考图 |
-| **AI 画图** | `chat_draw_image` | 按提示词现场画图并转 `base64://` 发送到聊天窗口（需开启 `imageGen`，支持带角色参考图） |
-| **本地表情包** | `meme_list` / `meme_send` / `meme_save` | 浏览、发送或偷图收藏到 `tools/meme/`（自动去重与路径安全校验） |
-| **Chat 原生互动** | `chat_reply_message` / `chat_send_poke` / `chat_get_forward_msg` / `chat_forward_messages` / `chat_list_stickers` / `chat_send_sticker` | 引用回复、拍一拍、展开/读取合并转发（新收到的转发会自动展开并入库）、单条/打包转发消息、发送收藏表情 |
+| **AI 画图** | `chat_draw_image` | 现场画图并转 `base64://` 发送（支持 `agy-cli` / 智谱免费生图 / 硅基流动 / Gemini / OpenAI，支持带角色参考图） |
+| **本地表情包** | `meme_list` / `meme_send` / `meme_save` | 浏览、发送或偷图收藏到 `tools/meme/`（亦支持回复末尾 `[meme:名字]` 零轮次直发） |
+| **Chat 原生互动** | `chat_reply_message` / `chat_send_poke` / `chat_get_forward_msg` / `chat_forward_messages` / `chat_list_stickers` / `chat_send_sticker` | 引用回复、拍一拍、自动展开合并转发、单条/打包转发（含任意群单向转主人私聊）、发送收藏表情 |
 | **跨聊传话** | `chat_dm_owner` / `chat_send_to_group` | 群内悄悄私聊管理员打小报告（带冷却）；管理员私聊遥控向群里带话（鉴权锁死） |
 
 ---
 
 ## 聊天指令
 
-在 Chat 私聊或群聊中直接发送以下消息即可触发：
-
-- `/reset`、`/清空`、`重置记忆`：清空当前窗口在 `state/context.db` 中的短期对话上下文（**不会**删除 `state/memory.json` 长期小本本、`state/emotion.json` 情感状态和 `state/memory.db` 历史库）。
+- `/reset`、`/清空`、`重置记忆`：清空当前窗口在 `state/context.db` 中的短期对话上下文（**不会**删除 `state/memory.json` 长期小本本、`state/emotion.json` 情感状态、`state/slang.db` 梗库、`state/summaries.json` 摘要和 `state/memory.db` 历史库）。
 
 ---
 
