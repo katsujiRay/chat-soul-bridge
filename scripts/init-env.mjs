@@ -100,8 +100,48 @@ async function runSnowLumaWizard(presetDir = '') {
       return false;
     }
     if (scan.bots.length === 0) {
-      console.warn(`[init] 在 ${scan.scannedDir} 下未找到 onebot_<ID>.json / onebot11_<ID>.json 配置文件。`);
-      return false;
+      if (Array.isArray(scan.unconfiguredFiles) && scan.unconfiguredFiles.length > 0) {
+        console.warn(`[init] 在 ${scan.scannedDir} 发现配置文件 ${scan.unconfiguredFiles.join(', ')}，但尚未开启/填写 HTTP 或 WebSocket 端口。`);
+        console.log('  推荐步骤：');
+        console.log('    1. 打开 SnowLuma / NapCat 管理页，开启并保存 HTTP Server 与正向 WebSocket Server 端口；');
+        console.log('    2. 保存后重新运行 init.bat，即可自动识别并填入端口、Token 与机器人账号。');
+      } else {
+        console.warn(`[init] 在 ${scan.scannedDir} 下未找到 onebot_<ID>.json / onebot11_<ID>.json 配置文件。`);
+        console.log('  首次使用提示：协议端在第一次登录账号并保存网络配置前，config 目录里还没有该文件。');
+        console.log('  推荐步骤：');
+        console.log('    1. 先启动 SnowLuma / NapCat 并登录一次机器人账号；');
+        console.log('    2. 在协议端开启并保存 HTTP Server 与正向 WebSocket Server 端口；');
+        console.log('    3. 重新运行 init.bat，即可自动读取端口与 Token 一键建好 Bot 文件夹。');
+      }
+      const manualName = (
+        await rl.question(
+          '\n如果想先手动建一个空白 Bot 文件夹（稍后再手填端口/Token），请输入文件夹名（例如 bot1；直接回车退出向导，先去登录协议端）: '
+        )
+      ).trim();
+      if (!manualName) {
+        return false;
+      }
+      const defaultOwner = readExistingOwnerId();
+      const ownerHint = defaultOwner ? `（默认 ${defaultOwner}，直接回车沿用）` : '（可选，直接回车稍后手填）';
+      const ownerInput = (await rl.question(`请输入管理员/主人账号${ownerHint}: `)).trim();
+      const ownerId = Number(ownerInput || defaultOwner || 0) || 0;
+      const res = scaffoldBotDirectory({
+        codeRoot: CODE_ROOT,
+        botsRoot: path.join(CODE_ROOT, 'bots'),
+        folderName: manualName,
+        ownerId,
+        initState: true,
+        log,
+      });
+      log(`已就绪空白 Bot 文件夹: ${res.botDir}`);
+      if (res.createdFiles.length > 0) log(`  新建文件: ${res.createdFiles.join(', ')}`);
+      if (res.updatedFiles?.length > 0) log(`  无损补齐: ${res.updatedFiles.join(', ')}`);
+      log(`  启动脚本: ${res.startBatPath}`);
+      console.log('\n空白 Bot 模板已建好！等登录完 SnowLuma / NapCat 后：');
+      console.log(`  1. 打开 ${res.configPath} 填入 snowluma 的 wsUrl / httpUrl / accessToken / botId；`);
+      console.log('  2. 在 .env 填入模型 API Key，编辑 roles/persona.txt 写好角色人设；');
+      console.log(`  3. 双击 ${res.startBatPath} 启动即可！\n`);
+      return true;
     }
 
     log(`在 ${scan.scannedDir} 发现 ${scan.bots.length} 个 OneBot 配置，正在探测在线状态...`);

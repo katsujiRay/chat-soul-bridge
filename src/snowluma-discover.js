@@ -55,6 +55,7 @@ export function discoverSnowLumaConfigs(inputDir) {
 
   const seenId = new Set();
   const bots = [];
+  const unconfiguredFiles = [];
 
   for (const dir of candidateDirs) {
     let entries = [];
@@ -89,7 +90,10 @@ export function discoverSnowLumaConfigs(inputDir) {
 
       const httpSrv = httpServers.find((s) => s && s.enable !== false && s.port) || httpServers[0] || null;
       const wsSrv = wsServers.find((s) => s && s.enable !== false && s.port) || wsServers[0] || null;
-      if (!httpSrv && !wsSrv) continue;
+      if (!httpSrv && !wsSrv) {
+        unconfiguredFiles.push(fileName);
+        continue;
+      }
 
       const httpUrl = buildHttpUrl(httpSrv);
       const wsUrl = buildWsUrl(wsSrv);
@@ -117,6 +121,7 @@ export function discoverSnowLumaConfigs(inputDir) {
     ok: true,
     scannedDir: baseDir,
     bots,
+    unconfiguredFiles,
   };
 }
 
