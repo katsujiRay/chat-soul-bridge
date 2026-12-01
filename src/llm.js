@@ -286,7 +286,7 @@ function createGeminiClient({
       }
       return '';
     },
-    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false }) {
+    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false, maxContextTurns: callMaxTurns = null }) {
       const systemInstruction = getSystemInstruction(chatKey);
       const activeTools = typeof getTools === 'function' ? getTools(chatKey, toolContext) || [] : tools;
       const { images: normImgs, gifNotes } = normalizeImagesForLlm(images);
@@ -298,7 +298,8 @@ function createGeminiClient({
       }
       if (contentParts.length === 0) return '';
 
-      const historySteps = loadContextSteps(chatKey, maxContextTurns);
+      const effectiveTurns = Number.isFinite(Number(callMaxTurns)) && Number(callMaxTurns) > 0 ? Number(callMaxTurns) : maxContextTurns;
+      const historySteps = loadContextSteps(chatKey, effectiveTurns);
       const currentUserStep = { type: 'user_input', content: contentParts };
 
       let lastErr;
@@ -539,11 +540,12 @@ function createOpenAICompatibleClient({
       }
       return '';
     },
-    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false }) {
+    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false, maxContextTurns: callMaxTurns = null }) {
       const systemInstruction = getSystemInstruction(chatKey);
       const activeTools = typeof getTools === 'function' ? getTools(chatKey, toolContext) || [] : tools;
       const fnTools = toOpenAITools(activeTools);
-      const history = loadContextMessages(chatKey, maxContextTurns).map((m) => ({
+      const effectiveTurns = Number.isFinite(Number(callMaxTurns)) && Number(callMaxTurns) > 0 ? Number(callMaxTurns) : maxContextTurns;
+      const history = loadContextMessages(chatKey, effectiveTurns).map((m) => ({
         role: m.role === 'model' ? 'assistant' : 'user',
         content: m.text,
       }));
@@ -790,11 +792,12 @@ function createAnthropicClient({
       }
       return '';
     },
-    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false }) {
+    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false, maxContextTurns: callMaxTurns = null }) {
       const systemInstruction = getSystemInstruction(chatKey);
       const activeTools = typeof getTools === 'function' ? getTools(chatKey, toolContext) || [] : tools;
       const claudeTools = toClaudeTools(activeTools);
-      const history = loadContextMessages(chatKey, maxContextTurns).map((m) => ({
+      const effectiveTurns = Number.isFinite(Number(callMaxTurns)) && Number(callMaxTurns) > 0 ? Number(callMaxTurns) : maxContextTurns;
+      const history = loadContextMessages(chatKey, effectiveTurns).map((m) => ({
         role: m.role === 'model' ? 'assistant' : 'user',
         content: m.text,
       }));
@@ -1097,7 +1100,7 @@ function createAgyCliClient({
       // agy-cli 模式下跳过后台额外起进程生成图注，避免多占一轮 CLI 额度
       return '';
     },
-    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false }) {
+    async chat(chatKey, { text, persistText, images = [], toolContext = {}, allowSkip = false, noSave = false, maxContextTurns: callMaxTurns = null }) {
       const session = ensureSession(chatKey);
       const { images: normImgs, gifNotes } = normalizeImagesForLlm(images);
       const tempImgPaths = writeTempImages(normImgs);
@@ -1115,7 +1118,8 @@ function createAgyCliClient({
       if (!session.initialized) {
         const sys = getSystemInstruction(chatKey) || '';
         const toolsBrief = executeTool ? formatAgyToolsBrief(activeTools) : '';
-        const history = loadContextMessages(chatKey, maxContextTurns);
+        const effectiveTurns = Number.isFinite(Number(callMaxTurns)) && Number(callMaxTurns) > 0 ? Number(callMaxTurns) : maxContextTurns;
+        const history = loadContextMessages(chatKey, effectiveTurns);
         const histBlock =
           history.length > 0
             ? `\n\n【近期历史对话（承接上下文用）】\n${history

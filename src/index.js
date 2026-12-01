@@ -78,6 +78,13 @@ import {
   seedDefaultSlang,
   sniffAndLearnSlang,
 } from './slang.js';
+import {
+  buildSummaryContext,
+  ensureSummaryFile,
+  getSummaryFilePath,
+  noteMessageForSummary,
+  warmupSummaries,
+} from './summary.js';
 import { markSyncHandled, syncMemoryAndCatchup, waitForClientReady } from './sync.js';
 import {
   configureTodos,
@@ -178,6 +185,12 @@ function collectConfiguredSecrets(cfg) {
     if (p && typeof p === 'object' && typeof p.apiKey === 'string' && p.apiKey.trim()) {
       list.push(p.apiKey.trim());
     }
+  }
+  if (typeof cfg?.helperLlm?.apiKey === 'string' && cfg.helperLlm.apiKey.trim()) {
+    const resolvedHelperKey = cfg.helperLlm.apiKey
+      .replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, k) => process.env[k] || '')
+      .trim();
+    if (resolvedHelperKey) list.push(resolvedHelperKey);
   }
   return list;
 }
@@ -335,10 +348,65 @@ const llm = createLlmClient({
 });
 
 /**
+ * 解析共用免费小模型（config.helperLlm）：多 Bot 共用根目录 .env 一份 Key（如智谱 glm-4-flash），
+ * 供滚动聊天摘要（summary）、群聊语义裁判（semanticJudge）与后台异步偷学新梗共同复用。
+ */
+function resolveHelperLlm() {
+  const h = config.helperLlm || {};
+  if (h.enabled === false) {
+    return { enabled: false, client: null, model: '', label: '关' };
+  }
+  const proto = String(h.protocol || 'openai').trim().toLowerCase();
+  if (proto === 'agy-cli' || proto === 'agy' || proto === 'antigravity') {
+    return { enabled: false, client: null, model: '', label: '未启用(仅支持HTTP协议)' };
+  }
+  const baseUrl = expandEnvString(h.baseUrl || '');
+  const envFallbackKey =
+    (baseUrl.includes('bigmodel.cn') ? process.env.ZHIPU_API_KEY : '') ||
+    (baseUrl.includes('siliconflow') ? process.env.SILICONFLOW_API_KEY : '') ||
+    (proto === 'gemini' || proto === 'google' ? process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY : '') ||
+    process.env.HELPER_LLM_API_KEY ||
+    '';
+  const apiKey = expandEnvString(h.apiKey || '') || envFallbackKey || '';
+  const model = String(h.model || '').trim();
+  const fallbacks = Array.isArray(h.fallbackModels) ? h.fallbackModels.filter(Boolean) : [];
+  if (!apiKey || apiKey.startsWith('请替换') || apiKey.startsWith('your_') || !model) {
+    return { enabled: false, client: null, model: '', label: '未配置Key(自动回退)' };
+  }
+  if ((proto === 'openai' || proto === 'deepseek' || proto === 'anthropic' || proto === 'claude') && !baseUrl) {
+    return { enabled: false, client: null, model: '', label: '未配置baseUrl(自动回退)' };
+  }
+  try {
+    const client = createLlmClient({
+      providerName: 'helper-llm',
+      protocol: proto,
+      apiKey,
+      baseUrl,
+      model,
+      fallbackModels: fallbacks,
+      temperature: 0.2,
+      maxTokens: 320,
+      thinkingLevel: 'none',
+      tools: [],
+      getSystemInstruction: () => '',
+    });
+    if (client?.supportsQuickJudge && typeof client.quickText === 'function') {
+      return { enabled: true, client, model, label: `共用小模型(${proto}/${model})` };
+    }
+  } catch (err) {
+    log('初始化共用小模型失败（已自动回退）:', err?.message || err);
+  }
+  return { enabled: false, client: null, model: '', label: '初始化失败(自动回退)' };
+}
+
+const helperLlm = resolveHelperLlm();
+
+/**
  * 解析群聊后续语义裁判客户端（零额外配置自动适配）：
  *   1. 若显式指定了 semanticJudge.provider -> 用该 HTTP 提供商；
- *   2. 若当前主模型是 HTTP 协议（DeepSeek/OpenAI/Gemini/Claude）-> 直接复用当前模型（关思考、0 工具、max_tokens=16）；
- *   3. 若当前主模型是 agy-cli：优先探测已配置有效 Key 的 HTTP 轻量模型（如 gemini + captionModel），没有则自动降级为主模型 [SKIP] 静默权。
+ *   2. 若已配置共用免费小模型（helperLlm）-> 优先复用（省主模型额度、极速判定）；
+ *   3. 若当前主模型是 HTTP 协议（DeepSeek/OpenAI/Gemini/Claude）-> 直接复用当前模型（关思考、0 工具、max_tokens=16）；
+ *   4. 若当前主模型是 agy-cli：优先探测已配置有效 Key 的 HTTP 轻量模型，没有则自动降级为主模型 [SKIP] 静默权。
  */
 function resolveSemanticJudge() {
   const sj = config.groupTrigger?.semanticJudge || {};
@@ -405,6 +473,15 @@ function resolveSemanticJudge() {
     if (ext) return ext;
   }
 
+  if (helperLlm.enabled && helperLlm.client) {
+    return {
+      mode: 'http',
+      client: helperLlm.client,
+      model: explicitModel || helperLlm.model,
+      label: `共用小模型裁判(${explicitModel || helperLlm.model})`,
+    };
+  }
+
   if (llm?.supportsQuickJudge && typeof llm.quickText === 'function') {
     const targetModel = explicitModel || llmModel;
     return {
@@ -432,6 +509,60 @@ function resolveSemanticJudge() {
 }
 
 const semanticJudge = resolveSemanticJudge();
+
+function getSummaryHelperClient() {
+  if (helperLlm.enabled && helperLlm.client) {
+    return { client: helperLlm.client, model: helperLlm.model };
+  }
+  if (semanticJudge?.mode === 'http' && semanticJudge.client) {
+    return { client: semanticJudge.client, model: semanticJudge.model || '' };
+  }
+  return { client: null, model: '' };
+}
+
+function notifySummaryOnMessage(chatKey) {
+  if (config.summary?.enabled === false) return;
+  const { client, model } = getSummaryHelperClient();
+  if (!client) return;
+  noteMessageForSummary({
+    chatKey,
+    helperClient: client,
+    preferredModel: model,
+    summaryConfig: config.summary,
+    botName: getPersona().name,
+    ownerId: config.ownerId,
+    log,
+  });
+}
+
+function getActiveSummaryChatKeys() {
+  const keys = [];
+  if (config.ownerId) keys.push(`private:${config.ownerId}`);
+  const groupIds = new Set([
+    ...(config.allow?.groups || []),
+    ...(config.memoryPrivacy?.trustedGroups || []),
+    ...(config.memoryPrivacy?.privateMemoryGroups || []),
+  ]);
+  for (const gid of groupIds) {
+    if (gid) keys.push(`group:${gid}`);
+  }
+  return keys;
+}
+
+function triggerBackgroundSummaryWarmup() {
+  if (config.summary?.enabled === false) return;
+  const { client, model } = getSummaryHelperClient();
+  if (!client) return;
+  void warmupSummaries({
+    chatKeys: getActiveSummaryChatKeys(),
+    helperClient: client,
+    preferredModel: model,
+    summaryConfig: config.summary,
+    botName: getPersona().name,
+    ownerId: config.ownerId,
+    log,
+  });
+}
 
 // 每个会话串行排队，避免并发消息打乱 previous_interaction_id
 const chatQueues = new Map();
@@ -710,6 +841,7 @@ async function sendReply(event, text, { replyToMessageId = '' } = {}) {
       text: parts[i],
     }).then((r) => {
       if (r && !r.ok && !r.skipped) log('写入记忆库失败(发):', r.error || r);
+      else if (i === parts.length - 1) notifySummaryOnMessage(chatKey);
     });
   }
 
@@ -1481,7 +1613,17 @@ async function maybeSendProactive(chatKey, targetEvent) {
         }
       }
 
-      const recent = getRecentMessages(chatKey, 6);
+      const summaryCtx = buildSummaryContext({
+        chatKey,
+        ownerId: config.ownerId,
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
+        summaryConfig: config.summary,
+        baseMaxContextTurns: activeLlm.maxContextTurns,
+        baseGroupRecentCount: 6,
+      });
+
+      const recent = getRecentMessages(chatKey, summaryCtx.hasOwnSummary ? 4 : 6);
       const recentBlock = recent.length
         ? `\n【之前聊到这儿】\n${recent.map((m) => `${m.time} ${m.sender}: ${m.text}`).join('\n')}`
         : '';
@@ -1510,7 +1652,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
           : '';
       const exprBlock = exprHint ? `\n${exprHint}` : '';
 
-      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
+      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${summaryCtx.promptBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
       log(`触发主动找你聊: ${chatKey}（已冷场 ${Math.floor(idleMs / 60000)} 分，命中率 ${Math.round(prob * 100)}%）`);
 
       let directSent = false;
@@ -1526,6 +1668,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
         text: prompt,
         persistText: `[${nowStr.slice(11, 16)}] （主动发起闲聊）`,
         toolContext,
+        maxContextTurns: summaryCtx.effectiveMaxContextTurns,
       });
 
       if (reply && !directSent) {
@@ -1968,6 +2111,7 @@ async function handleMessage(event) {
       ts: event.time ? Number(event.time) : Date.now() / 1000,
     }).then((r) => {
       if (r && !r.ok && !r.skipped) log('写入记忆库失败(收):', r.error || r);
+      else notifySummaryOnMessage(chatKey);
     });
   }
 
@@ -2070,9 +2214,22 @@ async function handleMessage(event) {
         if (todoLine) contextPrefix += `\n${todoLine}`;
       }
 
+      const summaryCtx = buildSummaryContext({
+        chatKey,
+        ownerId: config.ownerId,
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
+        summaryConfig: config.summary,
+        baseMaxContextTurns: activeLlm.maxContextTurns,
+        baseGroupRecentCount: 9,
+      });
+      if (summaryCtx.promptBlock) {
+        contextPrefix += summaryCtx.promptBlock;
+      }
+
       const presentIds = [event.user_id];
       if (event.message_type === 'group') {
-        const recent = getRecentMessages(chatKey, 10).slice(0, -1);
+        const recent = getRecentMessages(chatKey, summaryCtx.effectiveGroupRecentCount + 1).slice(0, -1);
         for (const m of recent) presentIds.push(m.user_id);
         if (recent.length > 0) {
           const historyLines = recent
@@ -2300,6 +2457,7 @@ async function handleMessage(event) {
         toolContext,
         allowSkip: allowSkipTurn,
         noSave: useDeferredSave,
+        maxContextTurns: summaryCtx.effectiveMaxContextTurns,
       });
 
       if (allowSkipTurn && toolContext.skipped && !directSent) {
@@ -2389,11 +2547,13 @@ async function handleMessage(event) {
         rawTextForTrigger
       ) {
         const quickClient =
-          semanticJudge?.mode === 'http' && semanticJudge.client
-            ? semanticJudge.client
-            : llm?.supportsQuickJudge && typeof llm.quickText === 'function'
-              ? llm
-              : null;
+          helperLlm.enabled && helperLlm.client
+            ? helperLlm.client
+            : semanticJudge?.mode === 'http' && semanticJudge.client
+              ? semanticJudge.client
+              : llm?.supportsQuickJudge && typeof llm.quickText === 'function'
+                ? llm
+                : null;
         if (quickClient) {
           const scopeForAsync =
             slangScope ||
@@ -2410,7 +2570,7 @@ async function handleMessage(event) {
             existingHits: slangHits,
             slangScope: scopeForAsync,
             quickClient,
-            preferredModel: semanticJudge?.model || '',
+            preferredModel: (helperLlm.enabled ? helperLlm.model : semanticJudge?.model) || '',
             searchFn: config.tools?.webSearch !== false ? freeWebSearch : null,
             timeoutMs: config.slang?.sniffTimeoutMs ?? 3500,
             cooldownMs: config.slang?.asyncLlmCooldownMs ?? 30000,
@@ -2597,6 +2757,9 @@ async function triggerOnlineSyncGate(reason = 'ws_open') {
       return;
     }
 
+    // 离线同步落盘后，后台非阻塞预热缺失的滚动聊天摘要（0 阻塞离线补回）
+    triggerBackgroundSummaryWarmup();
+
     if (config.startupCatchup?.replyUnread !== false && syncRes.unreadTargets.length > 0) {
       for (const target of syncRes.unreadTargets) {
         await handleOfflineUnreadTarget(target, syncStartedAt);
@@ -2668,6 +2831,7 @@ ensureMediaArchiveDir();
 ensureDiaryDir(diaryDir);
 ensureTodosFile();
 ensureRateLimitFile();
+ensureSummaryFile();
 onTodosChanged(() => scheduleNextTodoCheck());
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.once(sig, () => {
@@ -2694,6 +2858,9 @@ if (config.reply?.typingDelay !== false) {
 }
 log(
   `群聊续聊判断已就绪: 回声检测 ${config.groupTrigger?.followupEchoEnabled !== false ? '开' : '关'} | 短时指代 ${Math.round(Number(config.groupTrigger?.followupDirectWindowMs ?? 25000) / 1000)}s | 语义裁判 ${semanticJudge.label}`
+);
+log(
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 8)}条/瘦身至${Number(config.summary?.slimContextTurns ?? 5)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 4)}条群原话)` : '关'} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);

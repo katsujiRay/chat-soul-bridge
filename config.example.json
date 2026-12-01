@@ -67,6 +67,17 @@
     }
   },
 
+  "helperLlm": {
+    "_comment": "【2.5 可选：共用免费小模型（多 Bot 共用根目录 .env 一份 Key）】供「最近聊天滚动摘要(summary)」「群聊语义裁判(semanticJudge)」「后台异步偷学新梗(slang.asyncLlmLearn)」共用，彻底省主模型额度；默认推荐智谱免费 glm-4-flash（国内直连约 0.4 秒），也可换硅基流动 Qwen2.5-7B-Instruct / Gemini Flash-Lite / 本地 Ollama；未填 apiKey 时自动回退",
+    "enabled": true,
+    "protocol": "openai",
+    "apiKey": "${ZHIPU_API_KEY}",
+    "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+    "model": "glm-4-flash",
+    "fallbackModels": ["glm-4-flash-250414"],
+    "timeoutMs": 12000
+  },
+
   "_comment_proxy": "【3. 网络代理（可选）】HTTP/HTTPS 代理地址（如 http://127.0.0.1:7890）；若已开 TUN 全局代理或在 .env 配了 HTTPS_PROXY 则留空；127.0.0.1/localhost 自动直连",
   "proxyUrl": "",
 
@@ -204,6 +215,21 @@
     "fullWindowHours": 12,
     "overnightMaxTurns": 4,
     "maxAgeHours": 48
+  },
+
+  "summary": {
+    "_comment": "【11.5 免费小模型滚动聊天摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db 的 msg 表，后台异步按会话滚动生成精简摘要（0ms 不阻塞回复），并按 memoryPrivacy 三级隔离拼装私聊/群聊近况；本会话有新鲜摘要时自动将每轮原始对话瘦身至 slimContextTurns(默认5轮) + 群原话 slimGroupRecentMessages(默认4条)，大幅省主模型 token；未配小模型或暂无摘要时自动无缝回退完整条数",
+    "enabled": true,
+    "triggerEveryMessages": 8,
+    "minIntervalMs": 120000,
+    "maxSourceMessages": 35,
+    "maxSummaryChars": 200,
+    "maxSummaryAgeHours": 48,
+    "slimContextTurns": 5,
+    "slimGroupRecentMessages": 4,
+    "includeCrossChatSummary": true,
+    "maxCrossChatGroups": 2,
+    "timeoutMs": 12000
   },
 
   "emotion": {

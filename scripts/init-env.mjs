@@ -21,6 +21,7 @@ import { ensureMediaArchiveDir } from '../src/media-archive.js';
 import { CODE_ROOT, getBotRuntime } from '../src/runtime.js';
 import { ensureRateLimitFile } from '../src/safety.js';
 import { ensureSlangDb, seedDefaultSlang } from '../src/slang.js';
+import { ensureSummaryFile } from '../src/summary.js';
 import { discoverSnowLumaConfigs, probeDiscoveredBots } from '../src/snowluma-discover.js';
 import { ensureTodosFile } from '../src/todos.js';
 
@@ -218,6 +219,8 @@ async function initCurrentDirectory() {
   log(todoExisted ? '动态待办清单已存在: state/todos.json' : '已新建动态待办清单: state/todos.json');
   const rlExisted = ensureRateLimitFile();
   log(rlExisted ? '风控限流记录已存在: state/rate-limit.json' : '已新建风控限流记录: state/rate-limit.json');
+  const sumExisted = ensureSummaryFile();
+  log(sumExisted ? '滚动聊天摘要已存在: state/summaries.json' : '已新建滚动聊天摘要: state/summaries.json');
 
   // 5. 友好提示缺失的配置文件，并在显式 init 时无损补齐已有 config.json 缺失的新版本配置项
   const curConfigPath = path.join(ROOT, 'config.json');
