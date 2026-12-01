@@ -280,7 +280,7 @@ npm run sync-memory -- --bot=bot_1000000000
 | `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（`7`）、`injectMaxItems`（`5`） |
 | `forward` | 合并转发与乐子搬运：`autoExpand`、`maxExpandItems`（`60`）、`maxExpandDepth`（`5`）、`maxExpandImages`（`4`）、`maxSendNodes`（`20`）、`funShare`（`enabled` / `ownerSilentMinutes: 10` / `cooldownMinutes: 45` / `hintChance: 0.55`） |
 | `tools` | 联网检索开关：`webSearch`（免费搜索与正文抓取）、`googleSearch`（Gemini 原生搜索） |
-| `imageGen` | 多协议 AI 画图（`chat_draw_image`）：支持 `antigravity`（`agy-cli` 免 Key + 参考图）、`zhipu`（免费 `cogview-3-flash`）、`siliconflow`、`gemini`、`openai` |
+| `imageGen` | 多协议 AI 画图（`chat_draw_image`）：支持 `siliconflow`（`Qwen/Qwen-Image` + `editModel: Qwen/Qwen-Image-Edit-2509` 自动带 `assets/` 参考图一致生图）、`antigravity`（`agy-cli` 免 Key + 参考图）、`zhipu`（免费 `cogview-3-flash`）、`gemini`、`openai`，支持 `fallbackProviders` 自动兜底 |
 | `impressions` | 人物印象库（`state/impressions.db`）：`enabled`、`injectMaxUsers`（`2`）、`maxCharsPerUser`（`60`） |
 | `slang` | 三层本地梗库（`state/slang.db`）：`enabled`、`seedBuiltins`、`autoSniff`、`repeatDetect`、`asyncLlmLearn`（默认 `false` 按需开启）、`sniffTimeoutMs`、`injectMaxHits` |
 | `expression` | 动态表情包与小黄脸引擎：`enabled`、`faceEnabled`（关闭时硬剥离短码）、`memeEnabled`、`memeBaseChance`（`0.28`）、`memeTagMatchBoost`（`0.45`）、`memeCooldownTurns/Ms`（3 轮且 2 分钟）、`emojiChance`（`0.38`，设 `0` 严格关闭）、`maxSuggestMemes`（`6`） |

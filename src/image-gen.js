@@ -1,10 +1,10 @@
 /**
  * 多协议 AI 画图 / 文生图引擎（零写死模型与接口地址，全部由 config.json 的 imageGen 驱动）
  *
- * 支持三大通用协议：
+ * 支持三大通用协议 + 多通道自动兜底（fallbackProviders）：
  *   1. agy-cli：Google Antigravity CLI 内置 image-generator 子代理（免 API Key，支持带角色参考图保持外貌一致）；
  *   2. gemini ：Google Gemini 原生生图模型（@google/genai Interactions API v1beta，支持带角色参考图保持外貌一致）；
- *   3. openai ：标准 OpenAI 兼容 /images/generations（支持智谱免费 cogview-3-flash / 硅基流动 Kolors & FLUX / GPT Image / 兼容中转）。
+ *   3. openai ：标准 OpenAI 兼容 /images/generations（支持硅基流动 Qwen-Image / Qwen-Image-Edit-2509 参考图一致生图 / Kolors、智谱免费 cogview-3-flash、GPT Image 等）。
  *
  * 返回统一的 { ok: true, data: '<base64>', mimeType: 'image/png', model }，
  * 由上层直接通过 OneBot base64:// 发送到聊天窗口，避免外链防盗链或超时失效。
@@ -34,7 +34,60 @@ function resolveAgyBin(customBin = '') {
   return process.platform === 'win32' ? 'agy.exe' : 'agy';
 }
 
-/** 从 config.imageGen 解析当前生效的生图提供商配置 */
+function resolveSingleImageGenProvider(providers, providerName, cooldownMs = 30000) {
+  const name = String(providerName || '').trim();
+  const entry = providers[name];
+  if (!entry) {
+    return { enabled: false, error: `imageGen.providers 中不存在 "${name}"` };
+  }
+
+  const protocol = String(entry.protocol || name).trim().toLowerCase();
+  if (protocol === 'agy-cli' || protocol === 'agy' || protocol === 'antigravity') {
+    return {
+      enabled: true,
+      providerName: name,
+      protocol: 'agy-cli',
+      binPath: expandEnvString(entry.binPath || ''),
+      model: String(entry.model || '').trim(),
+      thinkingLevel: String(entry.thinkingLevel || 'low').trim(),
+      timeoutMs: Math.max(30000, Number(entry.timeoutMs ?? 120000)),
+      cooldownMs,
+    };
+  }
+
+  const envFallbackKey =
+    process.env[`${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`] ||
+    (protocol === 'gemini' ? process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY : '') ||
+    (protocol === 'openai' ? process.env.OPENAI_API_KEY : '');
+
+  const apiKey = expandEnvString(entry.apiKey) || envFallbackKey || '';
+  const baseUrl = expandEnvString(entry.baseUrl) || '';
+  const model = String(entry.model || '').trim();
+  const editModel = String(entry.editModel || '').trim();
+  const fallbackModels = Array.isArray(entry.fallbackModels) ? entry.fallbackModels.filter(Boolean) : [];
+
+  if ((!model && !editModel) || !apiKey) {
+    return { enabled: false, error: `请在 config.json 的 imageGen.providers.${name} 中配置 model 和 apiKey` };
+  }
+
+  return {
+    enabled: true,
+    providerName: name,
+    protocol: protocol === 'google' ? 'gemini' : protocol,
+    apiKey,
+    baseUrl,
+    model: model || editModel,
+    editModel,
+    fallbackModels,
+    size: String(entry.size || '1024x1024'),
+    cfg: entry.cfg != null && entry.cfg !== '' ? Number(entry.cfg) : undefined,
+    steps: entry.steps != null && entry.steps !== '' ? Number(entry.steps) : undefined,
+    timeoutMs: Math.max(30000, Number(entry.timeoutMs ?? 120000)),
+    cooldownMs,
+  };
+}
+
+/** 从 config.imageGen 解析当前生效的生图提供商配置（支持 fallbackProviders 自动兜底） */
 export function resolveImageGenConfig(config) {
   const ig = config?.imageGen;
   if (!ig || ig.enabled !== true) {
@@ -42,54 +95,46 @@ export function resolveImageGenConfig(config) {
   }
   const providers = ig.providers && typeof ig.providers === 'object' ? ig.providers : {};
   const activeName = String(ig.active || '').trim();
-  const entry = providers[activeName];
-  if (!entry) {
-    return { enabled: false, error: `imageGen.active="${activeName}" 在 imageGen.providers 中不存在` };
-  }
-
-  const protocol = String(entry.protocol || activeName).trim().toLowerCase();
-  if (protocol === 'agy-cli' || protocol === 'agy' || protocol === 'antigravity') {
+  const cooldownMs = Number(ig.cooldownMs ?? 30000);
+  const primary = resolveSingleImageGenProvider(providers, activeName, cooldownMs);
+  if (!primary.enabled) {
     return {
-      enabled: true,
-      providerName: activeName,
-      protocol: 'agy-cli',
-      binPath: expandEnvString(entry.binPath || ''),
-      model: String(entry.model || '').trim(),
-      thinkingLevel: String(entry.thinkingLevel || 'low').trim(),
-      timeoutMs: Math.max(30000, Number(entry.timeoutMs ?? 120000)),
-      cooldownMs: Number(ig.cooldownMs ?? 30000),
+      enabled: false,
+      error: providers[activeName]
+        ? primary.error
+        : `imageGen.active="${activeName}" 在 imageGen.providers 中不存在`,
     };
   }
 
-  const envFallbackKey =
-    process.env[`${activeName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`] ||
-    (protocol === 'gemini' ? process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY : '') ||
-    (protocol === 'openai' ? process.env.OPENAI_API_KEY : '');
-
-  const apiKey = expandEnvString(entry.apiKey) || envFallbackKey || '';
-  const baseUrl = expandEnvString(entry.baseUrl) || '';
-  const model = String(entry.model || '').trim();
-  const fallbackModels = Array.isArray(entry.fallbackModels) ? entry.fallbackModels.filter(Boolean) : [];
-
-  if (!model || !apiKey) {
-    return { enabled: false, error: `请在 config.json 的 imageGen.providers.${activeName} 中配置 model 和 apiKey` };
+  const seen = new Set([activeName]);
+  const fallbacks = [];
+  if (Array.isArray(ig.fallbackProviders)) {
+    for (const rawName of ig.fallbackProviders) {
+      const fbName = String(rawName || '').trim();
+      if (!fbName || seen.has(fbName)) continue;
+      seen.add(fbName);
+      const resolved = resolveSingleImageGenProvider(providers, fbName, cooldownMs);
+      if (resolved.enabled) fallbacks.push(resolved);
+    }
   }
 
   return {
-    enabled: true,
-    providerName: activeName,
-    protocol: protocol === 'google' ? 'gemini' : protocol,
-    apiKey,
-    baseUrl,
-    model,
-    fallbackModels,
-    size: String(entry.size || '1024x1024'),
-    cooldownMs: Number(ig.cooldownMs ?? 30000),
+    ...primary,
+    fallbacks,
   };
 }
 
-/** 根据 aspect_ratio 映射分辨率（SiliconFlow / 智谱 / 标准 OpenAI 分别适配支持尺寸） */
+/** 根据 aspect_ratio 映射分辨率（Qwen-Image / SiliconFlow / 智谱 / 标准 OpenAI 分别适配支持尺寸） */
 function aspectToSize(aspectRatio, fallbackSize = '1024x1024', vendor = 'openai') {
+  const qwenMap = {
+    '1:1': '1328x1328',
+    '16:9': '1664x928',
+    '9:16': '928x1664',
+    '4:3': '1472x1140',
+    '3:4': '1140x1472',
+    '3:2': '1584x1056',
+    '2:3': '1056x1584',
+  };
   const sfMap = {
     '1:1': '1024x1024',
     '16:9': '1024x576',
@@ -111,8 +156,29 @@ function aspectToSize(aspectRatio, fallbackSize = '1024x1024', vendor = 'openai'
     '4:3': '1024x768',
     '3:4': '768x1024',
   };
-  const map = vendor === 'siliconflow' ? sfMap : vendor === 'zhipu' ? zhipuMap : oaiMap;
+  const map =
+    vendor === 'qwen-image'
+      ? qwenMap
+      : vendor === 'siliconflow'
+        ? sfMap
+        : vendor === 'zhipu'
+          ? zhipuMap
+          : oaiMap;
   return map[String(aspectRatio || '').trim()] || fallbackSize;
+}
+
+function isQwenImageEditModel(modelName) {
+  return /qwen-image-edit/i.test(String(modelName || ''));
+}
+
+function isQwenImageModel(modelName) {
+  return /qwen-image/i.test(String(modelName || ''));
+}
+
+function formatReferenceEditPrompt(prompt) {
+  const clean = String(prompt || '').trim();
+  if (/参考图|设定图|三视图/.test(clean)) return clean;
+  return `保持参考图中角色的完整外貌特征（发型、发色、瞳色、饰品与服饰），去掉三视图/设定稿排版，按以下描述绘制单张完整插画：\n${clean}`;
 }
 
 /** 协议 1：Google Gemini 原生 Interactions API 生图（支持可选多模态参考图） */
@@ -187,14 +253,13 @@ async function generateWithGemini(cfg, { prompt, aspectRatio = '', referenceImag
   return { ok: false, error: lastErr?.message || String(lastErr || 'Gemini 生图失败') };
 }
 
-/** 协议 2：OpenAI 兼容 /images/generations（支持智谱 / 硅基流动 / 标准 OpenAI，b64_json 与 url 自动下载转 base64） */
-async function generateWithOpenAI(cfg, { prompt, aspectRatio = '' }) {
+/** 协议 2：OpenAI 兼容 /images/generations（支持硅基流动 Qwen-Image / Qwen-Image-Edit-2509 / Kolors、智谱、标准 OpenAI） */
+async function generateWithOpenAI(cfg, { prompt, aspectRatio = '', referenceImages = [] }) {
   if (!cfg.baseUrl) {
     return { ok: false, error: `请在 config.json 的 imageGen.providers.${cfg.providerName}.baseUrl 中配置生图接口地址` };
   }
   const trimmed = cfg.baseUrl.replace(/\/$/, '');
   const endpoint = trimmed.endsWith('/images/generations') ? trimmed : `${trimmed}/images/generations`;
-  const modelChain = [cfg.model, ...(cfg.fallbackModels || [])].filter(Boolean);
   const isSiliconFlow =
     cfg.protocol === 'siliconflow' || /siliconflow\.(cn|com)/i.test(endpoint);
   const isZhipu =
@@ -202,30 +267,83 @@ async function generateWithOpenAI(cfg, { prompt, aspectRatio = '' }) {
   const vendor = isSiliconFlow ? 'siliconflow' : isZhipu ? 'zhipu' : 'openai';
   const size = aspectToSize(aspectRatio, cfg.size, vendor);
 
+  const validRefs = (Array.isArray(referenceImages) ? referenceImages : [])
+    .filter((img) => img && img.data)
+    .slice(0, 3);
+  const hasRefs = validRefs.length > 0;
+  const refDataUris = validRefs.map(
+    (img) => `data:${img.mimeType || 'image/png'};base64,${img.data}`,
+  );
+
+  // 智能模型链：带参考图优先走 editModel（如 Qwen/Qwen-Image-Edit-2509）；无参考图自动跳过仅支持图生图的 edit 模型并回退到 Qwen/Qwen-Image
+  const rawChain = hasRefs
+    ? [cfg.editModel, cfg.model, ...(cfg.fallbackModels || [])]
+    : [cfg.model, ...(cfg.fallbackModels || [])];
+  const modelChain = [];
+  let skippedOnlyEdit = false;
+  for (const m of rawChain) {
+    const clean = String(m || '').trim();
+    if (!clean) continue;
+    if (isSiliconFlow && !hasRefs && isQwenImageEditModel(clean)) {
+      skippedOnlyEdit = true;
+      continue;
+    }
+    if (!modelChain.includes(clean)) modelChain.push(clean);
+  }
+  if (isSiliconFlow && !hasRefs && skippedOnlyEdit && !modelChain.includes('Qwen/Qwen-Image')) {
+    modelChain.unshift('Qwen/Qwen-Image');
+  }
+
+  const timeoutMs = Math.max(30000, Number(cfg.timeoutMs ?? 120000));
   let lastErr;
   for (const targetModel of modelChain) {
     try {
-      const reqBody = isSiliconFlow
-        ? {
+      let reqBody;
+      if (isSiliconFlow) {
+        if (isQwenImageEditModel(targetModel)) {
+          reqBody = {
+            model: targetModel,
+            prompt: hasRefs ? formatReferenceEditPrompt(prompt) : prompt,
+            num_inference_steps: Number(cfg.steps || 25),
+            cfg: Number(cfg.cfg ?? 4.0),
+          };
+          if (refDataUris[0]) reqBody.image = refDataUris[0];
+          if (refDataUris[1] && /2509/i.test(targetModel)) reqBody.image2 = refDataUris[1];
+          if (refDataUris[2] && /2509/i.test(targetModel)) reqBody.image3 = refDataUris[2];
+        } else if (isQwenImageModel(targetModel)) {
+          reqBody = {
+            model: targetModel,
+            prompt,
+            image_size: aspectToSize(aspectRatio, '1328x1328', 'qwen-image'),
+            num_inference_steps: Number(cfg.steps || 25),
+            cfg: Number(cfg.cfg ?? 4.0),
+          };
+        } else {
+          reqBody = {
             model: targetModel,
             prompt,
             image_size: size,
             batch_size: 1,
-            num_inference_steps: 20,
+            num_inference_steps: Number(cfg.steps || 20),
             guidance_scale: 7.5,
-          }
-        : isZhipu
-          ? {
-              model: targetModel,
-              prompt,
-              size,
-            }
-          : {
-              model: targetModel,
-              prompt,
-              n: 1,
-              size,
-            };
+          };
+          if (refDataUris[0]) reqBody.image = refDataUris[0];
+        }
+      } else if (isZhipu) {
+        reqBody = {
+          model: targetModel,
+          prompt,
+          size,
+        };
+      } else {
+        reqBody = {
+          model: targetModel,
+          prompt,
+          n: 1,
+          size,
+        };
+      }
+
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -233,7 +351,7 @@ async function generateWithOpenAI(cfg, { prompt, aspectRatio = '' }) {
           Authorization: `Bearer ${cfg.apiKey}`,
         },
         body: JSON.stringify(reqBody),
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
@@ -443,7 +561,17 @@ async function generateWithAgyCli(cfg, { prompt, aspectRatio = '', referenceImag
   }
 }
 
-/** 统一文生图入口 */
+async function generateWithSingleProvider(cfg, { prompt, aspectRatio = '', referenceImages = [] }) {
+  if (cfg.protocol === 'agy-cli') {
+    return generateWithAgyCli(cfg, { prompt, aspectRatio, referenceImages });
+  }
+  if (cfg.protocol === 'gemini') {
+    return generateWithGemini(cfg, { prompt, aspectRatio, referenceImages });
+  }
+  return generateWithOpenAI(cfg, { prompt, aspectRatio, referenceImages });
+}
+
+/** 统一文生图入口（主通道失败时自动按 fallbackProviders 顺序无缝兜底） */
 export async function generateImage(imageGenConfig, { prompt, aspectRatio = '', referenceImages = [] }) {
   if (!imageGenConfig?.enabled) {
     return { ok: false, error: imageGenConfig?.error || '未启用 imageGen 生图功能' };
@@ -452,11 +580,21 @@ export async function generateImage(imageGenConfig, { prompt, aspectRatio = '', 
   if (!cleanPrompt) {
     return { ok: false, error: 'prompt 画面描述不能为空' };
   }
-  if (imageGenConfig.protocol === 'agy-cli') {
-    return generateWithAgyCli(imageGenConfig, { prompt: cleanPrompt, aspectRatio, referenceImages });
+  const chain = [
+    imageGenConfig,
+    ...(Array.isArray(imageGenConfig.fallbacks) ? imageGenConfig.fallbacks : []),
+  ];
+  const errors = [];
+  for (const providerCfg of chain) {
+    const res = await generateWithSingleProvider(providerCfg, {
+      prompt: cleanPrompt,
+      aspectRatio,
+      referenceImages,
+    });
+    if (res?.ok && res.data) {
+      return { ...res, provider: providerCfg.providerName };
+    }
+    errors.push(`${providerCfg.providerName || providerCfg.protocol}: ${res?.error || '生图失败'}`);
   }
-  if (imageGenConfig.protocol === 'gemini') {
-    return generateWithGemini(imageGenConfig, { prompt: cleanPrompt, aspectRatio, referenceImages });
-  }
-  return generateWithOpenAI(imageGenConfig, { prompt: cleanPrompt, aspectRatio });
+  return { ok: false, error: errors.join(' | ') };
 }

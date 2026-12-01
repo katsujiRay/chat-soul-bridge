@@ -285,11 +285,22 @@
   },
 
   "imageGen": {
-    "_comment": "【16. AI 画图工具（chat_draw_image，可选）】enabled=true 且选好 active 后激活；未启用时自动隐藏工具不占 token。支持 antigravity（本机 agy CLI 免 API Key 且支持 assets/ 参考图）、zhipu（智谱免费 cogview-3-flash）、gemini 原生生图或 openai 兼容 /images/generations（硅基流动 Kolors/FLUX、GPT Image 等）",
+    "_comment": "【16. AI 画图工具（chat_draw_image，可选）】enabled=true 且选好 active 后激活；fallbackProviders 可配自动兜底通道数组（主通道失败或撞限额时自动切换）。支持 siliconflow（推荐 Qwen/Qwen-Image + editModel: Qwen/Qwen-Image-Edit-2509 自动带 assets/ 参考图保持角色一致）、antigravity（本机 agy CLI 免 API Key + 参考图）、zhipu（智谱免费 cogview-3-flash）、gemini、openai",
     "enabled": false,
-    "active": "zhipu",
+    "active": "siliconflow",
+    "fallbackProviders": ["zhipu"],
     "cooldownMs": 30000,
     "providers": {
+      "siliconflow": {
+        "_comment": "硅基流动生图（支持参考图角色一致：纯文生图走 model，带 assets/ 参考图自动切换 editModel 的 Qwen-Image-Edit-2509，并支持 fallbackModels 兜底）",
+        "protocol": "openai",
+        "apiKey": "${SILICONFLOW_API_KEY}",
+        "baseUrl": "https://api.siliconflow.cn/v1",
+        "model": "Qwen/Qwen-Image",
+        "editModel": "Qwen/Qwen-Image-Edit-2509",
+        "fallbackModels": ["Kwai-Kolors/Kolors"],
+        "size": "1024x1024"
+      },
       "antigravity": {
         "_comment": "Google Antigravity CLI 内置 image-generator 子代理（免 API Key，支持带 assets/ 角色参考图）",
         "protocol": "agy-cli",
@@ -304,14 +315,6 @@
         "apiKey": "${ZHIPU_API_KEY}",
         "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
         "model": "cogview-3-flash",
-        "size": "1024x1024"
-      },
-      "siliconflow": {
-        "_comment": "硅基流动等 OpenAI 兼容生图接口（如 Kwai-Kolors/Kolors 或 black-forest-labs/FLUX.1-schnell）",
-        "protocol": "openai",
-        "apiKey": "${SILICONFLOW_API_KEY}",
-        "baseUrl": "https://api.siliconflow.cn/v1",
-        "model": "",
         "size": "1024x1024"
       },
       "gemini": {

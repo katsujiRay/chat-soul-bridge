@@ -209,6 +209,7 @@ export const DEFAULT_CONFIG = {
   imageGen: {
     enabled: false,
     active: 'siliconflow',
+    fallbackProviders: [],
     cooldownMs: 30000,
     providers: {},
   },
