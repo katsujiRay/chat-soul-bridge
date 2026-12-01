@@ -30,9 +30,11 @@ import { configureForward, resolveForwardMessage } from './forward.js';
 import {
   buildOneBotMessageWithFaces,
   decideExpressionHint,
+  decideGroupFunShareHint,
   extractInlineMemeDirectives,
   formatIncomingFace,
   recordMemeSent,
+  recordOwnerShareSent,
   resolveLocalMemeFilename,
   stripInlineMemeTag,
   stripKnownFaceShortcodes,
@@ -246,6 +248,7 @@ const executeTool = createToolExecutor({
   getBotName: () => getPersona().name,
   getReferencePath: () => getPersona().referencePath,
   onMessageSent: (res) => rememberMyMessageId(res),
+  onOwnerShareSent: () => recordOwnerShareSent(),
   sendReply: (ev, txt, opts) => sendReply(ev, txt, opts),
 });
 
@@ -579,6 +582,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 追踪各会话收到新消息的序号：用于长间隔停顿时检测插话并提前收尾，避免跨轮错位
 const chatIncomingSeq = new Map();
+// 追踪主人在各个群最近一次发言时间戳（供群聊乐子单向搬运判断主人是否在场）
+const lastOwnerGroupSpeakAt = new Map();
 
 async function sleepInterruptible(ms, shouldInterrupt) {
   const total = Math.max(0, Number(ms) || 0);
@@ -2010,6 +2015,9 @@ async function handleMessage(event) {
   }
 
   // 先记入最近消息缓存 + 写入本地 SQLite 记忆库（哪怕这句没触发机器人，以后 chat_recall 也能翻到）
+  if (event.message_type === 'group' && config.ownerId && String(event.user_id) === String(config.ownerId)) {
+    lastOwnerGroupSpeakAt.set(String(event.group_id), Date.now());
+  }
   recordRecentMessage(chatKey, {
     message_id: String(event.message_id || ''),
     time: formatNow().slice(11, 16),
@@ -2361,6 +2369,30 @@ async function handleMessage(event) {
         });
         if (exprHint) {
           contextPrefix += `\n${exprHint}`;
+        }
+      }
+
+      // 动态判断群聊乐子单向搬运轻提示（仅限主人近期未在该群发言 + 气氛热闹/有梗 + 满足冷却，平时 0 字节）
+      if (
+        event.message_type === 'group' &&
+        config.ownerId &&
+        String(event.user_id) !== String(config.ownerId) &&
+        config.forward?.funShare?.enabled !== false &&
+        rawTextForTrigger
+      ) {
+        const curMood = config.emotion?.enabled !== false ? getEmotionSnapshot().mood : 0;
+        const funShareHint = decideGroupFunShareHint({
+          chatKey,
+          rawText: rawTextForTrigger,
+          recentMessages: getRecentMessages(chatKey, 5).slice(0, -1),
+          slangHits,
+          mood: curMood,
+          ownerId: config.ownerId,
+          lastOwnerGroupSpeakAt: lastOwnerGroupSpeakAt.get(String(event.group_id)) || 0,
+          funShareConfig: config.forward?.funShare,
+        });
+        if (funShareHint) {
+          contextPrefix += `\n${funShareHint}`;
         }
       }
 

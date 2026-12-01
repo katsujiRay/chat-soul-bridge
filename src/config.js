@@ -195,6 +195,12 @@ export const DEFAULT_CONFIG = {
     maxExpandImages: 4,
     maxExpandChars: 5000,
     maxSendNodes: 20,
+    funShare: {
+      enabled: true,
+      ownerSilentMinutes: 10,
+      cooldownMinutes: 45,
+      hintChance: 0.55,
+    },
   },
   tools: {
     googleSearch: false,
@@ -382,7 +388,10 @@ export function loadConfig(rootDir = process.cwd(), configFilename = 'config.jso
     summary: mergeSection(DEFAULT_CONFIG.summary, raw.summary),
     emotion: mergeSection(DEFAULT_CONFIG.emotion, raw.emotion),
     todos: mergeSection(DEFAULT_CONFIG.todos, raw.todos),
-    forward: mergeSection(DEFAULT_CONFIG.forward, raw.forward),
+    forward: {
+      ...mergeSection(DEFAULT_CONFIG.forward, raw.forward),
+      funShare: mergeSection(DEFAULT_CONFIG.forward.funShare, raw.forward?.funShare),
+    },
     tools: mergeSection(DEFAULT_CONFIG.tools, raw.tools),
     imageGen,
     memoryPrivacy: mergeSection(DEFAULT_CONFIG.memoryPrivacy, raw.memoryPrivacy),

@@ -378,3 +378,73 @@ export function decideExpressionHint({
 
   return lines.join('\n');
 }
+
+// ── 群聊乐子单向搬运给主人私聊（防刷屏按需轻提示） ─────────────────────────────
+
+const FUN_SHARE_SIGNAL_RE =
+  /(哈哈|笑死|笑晕|笑麻|乐死|绷不住|草了|离谱|逆天|绝了|好活|神金|名场面|太典了|整活|吃瓜|破防|急了|牛逼|nb|666|蚌埠|逆大天|夺笋|笑发财|笑不活|爆笑|卧槽|离大谱)/i;
+
+let lastOwnerShareAt = 0;
+const lastFunShareHintAt = new Map();
+
+/** 记录刚成功给主人私聊发过小报告或转发过群聊乐子，重置全局分享冷却 */
+export function recordOwnerShareSent(now = Date.now()) {
+  lastOwnerShareAt = now;
+}
+
+/**
+ * 动态判断是否在群聊当轮附带 1 行「群聊乐子分享（可选）」轻提示：
+ *   - 仅限群聊、已配 ownerId、情绪未低落、非严肃求助；
+ *   - 主人近期（默认 10 分钟）未在该群发言（避免主人本来就在群里看还去打扰）；
+ *   - 满足全局分享冷却（默认 45 分钟）与本群提示冷却（15 分钟）；
+ *   - 当轮或刚聊完的几条消息命中搞笑/玩梗/名场面信号，再按 hintChance（默认 0.55）轻推 1 行。
+ */
+export function decideGroupFunShareHint({
+  chatKey = '',
+  rawText = '',
+  recentMessages = [],
+  slangHits = [],
+  mood = 0,
+  ownerId = 0,
+  lastOwnerGroupSpeakAt = 0,
+  funShareConfig = {},
+} = {}) {
+  if (funShareConfig?.enabled === false) return '';
+  if (!ownerId) return '';
+  const key = String(chatKey || '');
+  if (!key.startsWith('group:')) return '';
+
+  const text = String(rawText || '').trim();
+  if (Number(mood) <= -30 || SERIOUS_OR_DISTRESS_RE.test(text)) return '';
+
+  const now = Date.now();
+  const ownerSilentMs = Math.max(60000, Number(funShareConfig?.ownerSilentMinutes ?? 10) * 60000);
+  if (lastOwnerGroupSpeakAt > 0 && now - lastOwnerGroupSpeakAt < ownerSilentMs) {
+    return '';
+  }
+  // 兜底检查最近 4 条群消息里主人是否在场刚说过话
+  const recentTail = Array.isArray(recentMessages) ? recentMessages.slice(-4) : [];
+  if (recentTail.some((m) => String(m?.user_id || '') === String(ownerId))) {
+    return '';
+  }
+
+  const shareCooldownMs = Math.max(300000, Number(funShareConfig?.cooldownMinutes ?? 45) * 60000);
+  if (lastOwnerShareAt > 0 && now - lastOwnerShareAt < shareCooldownMs) {
+    return '';
+  }
+  const prevHintAt = lastFunShareHintAt.get(key) || 0;
+  if (prevHintAt > 0 && now - prevHintAt < 15 * 60000) {
+    return '';
+  }
+
+  const combinedText = `${recentTail.map((m) => m?.text || '').join(' ')} ${text}`;
+  const hasSlang = Array.isArray(slangHits) && slangHits.length > 0;
+  const hasFunSignal = FUN_SHARE_SIGNAL_RE.test(combinedText) || hasSlang;
+  if (!hasFunSignal) return '';
+
+  const chance = Math.max(0, Math.min(1, Number(funShareConfig?.hintChance ?? 0.55)));
+  if (chance <= 0 || Math.random() >= chance) return '';
+
+  lastFunShareHintAt.set(key, now);
+  return '【群聊乐子分享（可选）】主人刚才没在这个群说话，如果你觉得这波对话/梗确实特别搞笑、离谱或有意思，可以顺手调 chat_forward_messages(message_ids=[...], target_type="private") 把最精华的 1~3 条原消息转给主人私聊，再顺嘴用 chat_dm_owner 补一句小报告/吐槽；只是普通水聊就别打扰主人。';
+}

@@ -263,13 +263,19 @@
   },
 
   "forward": {
-    "_comment": "【14. 合并转发解析与发送（src/forward.js）】autoExpand=收到合并转发时是否自动调用 get_forward_msg 展开内容并入库(默认true); maxExpandItems=所有层级累计最多展开条数(默认60); maxExpandDepth=嵌套合并转发最大展开层数(默认5,同时兼容id递归与内联节点); maxExpandImages=自动拉取转发内附带图片上限(默认4张); maxExpandChars=展开文本字数上限(默认5000); maxSendNodes=机器人调用 chat_forward_messages 单次最多打包节点数(默认20)",
+    "_comment": "【14. 合并转发解析、发送与群聊乐子单向搬运（src/forward.js）】autoExpand=收到合并转发时自动展开入库(默认true); maxExpandItems/Depth/Images/Chars=展开上限; maxSendNodes=单次打包节点上限(20); funShare=群聊乐子单向转主人私聊轻提示(ownerSilentMinutes=主人静默多久才搬运, cooldownMinutes=全局分享冷却45分, hintChance=热闹有梗时轻推概率0.55)",
     "autoExpand": true,
     "maxExpandItems": 60,
     "maxExpandDepth": 5,
     "maxExpandImages": 4,
     "maxExpandChars": 5000,
-    "maxSendNodes": 20
+    "maxSendNodes": 20,
+    "funShare": {
+      "enabled": true,
+      "ownerSilentMinutes": 10,
+      "cooldownMinutes": 45,
+      "hintChance": 0.55
+    }
   },
 
   "tools": {

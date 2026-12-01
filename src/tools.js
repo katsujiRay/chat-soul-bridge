@@ -588,7 +588,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_forward_messages',
       description:
-        '帮用户转发 聊天消息（支持单条直接转发、按多条 message_id 打包成合并转发卡片，或把多段内容拼成合并转发发送）。默认发到当前会话；在亲密小群可转发给主人私聊，仅在主人私聊中可跨群转发到指定群。',
+        '帮用户转发聊天消息（支持单条直接转发、按多条 message_id 打包成合并转发卡片，或把多段内容拼成合并转发发送）。默认发到当前会话；在任意群聊中均可单向转发好玩/重要消息给主人私聊，仅在主人私聊中可跨群转发到指定群。',
       parameters: {
         type: 'object',
         properties: {
@@ -1095,6 +1095,7 @@ export function createToolExecutor({
   getBotName = () => 'Bot',
   getReferencePath = () => '',
   onMessageSent = null,
+  onOwnerShareSent = null,
   sendReply = null,
 }) {
   const trustedSet = new Set(trustedGroups.map(String));
@@ -1282,6 +1283,7 @@ export function createToolExecutor({
           lastDmOwnerAt = Date.now();
           const res = await sendOneBot('send_private_msg', { user_id: Number(ownerId), message: text });
           onMessageSent?.(res);
+          onOwnerShareSent?.();
           const privKey = `private:${ownerId}`;
           const selfUid = event?.self_id || botId || 0;
           recordRecentMessage(privKey, {
@@ -1443,13 +1445,14 @@ export function createToolExecutor({
 
           const isCrossChat = targetType !== curType || String(targetId) !== String(curId);
           if (isCrossChat) {
-            if (isUntrustedGroup || isOtherPrivate) {
-              return { ok: false, error: '安全限制：在外部群聊或非主人私聊中只能在当前窗口内转发，不能跨聊转发' };
+            if (isOtherPrivate) {
+              return { ok: false, error: '安全限制：非主人私聊中只能在当前窗口内转发，不能跨聊转发' };
             }
-            if (isTrustedGroup) {
+            if (event?.message_type === 'group') {
+              // 允许任意非黑名单群单向转发群内好玩/重要消息给主人私聊（不外泄私聊），严禁转给其他群或陌生人
               const toOwner = targetType === 'private' && ownerId && String(targetId) === String(ownerId);
               if (!toOwner) {
-                return { ok: false, error: '安全限制：在群里跨聊转发仅允许转给主人私聊，不能转到其他群或陌生人' };
+                return { ok: false, error: '安全限制：在群里跨聊转发仅允许单向转给主人私聊，不能转到其他群或陌生人' };
               }
             } else if (!isOwnerPrivate) {
               return { ok: false, error: '安全限制：仅限主人私聊可跨群转发消息' };
@@ -1494,6 +1497,9 @@ export function createToolExecutor({
             isTriggered: true,
             text: previewText,
           });
+          if (event?.message_type === 'group' && targetType === 'private' && ownerId && String(targetId) === String(ownerId)) {
+            onOwnerShareSent?.();
+          }
           return res;
         }
 
