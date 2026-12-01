@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { loadConfig } from './config.js';
-import { getBotRuntime, resolveBotResourcePath } from './runtime.js';
+import { acquireSingleInstanceLock, getBotRuntime, resolveBotResourcePath } from './runtime.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
 import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, updateChatMessageTextInDb } from './db.js';
 import {
@@ -102,6 +102,23 @@ import { buildTools, createToolExecutor, freeWebSearch, selectToolsForContext } 
 const runtime = getBotRuntime();
 const ROOT = runtime.dataRoot;
 const config = loadConfig(ROOT);
+
+const instanceLock = acquireSingleInstanceLock({
+  dataRoot: ROOT,
+  botId: config.snowluma?.botId || 0,
+});
+if (!instanceLock.ok) {
+  const reason =
+    instanceLock.kind === 'account'
+      ? `同一个机器人账号（${config.snowluma?.botId}）已在运行中`
+      : `当前 Bot 目录（${ROOT}）已在运行中`;
+  console.error(`\n[单实例保护] ${reason}（PID: ${instanceLock.existingPid || '未知'}），已阻止重复启动！`);
+  if (instanceLock.existingDataRoot) {
+    console.error(`[单实例保护] 已有实例目录: ${instanceLock.existingDataRoot}`);
+  }
+  console.error('[单实例保护] 如需重启，请先关闭之前运行的窗口后再重新启动。\n');
+  process.exit(1);
+}
 configureContextFade(config.contextFade);
 configureEmotion(config.emotion);
 configureTodos(config.todos);
@@ -2868,6 +2885,7 @@ onTodosChanged(() => scheduleNextTodoCheck());
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.once(sig, () => {
     safetyGuard.flushStateNow();
+    instanceLock.release?.();
     process.exit(0);
   });
 }

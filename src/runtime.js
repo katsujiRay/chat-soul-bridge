@@ -9,6 +9,7 @@
  *      （解决多只 Bot 使用不同模型或不同 API Key 的隔离需求）。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -164,4 +165,118 @@ export function resolveBotResourcePath(relPath, dataRoot = process.cwd(), codeRo
   const sharedPath = path.resolve(codeRoot, clean);
   if (fs.existsSync(sharedPath)) return sharedPath;
   return localPath;
+}
+
+function isPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    // EPERM 表示进程存在但无权发信号；ESRCH 表示进程已不存在
+    return err?.code === 'EPERM';
+  }
+}
+
+function readLockJson(lockPath) {
+  try {
+    return JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function tryAcquireLockFile(lockPath, meta) {
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      try {
+        fs.writeFileSync(fd, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { ok: true, lockPath };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        return { ok: false, error: err?.message || String(err), lockPath };
+      }
+      const existing = readLockJson(lockPath);
+      const existingPid = Number(existing?.pid || 0);
+      if (existingPid === process.pid) {
+        return { ok: true, lockPath };
+      }
+      if (existingPid > 0 && isPidAlive(existingPid)) {
+        return { ok: false, conflict: existing, lockPath };
+      }
+      // 僵尸锁（上次异常崩溃或强关窗口遗留）：清理后重试原子加锁
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {}
+    }
+  }
+  return { ok: false, conflict: readLockJson(lockPath), lockPath };
+}
+
+function releaseLockFile(lockPath, ownerPid = process.pid) {
+  try {
+    const existing = readLockJson(lockPath);
+    if (!existing || Number(existing.pid) === Number(ownerPid)) {
+      fs.unlinkSync(lockPath);
+    }
+  } catch {}
+}
+
+/**
+ * 单实例防双开锁（目录锁 + 同账号锁双保险，自动自愈僵尸锁）：
+ *   - 同一 Bot 目录或同一机器人账号禁止同时启动两个进程（防止每条消息双倍回复、SQLite 锁冲突）；
+ *   - 不同 Bot 目录且不同账号完全独立互不干扰，照常支持多开。
+ */
+export function acquireSingleInstanceLock({ dataRoot = process.cwd(), botId = 0, lockDir = '' } = {}) {
+  const resolvedRoot = path.resolve(dataRoot);
+  const botNum = Number(botId || 0);
+  const validBotId = Number.isFinite(botNum) && botNum > 0 && botNum !== 1000000000 ? String(botNum) : '';
+  const meta = {
+    pid: process.pid,
+    botId: validBotId,
+    dataRoot: resolvedRoot,
+    startedAt: new Date().toISOString(),
+  };
+
+  const acquiredPaths = [];
+  const releaseAll = () => {
+    while (acquiredPaths.length > 0) {
+      const p = acquiredPaths.pop();
+      releaseLockFile(p, process.pid);
+    }
+  };
+
+  const targets = [
+    { kind: 'dir', path: path.join(resolvedRoot, 'state', '.instance.lock') },
+  ];
+  if (validBotId) {
+    const acctLockDir = lockDir || path.join(os.tmpdir(), 'soul-bridge-locks');
+    targets.push({ kind: 'account', path: path.join(acctLockDir, `bot_${validBotId}.lock`) });
+  }
+
+  for (const t of targets) {
+    const res = tryAcquireLockFile(t.path, meta);
+    if (!res.ok) {
+      releaseAll();
+      return {
+        ok: false,
+        kind: t.kind,
+        lockPath: t.path,
+        existingPid: Number(res.conflict?.pid || 0),
+        existingDataRoot: String(res.conflict?.dataRoot || ''),
+        existingStartedAt: String(res.conflict?.startedAt || ''),
+        error: res.error || '',
+      };
+    }
+    acquiredPaths.push(t.path);
+  }
+
+  process.once('exit', releaseAll);
+  return { ok: true, lockPaths: [...acquiredPaths], release: releaseAll };
 }
