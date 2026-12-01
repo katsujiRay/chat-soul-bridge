@@ -285,11 +285,27 @@
   },
 
   "imageGen": {
-    "_comment": "【16. AI 画图工具（chat_draw_image，可选）】enabled=true 且填好对应 provider 的 model 与 apiKey 后激活；未启用时自动隐藏工具不占 token。支持 gemini 原生生图（可带 assets/ 角色参考图）或 openai 兼容 /images/generations（如硅基流动 Kolors/FLUX、GPT Image 等）",
+    "_comment": "【16. AI 画图工具（chat_draw_image，可选）】enabled=true 且选好 active 后激活；未启用时自动隐藏工具不占 token。支持 antigravity（本机 agy CLI 免 API Key 且支持 assets/ 参考图）、zhipu（智谱免费 cogview-3-flash）、gemini 原生生图或 openai 兼容 /images/generations（硅基流动 Kolors/FLUX、GPT Image 等）",
     "enabled": false,
-    "active": "siliconflow",
+    "active": "zhipu",
     "cooldownMs": 30000,
     "providers": {
+      "antigravity": {
+        "_comment": "Google Antigravity CLI 内置 image-generator 子代理（免 API Key，支持带 assets/ 角色参考图）",
+        "protocol": "agy-cli",
+        "binPath": "",
+        "model": "",
+        "thinkingLevel": "low",
+        "timeoutMs": 120000
+      },
+      "zhipu": {
+        "_comment": "智谱官方免费生图模型 cogview-3-flash（国内直连，复用 ZHIPU_API_KEY）",
+        "protocol": "openai",
+        "apiKey": "${ZHIPU_API_KEY}",
+        "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+        "model": "cogview-3-flash",
+        "size": "1024x1024"
+      },
       "siliconflow": {
         "_comment": "硅基流动等 OpenAI 兼容生图接口（如 Kwai-Kolors/Kolors 或 black-forest-labs/FLUX.1-schnell）",
         "protocol": "openai",
