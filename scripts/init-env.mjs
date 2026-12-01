@@ -12,7 +12,7 @@ import '../src/bootstrap.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { scaffoldBotDirectory } from '../src/bot-scaffold.js';
+import { scaffoldBotDirectory, syncMissingConfigKeys } from '../src/bot-scaffold.js';
 import { getContextDbPath } from '../src/context-db.js';
 import { initMemoryDb } from '../src/db.js';
 import { ensureEmotionFile } from '../src/emotion.js';
@@ -155,6 +155,11 @@ async function runSnowLumaWizard(presetDir = '') {
       if (res.createdFiles.length > 0) {
         log(`  新建文件: ${res.createdFiles.join(', ')}`);
       }
+      if (res.updatedFiles?.length > 0) {
+        const preview = res.backfilledConfigKeys.slice(0, 8).join(', ');
+        const suffix = res.backfilledConfigKeys.length > 8 ? ` 等共 ${res.backfilledConfigKeys.length} 项` : '';
+        log(`  无损补齐: ${res.updatedFiles.join(', ')} (${preview}${suffix})`);
+      }
       if (res.skippedFiles.length > 0) {
         log(`  保留已有: ${res.skippedFiles.join(', ')}`);
       }
@@ -214,9 +219,38 @@ async function initCurrentDirectory() {
   const rlExisted = ensureRateLimitFile();
   log(rlExisted ? '风控限流记录已存在: state/rate-limit.json' : '已新建风控限流记录: state/rate-limit.json');
 
-  // 5. 友好提示缺失的配置文件
-  if (!fs.existsSync(path.join(ROOT, 'config.json'))) {
+  // 5. 友好提示缺失的配置文件，并在显式 init 时无损补齐已有 config.json 缺失的新版本配置项
+  const curConfigPath = path.join(ROOT, 'config.json');
+  const exampleConfigPath = path.join(CODE_ROOT, 'config.example.json');
+  if (!fs.existsSync(curConfigPath)) {
     console.warn('[init] 提示：未找到 config.json，请先复制 config.example.json 为 config.json 并填写配置');
+  } else if (!QUIET) {
+    const syncRes = syncMissingConfigKeys(curConfigPath, exampleConfigPath);
+    if (!syncRes.ok) {
+      console.warn(`[init] 无损补齐 config.json 失败（未改动原文件）: ${syncRes.error}`);
+    } else if (syncRes.updated) {
+      const preview = syncRes.added.slice(0, 8).join(', ');
+      const suffix = syncRes.added.length > 8 ? ` 等共 ${syncRes.added.length} 项` : '';
+      log(`已无损补齐 config.json 缺失配置项: ${preview}${suffix}`);
+    }
+  }
+  if (!QUIET && !runtime.isSubBot) {
+    const botsRoot = path.join(CODE_ROOT, 'bots');
+    if (fs.existsSync(botsRoot)) {
+      for (const entry of fs.readdirSync(botsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const botCfgPath = path.join(botsRoot, entry.name, 'config.json');
+        if (!fs.existsSync(botCfgPath)) continue;
+        const syncRes = syncMissingConfigKeys(botCfgPath, exampleConfigPath);
+        if (!syncRes.ok) {
+          console.warn(`[init] 无损补齐 bots/${entry.name}/config.json 失败（未改动原文件）: ${syncRes.error}`);
+        } else if (syncRes.updated) {
+          const preview = syncRes.added.slice(0, 8).join(', ');
+          const suffix = syncRes.added.length > 8 ? ` 等共 ${syncRes.added.length} 项` : '';
+          log(`已无损补齐 bots/${entry.name}/config.json 缺失配置项: ${preview}${suffix}`);
+        }
+      }
+    }
   }
   if (!fs.existsSync(path.join(ROOT, '.env')) && !runtime.isSubBot) {
     log('提示：未找到 .env（如 API Key 已直接填在 config.json 中可忽略）');
@@ -236,6 +270,11 @@ async function main() {
     });
     if (res.createdFiles.length > 0) {
       log(`已为 Bot "${res.folderName}" 补齐模板文件: ${res.createdFiles.join(', ')}`);
+    }
+    if (res.updatedFiles?.length > 0) {
+      const preview = res.backfilledConfigKeys.slice(0, 8).join(', ');
+      const suffix = res.backfilledConfigKeys.length > 8 ? ` 等共 ${res.backfilledConfigKeys.length} 项` : '';
+      log(`已为 Bot "${res.folderName}" 无损补齐配置: ${preview}${suffix}`);
     }
     log(`启动脚本位置: ${res.startBatPath}`);
   }

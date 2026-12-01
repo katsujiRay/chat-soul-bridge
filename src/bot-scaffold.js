@@ -17,6 +17,75 @@ import path from 'node:path';
 import { CODE_ROOT } from './runtime.js';
 
 const WIN_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const DYNAMIC_MAP_PATHS = new Set(['identity.aiBots', 'identity.knownUsers']);
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function deepCloneJson(v) {
+  return JSON.parse(JSON.stringify(v));
+}
+
+function mergeMissingConfigFields(target, template, prefix = '', added = []) {
+  if (!isPlainObject(target) || !isPlainObject(template)) return added;
+  let addedDirectChild = false;
+
+  for (const [key, tplVal] of Object.entries(template)) {
+    if (key.startsWith('_comment')) continue;
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+
+    if (!Object.prototype.hasOwnProperty.call(target, key)) {
+      target[key] = deepCloneJson(tplVal);
+      added.push(fullPath);
+      addedDirectChild = true;
+      continue;
+    }
+
+    if (
+      !DYNAMIC_MAP_PATHS.has(fullPath) &&
+      isPlainObject(target[key]) &&
+      isPlainObject(tplVal)
+    ) {
+      mergeMissingConfigFields(target[key], tplVal, fullPath, added);
+    }
+  }
+
+  // 若本层确实补入了新配置项，顺带补齐本层缺失的 _comment 说明（不覆盖已有注释）
+  if (addedDirectChild) {
+    for (const [key, tplVal] of Object.entries(template)) {
+      if (key.startsWith('_comment') && !Object.prototype.hasOwnProperty.call(target, key)) {
+        target[key] = tplVal;
+      }
+    }
+  }
+
+  return added;
+}
+
+/**
+ * 无损补齐已有 config.json 中缺失的新版本配置项（仅补缺键，绝不覆盖用户已填写的值）
+ */
+export function syncMissingConfigKeys(configPath, examplePath) {
+  if (!fs.existsSync(configPath) || !fs.existsSync(examplePath)) {
+    return { ok: true, updated: false, added: [] };
+  }
+  try {
+    const current = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const template = JSON.parse(fs.readFileSync(examplePath, 'utf8'));
+    if (!isPlainObject(current) || !isPlainObject(template)) {
+      return { ok: false, updated: false, added: [], error: 'config JSON 顶层必须是对象' };
+    }
+    const added = mergeMissingConfigFields(current, template);
+    if (added.length === 0) {
+      return { ok: true, updated: false, added: [] };
+    }
+    fs.writeFileSync(configPath, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
+    return { ok: true, updated: true, added };
+  } catch (err) {
+    return { ok: false, updated: false, added: [], error: err?.message || String(err) };
+  }
+}
 
 export function sanitizeBotFolderName(raw, fallback = 'bot') {
   let clean = String(raw || '')
@@ -116,7 +185,9 @@ export function scaffoldBotDirectory({
     : resolveBotFolderName({ snowlumaBot });
   const botDir = path.join(botsRoot, safeFolder);
   const createdFiles = [];
+  const updatedFiles = [];
   const skippedFiles = [];
+  let backfilledConfigKeys = [];
 
   for (const relDir of ['', 'roles', 'tools/Diary', 'tools/meme', 'assets', 'state']) {
     fs.mkdirSync(relDir ? path.join(botDir, relDir) : botDir, { recursive: true });
@@ -131,10 +202,10 @@ export function scaffoldBotDirectory({
     skippedFiles.push('start.bat');
   }
 
-  // 2. 生成 bots/<folder>/config.json（基于 config.example.json 预填 SnowLuma 与伙伴互认信息）
+  // 2. 生成或无损补齐 bots/<folder>/config.json（基于 config.example.json 预填 SnowLuma 与伙伴互认信息）
   const configPath = path.join(botDir, 'config.json');
+  const examplePath = path.join(codeRoot, 'config.example.json');
   if (!fs.existsSync(configPath)) {
-    const examplePath = path.join(codeRoot, 'config.example.json');
     let cfg = {};
     if (fs.existsSync(examplePath)) {
       cfg = JSON.parse(fs.readFileSync(examplePath, 'utf8'));
@@ -178,7 +249,16 @@ export function scaffoldBotDirectory({
     fs.writeFileSync(configPath, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
     createdFiles.push('config.json');
   } else {
-    skippedFiles.push('config.json');
+    const syncRes = syncMissingConfigKeys(configPath, examplePath);
+    if (!syncRes.ok) {
+      log(`无损补齐 ${safeFolder}/config.json 失败（已跳过，未修改原文件）:`, syncRes.error);
+      skippedFiles.push('config.json');
+    } else if (syncRes.updated) {
+      backfilledConfigKeys = syncRes.added;
+      updatedFiles.push(`config.json (+${syncRes.added.length} 项)`);
+    } else {
+      skippedFiles.push('config.json');
+    }
   }
 
   // 3. 生成独立 .env
@@ -225,6 +305,8 @@ export function scaffoldBotDirectory({
     envPath,
     personaPath,
     createdFiles,
+    updatedFiles,
+    backfilledConfigKeys,
     skippedFiles,
   };
 }
