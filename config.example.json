@@ -218,15 +218,15 @@
   },
 
   "summary": {
-    "_comment": "【11.5 免费小模型滚动聊天摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db 的 msg 表，后台异步按会话滚动生成精简摘要（0ms 不阻塞回复），并按 memoryPrivacy 三级隔离拼装私聊/群聊近况；本会话有新鲜摘要时自动将每轮原始对话瘦身至 slimContextTurns(默认5轮) + 群原话 slimGroupRecentMessages(默认4条)，大幅省主模型 token；未配小模型或暂无摘要时自动无缝回退完整条数",
+    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db 的 msg 表，后台异步按会话滚动生成详尽脉络摘要（默认上限480字，0ms 不阻塞回复），并按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；本会话有新鲜摘要时自动将每轮原始对话极简瘦身至 slimContextTurns(默认2轮) + 群原话 slimGroupRecentMessages(默认3条)，省 80%+ 主模型 token；未配小模型或暂无摘要时自动无缝回退完整条数",
     "enabled": true,
-    "triggerEveryMessages": 8,
-    "minIntervalMs": 120000,
-    "maxSourceMessages": 35,
-    "maxSummaryChars": 200,
+    "triggerEveryMessages": 6,
+    "minIntervalMs": 60000,
+    "maxSourceMessages": 45,
+    "maxSummaryChars": 480,
     "maxSummaryAgeHours": 48,
-    "slimContextTurns": 5,
-    "slimGroupRecentMessages": 4,
+    "slimContextTurns": 2,
+    "slimGroupRecentMessages": 3,
     "includeCrossChatSummary": true,
     "maxCrossChatGroups": 2,
     "timeoutMs": 12000

@@ -385,7 +385,7 @@ function resolveHelperLlm() {
       model,
       fallbackModels: fallbacks,
       temperature: 0.2,
-      maxTokens: 320,
+      maxTokens: 900,
       thinkingLevel: 'none',
       tools: [],
       getSystemInstruction: () => '',
@@ -1623,7 +1623,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
         baseGroupRecentCount: 6,
       });
 
-      const recent = getRecentMessages(chatKey, summaryCtx.hasOwnSummary ? 4 : 6);
+      const recent = getRecentMessages(chatKey, summaryCtx.hasOwnSummary ? 3 : 6);
       const recentBlock = recent.length
         ? `\n【之前聊到这儿】\n${recent.map((m) => `${m.time} ${m.sender}: ${m.text}`).join('\n')}`
         : '';
@@ -2860,7 +2860,7 @@ log(
   `群聊续聊判断已就绪: 回声检测 ${config.groupTrigger?.followupEchoEnabled !== false ? '开' : '关'} | 短时指代 ${Math.round(Number(config.groupTrigger?.followupDirectWindowMs ?? 25000) / 1000)}s | 语义裁判 ${semanticJudge.label}`
 );
 log(
-  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 8)}条/瘦身至${Number(config.summary?.slimContextTurns ?? 5)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 4)}条群原话)` : '关'} | 落盘 ${getSummaryFilePath()}`
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 2)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 3)}条群原话)` : '关'} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);

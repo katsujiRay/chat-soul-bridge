@@ -149,7 +149,7 @@ export function readRecentMemoryRows(
   }
 }
 
-function cleanSummaryOutput(raw, maxChars = 200) {
+function cleanSummaryOutput(raw, maxChars = 480) {
   let s = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^["'「『【]+|["'」』】]+$/g, '')
@@ -157,7 +157,7 @@ function cleanSummaryOutput(raw, maxChars = 200) {
     .replace(/\r?\n+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  const cap = Math.max(80, Math.min(400, Number(maxChars) || 200));
+  const cap = Math.max(120, Math.min(800, Number(maxChars) || 480));
   if (s.length > cap) {
     s = `${s.slice(0, cap - 1).trim()}…`;
   }
@@ -188,9 +188,9 @@ export async function refreshChatSummary({
   }
 
   const maxAgeHours = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 48));
-  const maxSource = Math.max(10, Math.min(80, Number(summaryConfig?.maxSourceMessages ?? 35)));
-  const maxChars = Math.max(80, Math.min(360, Number(summaryConfig?.maxSummaryChars ?? 200)));
-  const minMessagesToInit = Math.max(3, Math.min(10, Math.min(Number(summaryConfig?.triggerEveryMessages ?? 8), 6)));
+  const maxSource = Math.max(10, Math.min(80, Number(summaryConfig?.maxSourceMessages ?? 45)));
+  const maxChars = Math.max(120, Math.min(800, Number(summaryConfig?.maxSummaryChars ?? 480)));
+  const minMessagesToInit = Math.max(3, Math.min(10, Math.min(Number(summaryConfig?.triggerEveryMessages ?? 6), 5)));
 
   const existing = getSummaryRecord(key, summaryFilePath);
   const existingValid =
@@ -219,7 +219,7 @@ export async function refreshChatSummary({
     const transcript = rows
       .map((r) => {
         const who = r.is_self ? botName : String(r.who_name || r.who || '对方').slice(0, 16);
-        const body = String(r.text || '').replace(/\s+/g, ' ').slice(0, 110);
+        const body = String(r.text || '').replace(/\s+/g, ' ').slice(0, 120);
         return `${formatShortTs(r.ts)} ${who}: ${body}`;
       })
       .join('\n');
@@ -227,16 +227,16 @@ export async function refreshChatSummary({
     const prevBlock = existingValid ? `【上一版摘要】\n${existing.text}\n\n` : '';
     const sceneLabel = key.startsWith('group:') ? '群聊' : '私聊';
     const prompt =
-      `你是聊天记录压缩助手。请把下面的${sceneLabel}近期对话整理成一段极简客观的中文脉络摘要，供角色「${botName}」快速回忆前情。\n` +
+      `你是聊天记录整理助手。请把下面的${sceneLabel}近期对话整理成一段详尽但紧凑的中文脉络摘要，供角色「${botName}」在不翻看大量原始消息的情况下准确接上全部前情。\n` +
       `要求：\n` +
-      `1. 严格控制在 ${maxChars} 字以内，写成连贯的 1~3 句纯文本，不要分点、不要标题、不要引号；\n` +
-      `2. 保留核心人名、聊到的主要话题/事件、刚玩过的梗或笑点、明确约定及明显情绪变化；\n` +
-      `3. 若有【上一版摘要】，合并吸收新消息并淘汰已过时的寒暄碎话；绝不编造未出现的内容。\n\n` +
+      `1. 字数控制在 ${Math.round(maxChars * 0.55)}~${maxChars} 字以内（内容少时简短如实总结，绝不凑字数），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
+      `2. 详细保留：具体人名与各自做了/说了什么、聊到的主要话题与关键细节、刚玩过的梗/外号/笑点原词、明确约定或待办事项、明显的情绪转折或互动氛围；\n` +
+      `3. 若有【上一版摘要】，将其与新增记录融合成最新状态，保留仍有效的前情与约定，淘汰已过时的寒暄碎话；严格忠于原文，绝不编造未出现的信息。\n\n` +
       `${prevBlock}【新增近期记录（共 ${rows.length} 条）】\n${transcript}`;
 
     const raw = await helperClient.quickText(prompt, {
       preferredModel: preferredModel || '',
-      maxTokens: Math.max(180, Math.round(maxChars * 1.6)),
+      maxTokens: Math.max(320, Math.round(maxChars * 1.6)),
       timeoutMs: Math.max(6000, Number(summaryConfig?.timeoutMs ?? 12000)),
     });
     const text = cleanSummaryOutput(raw, maxChars);
@@ -286,8 +286,8 @@ export function noteMessageForSummary({
   const count = (pendingCounts.get(key) || 0) + 1;
   pendingCounts.set(key, count);
 
-  const triggerEvery = Math.max(3, Number(summaryConfig?.triggerEveryMessages ?? 8));
-  const minIntervalMs = Math.max(15000, Number(summaryConfig?.minIntervalMs ?? 120000));
+  const triggerEvery = Math.max(3, Number(summaryConfig?.triggerEveryMessages ?? 6));
+  const minIntervalMs = Math.max(15000, Number(summaryConfig?.minIntervalMs ?? 60000));
   const existing = getSummaryRecord(key, summaryFilePath);
   const lastAt = Math.max(Number(existing?.updatedAt || 0), lastAttemptAt.get(key) || 0);
   const elapsed = Date.now() - lastAt;
@@ -445,8 +445,8 @@ export function buildSummaryContext({
       : '';
 
   const hasOwnSummary = Boolean(ownRec);
-  const slimTurns = Math.max(2, Math.min(fallback.effectiveMaxContextTurns, Number(summaryConfig?.slimContextTurns ?? 5)));
-  const slimRecent = Math.max(2, Math.min(fallback.effectiveGroupRecentCount, Number(summaryConfig?.slimGroupRecentMessages ?? 4)));
+  const slimTurns = Math.max(1, Math.min(fallback.effectiveMaxContextTurns, Number(summaryConfig?.slimContextTurns ?? 2)));
+  const slimRecent = Math.max(1, Math.min(fallback.effectiveGroupRecentCount, Number(summaryConfig?.slimGroupRecentMessages ?? 3)));
 
   return {
     promptBlock,
