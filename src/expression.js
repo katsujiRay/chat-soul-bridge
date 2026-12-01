@@ -93,12 +93,30 @@ export function formatIncomingFace(faceId) {
   return name ? `[${name}]` : `[表情:${id}]`;
 }
 
+const FACE_SHORTCODE_RE = /\[([\u4e00-\u9fa5A-Za-z]{1,8})\]/g;
+
+/** 剥离文本中已知的原生小黄脸短码（如 [doge]/[吃瓜]），供关闭 faceEnabled 时兜底防原样露出 */
+export function stripKnownFaceShortcodes(text) {
+  const str = String(text || '');
+  if (!str.includes('[')) return str;
+  const cleaned = str.replace(FACE_SHORTCODE_RE, (full, label) => {
+    const faceId = FACE_NAME_TO_ID[label] || FACE_NAME_TO_ID[label.toLowerCase()];
+    return faceId ? '' : full;
+  });
+  return cleaned
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .trim();
+}
+
 /**
  * 将回复文本中的 `[doge]` / `[吃瓜]` 等原生小黄脸短码拆分为 OneBot v11 消息段数组；
  * 若不含任何已知小黄脸且无需引用，直接返回原始字符串（保持向后兼容）。
+ * 当 enableFace=false 时自动剥离已知小黄脸短码，绝不把字面 `[doge]` 原样发到聊天里。
  */
 export function buildOneBotMessageWithFaces(text, { replyId = '', enableFace = true } = {}) {
-  const str = String(text || '');
+  const str = enableFace ? String(text || '') : stripKnownFaceShortcodes(text);
   const segments = [];
   if (replyId && /^-?\d+$/.test(String(replyId))) {
     segments.push({ type: 'reply', data: { id: String(replyId) } });
@@ -110,7 +128,7 @@ export function buildOneBotMessageWithFaces(text, { replyId = '', enableFace = t
     return segments;
   }
 
-  const faceRe = /\[([\u4e00-\u9fa5A-Za-z]{1,8})\]/g;
+  const faceRe = new RegExp(FACE_SHORTCODE_RE.source, 'g');
   let lastIdx = 0;
   let matchedFace = false;
   let m;
@@ -336,23 +354,26 @@ export function decideExpressionHint({
     }
   }
 
+  // 动态决定本轮是否顺手点缀 1 个 emoji / 原生小黄脸（至少隔 1 轮防每句刷屏；emojiChance<=0 时严格关闭）
   const emojiChance = Math.max(0, Math.min(1, Number(expressionConfig?.emojiChance ?? 0.38)));
-  const lastEmojiTurn = lastEmojiHintTurn.get(key) ?? -999;
-  const hasFunVibe =
-    isProactive ||
-    (Array.isArray(slangHits) && slangHits.length > 0) ||
-    SCENE_TO_TAG_HINTS.some((r) => r.re.test(text));
-  const effEmojiChance = Math.min(0.75, emojiChance + (hasFunVibe ? 0.2 : 0));
+  if (emojiChance > 0) {
+    const lastEmojiTurn = lastEmojiHintTurn.get(key) ?? -999;
+    const hasFunVibe =
+      isProactive ||
+      (Array.isArray(slangHits) && slangHits.length > 0) ||
+      SCENE_TO_TAG_HINTS.some((r) => r.re.test(text));
+    const effEmojiChance = Math.min(0.75, emojiChance + (hasFunVibe ? 0.2 : 0));
 
-  if ((isProactive || turn - lastEmojiTurn >= 2) && Math.random() < effEmojiChance) {
-    lastEmojiHintTurn.set(key, turn);
-    const facePart =
-      expressionConfig?.faceEnabled !== false
-        ? '或原生小黄脸短码（如 [doge] [吃瓜] [笑哭] [捂脸] [委屈] [得意] [偷笑] [白眼] [摸头]）'
-        : '';
-    lines.push(
-      `【表情点缀（可选）】这句气氛挺合适，可以顺手带 1 个贴合语气的 emoji（如 😏😭🤣🐱✨）${facePart}，最多 1 个别刷屏。`
-    );
+    if ((isProactive || turn - lastEmojiTurn >= 2) && Math.random() < effEmojiChance) {
+      lastEmojiHintTurn.set(key, turn);
+      const facePart =
+        expressionConfig?.faceEnabled !== false
+          ? '或原生小黄脸短码（如 [doge] [吃瓜] [笑哭] [捂脸] [委屈] [得意] [偷笑] [白眼] [摸头]）'
+          : '';
+      lines.push(
+        `【表情点缀（可选）】这句气氛挺合适，可以顺手带 1 个贴合语气的 emoji（如 😏😭🤣🐱✨）${facePart}，最多 1 个别刷屏。`
+      );
+    }
   }
 
   return lines.join('\n');

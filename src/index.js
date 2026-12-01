@@ -35,6 +35,7 @@ import {
   recordMemeSent,
   resolveLocalMemeFilename,
   stripInlineMemeTag,
+  stripKnownFaceShortcodes,
 } from './expression.js';
 import { detectImageMime } from './gif.js';
 import {
@@ -597,18 +598,28 @@ function detectReplyCliche(replyText, incomingText, filterCfg = {}) {
  *   逐条按真实 OneBot message_id 写入 state/memory.db 与内存 recentBuffers，
  *   确保与离线同步拉取的群/私聊历史 1 对 1 精准去重，且引用任意一条气泡都能秒命中缓存。
  */
+function isFaceEnabled() {
+  return config.expression?.enabled !== false && config.expression?.faceEnabled !== false;
+}
+
+function sanitizeReplyForHistory(text) {
+  const clean = stripInlineMemeTag(text);
+  return isFaceEnabled() ? clean : stripKnownFaceShortcodes(clean);
+}
+
 async function sendReply(event, text, { replyToMessageId = '' } = {}) {
   const parsed = extractInlineReplyDirective(text);
   const memeParsed = extractInlineMemeDirectives(parsed.text);
+  const enableFace = isFaceEnabled();
+  const cleanReplyText = enableFace ? memeParsed.text : stripKnownFaceShortcodes(memeParsed.text);
   const maxBurst = Math.max(1, Math.min(8, Number(config.reply?.maxBurstParts ?? 4)));
   const maxChars = Math.max(0, Number(config.safety?.maxMessageChars ?? 500));
-  const parts = splitBurstMessages(memeParsed.text, maxBurst, maxChars);
+  const parts = splitBurstMessages(cleanReplyText, maxBurst, maxChars);
   const memeQueries = config.expression?.memeEnabled !== false ? memeParsed.memeQueries : [];
   if (parts.length === 0 && memeQueries.length === 0) return '';
 
   const rawReplyId = String(replyToMessageId || parsed.replyToMessageId || '').trim();
   const replyIdStr = /^-?\d+$/.test(rawReplyId) ? rawReplyId : '';
-  const enableFace = config.expression?.enabled !== false && config.expression?.faceEnabled !== false;
   const chatKey =
     event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
   const botName = getPersona().name;
@@ -1521,7 +1532,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
         await sendReply(targetEvent, reply);
         if (!isPrivate) {
           lastGroupBotReplyAt.set(String(targetEvent.group_id), Date.now());
-          lastGroupBotReplyText.set(String(targetEvent.group_id), stripInlineMemeTag(reply).slice(0, 300));
+          lastGroupBotReplyText.set(String(targetEvent.group_id), sanitizeReplyForHistory(reply).slice(0, 300));
         }
         log(`主动发言 ${chatKey}: ${reply.slice(0, 80)}`);
       } else if (directSent) {
@@ -2331,7 +2342,7 @@ async function handleMessage(event) {
             }
           }
         }
-        llm.commitTurn(chatKey, persistLine, images, stripInlineMemeTag(reply), toolContext);
+        llm.commitTurn(chatKey, persistLine, images, sanitizeReplyForHistory(reply), toolContext);
       }
 
       if (allowSkipTurn && event.message_type === 'group') {
