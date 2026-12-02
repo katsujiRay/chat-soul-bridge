@@ -2942,7 +2942,7 @@ initMemoryDb()
           diaryDir,
           ownerId: config.ownerId,
           trustedGroups: config.memoryPrivacy?.trustedGroups || [],
-          botName: getBotName(),
+          botName: persona.name,
           ownerTitle: config.identity?.ownerTitle || '主人',
           personaPrompt: persona.prompt,
           emotionHint: config.emotion?.enabled !== false ? formatMoodForPrompt({ inGroup: false, includeHint: false }) : '',
