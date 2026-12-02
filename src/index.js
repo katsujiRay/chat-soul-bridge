@@ -17,7 +17,8 @@ import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { loadConfig } from './config.js';
 import { acquireSingleInstanceLock, getBotRuntime, resolveBotResourcePath } from './runtime.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
-import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, updateChatMessageTextInDb } from './db.js';
+import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, saveDiaryToDb, updateChatMessageTextInDb } from './db.js';
+import { startDailyDiaryScheduler } from './diary.js';
 import {
   configureEmotion,
   ensureEmotionFile,
@@ -168,6 +169,9 @@ function getToolsPrompt() {
 
 function getSystemInstruction(chatKey = '') {
   const base = getPersona().prompt;
+  if (chatKey === 'internal:diary') {
+    return `${base}${formatMemoriesForPrompt()}`;
+  }
   const toolsGuide = getToolsPrompt();
   // 隐私分级注入：
   // 1) 主人私聊 / 信任亲密小群：正常注入长期小本本；
@@ -343,7 +347,10 @@ const activeLlm = resolveLlmConfig();
 const llmProvider = activeLlm.providerName;
 const llmModel = activeLlm.model;
 
-function getToolsForChat(chatKey) {
+function getToolsForChat(chatKey, toolContext = {}) {
+  if (toolContext?.disableTools || String(chatKey || '').startsWith('internal:')) {
+    return [];
+  }
   const persona = getPersona();
   const hasReferenceImages =
     listPersonaReferenceImages(persona.referencePath, path.dirname(personaPath)).length > 0;
@@ -2882,8 +2889,10 @@ ensureTodosFile();
 ensureRateLimitFile();
 ensureSummaryFile();
 onTodosChanged(() => scheduleNextTodoCheck());
+let diaryScheduler = null;
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.once(sig, () => {
+    diaryScheduler?.stop?.();
     safetyGuard.flushStateNow();
     instanceLock.release?.();
     process.exit(0);
@@ -2925,4 +2934,23 @@ initMemoryDb()
   .finally(() => {
     connectSnowLuma();
     startProactiveSchedulers();
+    diaryScheduler = startDailyDiaryScheduler({
+      diaryConfig: config.diary,
+      getContext: () => {
+        const persona = getPersona();
+        return {
+          diaryDir,
+          ownerId: config.ownerId,
+          trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+          botName: getBotName(),
+          ownerTitle: config.identity?.ownerTitle || '主人',
+          personaPrompt: persona.prompt,
+          emotionHint: config.emotion?.enabled !== false ? formatMoodForPrompt({ inGroup: false, includeHint: false }) : '',
+          llm,
+          helperLlm,
+          saveDiaryToDb,
+        };
+      },
+      log,
+    });
   });

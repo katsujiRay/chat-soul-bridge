@@ -278,6 +278,7 @@ npm run sync-memory -- --bot=bot_1000000000
 | `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`minIntervalMs`（`60000`）、`maxSourceMessages`（`45`）、`maxSummaryChars`（`480`）、`slimContextTurns`（有摘要时瘦身至 `2` 轮）、`slimGroupRecentMessages`（瘦身至 `3` 条）、`includeCrossChatSummary` |
 | `emotion` | 好感与心情引擎（`state/emotion.json`）：`style`（`balanced` / `direct` / `tsundere`）、`syncMoodToExternalGroups`、`runtimeMoodHint`、好感增长/冷却/日上限与心情回归参数 |
 | `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（`7`）、`injectMaxItems`（`5`） |
+| `diary` | **每日自动写日记**（`tools/Diary/YYYY-MM-DD.md` + `memory.db`）：`enabled`、`hour/minute`（默认 `22:40`）、`catchupYesterday`（漏写补记）、`minMessages`（`4`）、`maxChars`（`280`）、`useHelperLlm`（默认 `false` 走主模型贴人设，异常回退小模型） |
 | `forward` | 合并转发与乐子搬运：`autoExpand`、`maxExpandItems`（`60`）、`maxExpandDepth`（`5`）、`maxExpandImages`（`4`）、`maxSendNodes`（`20`）、`funShare`（`enabled` / `ownerSilentMinutes: 10` / `cooldownMinutes: 45` / `hintChance: 0.55`） |
 | `tools` | 联网检索开关：`webSearch`（免费搜索与正文抓取）、`googleSearch`（Gemini 原生搜索） |
 | `imageGen` | 多协议 AI 画图（`chat_draw_image`）：支持 `siliconflow`（`Qwen/Qwen-Image` + `editModel: Qwen/Qwen-Image-Edit-2509` 自动带 `assets/` 参考图一致生图）、`antigravity`（`agy-cli` 免 Key + 参考图）、`zhipu`（免费 `cogview-3-flash`）、`gemini`、`openai`，支持 `fallbackProviders` 自动兜底 |

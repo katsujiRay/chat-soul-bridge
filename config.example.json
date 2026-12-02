@@ -262,6 +262,18 @@
     "injectMaxItems": 5
   },
 
+  "diary": {
+    "_comment": "【13.5 每日自动写日记引擎（src/diary.js，落盘 tools/Diary/YYYY-MM-DD.md 并同步入库 state/memory.db）】每晚定时汇总当日主人私聊与亲密小群的聊天记录与心情自动用角色口吻写日记（普通外群严格隔离不混入，当日已写过自动跳过）；hour/minute=定时触发时间(默认22:40); catchupYesterday=次日启动若昨天有聊天但漏写则自动补记; minMessages=当日有效消息少于几条则跳过(默认4); maxSourceMessages=最多提取聊天条数(默认60); maxChars=建议字数上限(默认280); useHelperLlm=false 默认使用当前主模型(文风最贴人设，失败自动回退 helperLlm；改 true 优先走免费小模型)",
+    "enabled": true,
+    "hour": 22,
+    "minute": 40,
+    "catchupYesterday": true,
+    "minMessages": 4,
+    "maxSourceMessages": 60,
+    "maxChars": 280,
+    "useHelperLlm": false
+  },
+
   "forward": {
     "_comment": "【14. 合并转发解析、发送与群聊乐子单向搬运（src/forward.js）】autoExpand=收到合并转发时自动展开入库(默认true); maxExpandItems/Depth/Images/Chars=展开上限; maxSendNodes=单次打包节点上限(20); funShare=群聊乐子单向转主人私聊轻提示(ownerSilentMinutes=主人静默多久才搬运, cooldownMinutes=全局分享冷却45分, hintChance=热闹有梗时轻推概率0.55)",
     "autoExpand": true,

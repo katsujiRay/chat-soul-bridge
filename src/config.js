@@ -188,6 +188,16 @@ export const DEFAULT_CONFIG = {
     staleDays: 7,
     injectMaxItems: 5,
   },
+  diary: {
+    enabled: true,
+    hour: 22,
+    minute: 40,
+    catchupYesterday: true,
+    minMessages: 4,
+    maxSourceMessages: 60,
+    maxChars: 280,
+    useHelperLlm: false,
+  },
   forward: {
     autoExpand: true,
     maxExpandItems: 60,
@@ -389,6 +399,7 @@ export function loadConfig(rootDir = process.cwd(), configFilename = 'config.jso
     summary: mergeSection(DEFAULT_CONFIG.summary, raw.summary),
     emotion: mergeSection(DEFAULT_CONFIG.emotion, raw.emotion),
     todos: mergeSection(DEFAULT_CONFIG.todos, raw.todos),
+    diary: mergeSection(DEFAULT_CONFIG.diary, raw.diary),
     forward: {
       ...mergeSection(DEFAULT_CONFIG.forward, raw.forward),
       funShare: mergeSection(DEFAULT_CONFIG.forward.funShare, raw.forward?.funShare),

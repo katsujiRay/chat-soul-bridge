@@ -1137,23 +1137,28 @@ function createAgyCliClient({
           ? `\n（对方发来了 ${tempImgPaths.length} 张图片，本地路径：${tempImgPaths.join(' , ')}，如需看图可用 read_file 查看后再回复）${gifHintText}`
           : '';
 
-      const activeTools = typeof getTools === 'function' ? getTools(chatKey, toolContext) || [] : tools;
+      const activeTools = toolContext?.disableTools
+        ? []
+        : typeof getTools === 'function'
+          ? getTools(chatKey, toolContext) || []
+          : tools;
       const allowedToolNames = new Set(activeTools.map((t) => t?.name).filter(Boolean));
 
       let payloadText;
       if (!session.initialized) {
         const sys = getSystemInstruction(chatKey) || '';
-        const toolsBrief = executeTool ? formatAgyToolsBrief(activeTools) : '';
+        const toolsBrief = executeTool && !toolContext?.disableTools ? formatAgyToolsBrief(activeTools) : '';
         const effectiveTurns = Number.isFinite(Number(callMaxTurns)) && Number(callMaxTurns) > 0 ? Number(callMaxTurns) : maxContextTurns;
-        const history = loadContextMessages(chatKey, effectiveTurns);
+        const history = toolContext?.disableTools ? [] : loadContextMessages(chatKey, effectiveTurns);
         const histBlock =
           history.length > 0
             ? `\n\n【近期历史对话（承接上下文用）】\n${history
                 .map((m) => `${m.role === 'model' ? '你' : '对方'}: ${m.text}`)
                 .join('\n')}`
             : '';
-        payloadText =
-          `【你的角色设定与聊天规则（请全程严格保持人设，直接输出自然口语回复，绝不输出动作描写或 Markdown，不要执行任何修改/删除本地文件的命令）】\n${sys}${toolsBrief}${histBlock}\n\n【当前收到的 聊天消息】\n${text || '（发了一张图片）'}${imgHint}`;
+        payloadText = toolContext?.disableTools
+          ? `【你的角色设定（请全程严格保持人设与第一人称口吻，不要执行任何修改/删除本地文件的命令）】\n${sys}\n\n${text || ''}${imgHint}`
+          : `【你的角色设定与聊天规则（请全程严格保持人设，直接输出自然口语回复，绝不输出动作描写或 Markdown，不要执行任何修改/删除本地文件的命令）】\n${sys}${toolsBrief}${histBlock}\n\n【当前收到的 聊天消息】\n${text || '（发了一张图片）'}${imgHint}`;
       } else {
         payloadText = `${text || '（发了一张图片）'}${imgHint}`;
       }
@@ -1165,7 +1170,7 @@ function createAgyCliClient({
           replyText = await sendToSession(chatKey, nextPayload);
           session.initialized = true;
 
-          const calls = executeTool ? extractAgyToolCalls(replyText) : [];
+          const calls = executeTool && !toolContext?.disableTools ? extractAgyToolCalls(replyText) : [];
           if (calls.length === 0 || round === MAX_TOOL_ROUNDS) {
             replyText = stripAgyToolCallTags(replyText);
             break;
