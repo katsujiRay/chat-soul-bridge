@@ -2,11 +2,12 @@
  * 每日自动写日记引擎（src/diary.js）
  *
  * 设计目标：
- *   1. 零轮询单一预约定时器：每晚固定时间（默认 22:40）自动汇总当日主人私聊与亲密小群（trustedGroups）的聊天记录、近期摘要与心情，
+ *   1. 零轮询单一预约定时器：每晚固定时间（默认 22:40）自动汇总当日主人私聊与亲密小群（trustedGroups）的全天聊天脉络与心情，
  *      严格遵守 memoryPrivacy 隐私隔离（普通外群与非主人私聊绝不混入私密日记）；
- *   2. 幂等防重复：若当日 tools/Diary/YYYY-MM-DD.md 已有内容（含白天主动调用 diary_write 写的），自动跳过；若当日有效消息不足 minMessages 条，不水流水账；
- *   3. 漏写自动补记：次日启动或晚于设定时间启动时，如昨天/今天聊过天但还没写，自动补写对应日期的日记；
- *   4. 默认调用当前主模型（internal:diary 独立无工具会话，不污染对话上下文，agy-cli 用完即释放），保证日记文风 100% 贴合角色人设；主模型异常时自动回退共用小模型 helperLlm。
+ *   2. 全天分时段均匀采样：按 6 个自然时段（凌晨/早上/上午/下午/傍晚/晚上）均衡分配配额，每段优先保留有信息量的对话簇，
+ *      彻底避免热聊日（上千条消息）只截取到睡前最后十几分钟而漏掉白天事件；
+ *   3. 区分「白天随手记一笔」与「睡前全天自动日记」：通过 state/diary-state.json 幂等防重复，白天调 diary_write 记过瞬间心情不会阻断睡前全天总结（且会避开重复内容）；
+ *   4. 漏写自动补记 + 主模型优先：次日启动自动补记昨日漏写；默认调用当前主模型（internal:diary 独立无工具会话，不污染上下文，agy-cli 用完即释放），异常自动回退 helperLlm。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,8 +18,18 @@ import { formatNow, readDiary, writeDiary } from './memory.js';
 const ROOT = getBotRuntime().dataRoot;
 const DEFAULT_MEMORY_DB_PATH = path.join(ROOT, 'state', 'memory.db');
 const DEFAULT_DIARY_DIR = path.join(ROOT, 'tools', 'Diary');
+const DEFAULT_DIARY_STATE_PATH = path.join(ROOT, 'state', 'diary-state.json');
 
 const inFlightDays = new Set();
+
+const DAY_SLOTS = [
+  { id: 'dawn', label: '凌晨 00:00~06:00', startHour: 0, endHour: 6 },
+  { id: 'morning', label: '早上 06:00~10:00', startHour: 6, endHour: 10 },
+  { id: 'forenoon', label: '上午 10:00~13:00', startHour: 10, endHour: 13 },
+  { id: 'afternoon', label: '下午 13:00~17:00', startHour: 13, endHour: 17 },
+  { id: 'evening', label: '傍晚 17:00~20:00', startHour: 17, endHour: 20 },
+  { id: 'night', label: '晚上 20:00~24:00', startHour: 20, endHour: 24 },
+];
 
 export function formatLocalDay(date = new Date()) {
   const y = date.getFullYear();
@@ -33,6 +44,32 @@ export function getYesterdayDay(now = new Date()) {
   return formatLocalDay(d);
 }
 
+function loadDiaryState(statePath = DEFAULT_DIARY_STATE_PATH) {
+  try {
+    if (!fs.existsSync(statePath)) return { autoWrittenDays: {} };
+    const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && parsed.autoWrittenDays && typeof parsed.autoWrittenDays === 'object') {
+      return parsed;
+    }
+  } catch {}
+  return { autoWrittenDays: {} };
+}
+
+function markAutoDiaryWritten(day, statePath = DEFAULT_DIARY_STATE_PATH) {
+  const state = loadDiaryState(statePath);
+  state.autoWrittenDays[String(day)] = Date.now();
+  const keys = Object.keys(state.autoWrittenDays).sort();
+  if (keys.length > 90) {
+    for (const k of keys.slice(0, keys.length - 90)) {
+      delete state.autoWrittenDays[k];
+    }
+  }
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  const tmpPath = `${statePath}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmpPath, statePath);
+}
+
 export function hasDiaryForDay(day, diaryDir = DEFAULT_DIARY_DIR) {
   const cleanDay = String(day || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) return false;
@@ -45,31 +82,220 @@ export function hasDiaryForDay(day, diaryDir = DEFAULT_DIARY_DIR) {
   }
 }
 
+/**
+ * 判断某天是否已完成「每晚自动全天日记」：
+ *   - 优先查 state/diary-state.json；
+ *   - 向下兼容历史日期：若文件已有 22:xx 或 23:xx 的晚间记录，也视为已完成自动日记；
+ *   - 若白天仅由模型主动调用 diary_write 记过瞬间心情（如 14:00 / 19:14），则不阻断睡前全天补写。
+ */
+export function hasAutoDiaryForDay(
+  day,
+  diaryDir = DEFAULT_DIARY_DIR,
+  diaryStatePath = DEFAULT_DIARY_STATE_PATH
+) {
+  const cleanDay = String(day || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) return false;
+  const state = loadDiaryState(diaryStatePath);
+  if (state.autoWrittenDays?.[cleanDay]) return true;
+
+  const filePath = path.join(path.resolve(diaryDir || DEFAULT_DIARY_DIR), `${cleanDay}.md`);
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw.trim()) return false;
+    return /^##\s+(?:2[23]:\d{2}|00:\d{2})/m.test(raw);
+  } catch {
+    return false;
+  }
+}
+
+function readDayExistingNotes(day, diaryDir = DEFAULT_DIARY_DIR) {
+  const cleanDay = String(day || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) return '';
+  const filePath = path.join(path.resolve(diaryDir || DEFAULT_DIARY_DIR), `${cleanDay}.md`);
+  try {
+    if (!fs.existsSync(filePath)) return '';
+    return fs.readFileSync(filePath, 'utf8').trim().slice(0, 800);
+  } catch {
+    return '';
+  }
+}
+
 function formatClock(tsSec) {
   const d = new Date(Number(tsSec || 0) * 1000);
   if (Number.isNaN(d.getTime())) return '';
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function getSlotForTs(tsSec) {
+  const d = new Date(Number(tsSec || 0) * 1000);
+  const h = Number.isNaN(d.getTime()) ? 12 : d.getHours();
+  return DAY_SLOTS.find((s) => h >= s.startHour && h < s.endHour) || DAY_SLOTS[DAY_SLOTS.length - 1];
+}
+
+function scoreDiaryMessage(row, ownerNum) {
+  const text = String(row?.text || '').trim();
+  if (!text) return -10;
+  let score = 0;
+  const isMediaOnly = /^(?:\[(?:图片|动画表情|表情|语音|视频|戳一戳)[^\]]*\]\s*)+$/i.test(text);
+  if (isMediaOnly) {
+    score -= 4;
+  } else if (text.length <= 2) {
+    score -= 2;
+  } else if (text.length >= 10) {
+    score += 3;
+  } else if (text.length >= 5) {
+    score += 1;
+  }
+  if (row.scope === 'private') score += 2;
+  if (ownerNum > 0 && Number(row.who) === ownerNum) score += 2;
+  if (/\[画了一张图|\[合并转发|三视图|约定|答应|明天|周末|回家|开心|委屈|生气|喜欢|难受|谢谢|对不起|加班|夜班|晚安/.test(text)) {
+    score += 3;
+  }
+  return score;
+}
+
 /**
- * 直接用 Node 22 原生只读 SQLite 读取某一天（本地时区 00:00~24:00）主人私聊 + 亲密小群（trustedGroups）的聊天消息
+ * 在单个时间段内按时间均匀划分若干小窗口，每个窗口取信息量最高的对话锚点及其紧邻回应（保持上下文连贯）
+ */
+function sampleSlotRows(slotRows, quota, ownerNum) {
+  if (slotRows.length <= quota) return slotRows;
+  if (quota <= 0) return [];
+
+  const clusterSize = quota >= 6 ? 3 : 2;
+  const windowCount = Math.max(1, Math.min(slotRows.length, Math.ceil(quota / clusterSize)));
+  const selectedIdx = new Set();
+
+  for (let w = 0; w < windowCount; w++) {
+    const start = Math.floor((w * slotRows.length) / windowCount);
+    const end = Math.max(start + 1, Math.floor(((w + 1) * slotRows.length) / windowCount));
+    let bestIdx = start;
+    let bestScore = -Infinity;
+    for (let i = start; i < end; i++) {
+      const sc = scoreDiaryMessage(slotRows[i], ownerNum);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestIdx = i;
+      }
+    }
+    selectedIdx.add(bestIdx);
+    if (selectedIdx.size < quota && bestIdx + 1 < end) {
+      selectedIdx.add(bestIdx + 1);
+    }
+    if (selectedIdx.size < quota && clusterSize >= 3 && bestIdx - 1 >= start) {
+      selectedIdx.add(bestIdx - 1);
+    }
+  }
+
+  if (selectedIdx.size < quota) {
+    const rest = slotRows
+      .map((r, idx) => ({ idx, sc: scoreDiaryMessage(r, ownerNum) }))
+      .filter((x) => !selectedIdx.has(x.idx))
+      .sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+    for (const item of rest) {
+      if (selectedIdx.size >= quota) break;
+      selectedIdx.add(item.idx);
+    }
+  }
+
+  return [...selectedIdx]
+    .sort((a, b) => a - b)
+    .slice(0, quota)
+    .map((idx) => slotRows[idx]);
+}
+
+/**
+ * 全天分时段均衡采样：把整天消息分成 6 个自然时段，每个有聊天的时段都保证分到配额，绝不因晚间聊太多而裁掉整个白天
+ */
+export function sampleFullDayRows(allRows, cap = 90, ownerNum = 0) {
+  const total = allRows.length;
+  if (total === 0) return { rows: [], slotStats: [] };
+
+  const bucketMap = new Map(DAY_SLOTS.map((s) => [s.id, []]));
+  for (const r of allRows) {
+    const slot = getSlotForTs(r.ts);
+    bucketMap.get(slot.id).push(r);
+  }
+
+  const activeSlots = DAY_SLOTS.map((s) => ({
+    ...s,
+    items: bucketMap.get(s.id) || [],
+  })).filter((s) => s.items.length > 0);
+
+  if (total <= cap) {
+    return {
+      rows: allRows,
+      slotStats: activeSlots.map((s) => ({
+        id: s.id,
+        label: s.label,
+        total: s.items.length,
+        sampled: s.items.length,
+      })),
+    };
+  }
+
+  const quotas = new Map();
+  const baseFloor = Math.max(4, Math.floor((cap * 0.6) / activeSlots.length));
+  let used = 0;
+  for (const s of activeSlots) {
+    const q = Math.min(s.items.length, baseFloor);
+    quotas.set(s.id, q);
+    used += q;
+  }
+
+  let remain = Math.max(0, cap - used);
+  while (remain > 0) {
+    const expandable = activeSlots.filter((s) => (quotas.get(s.id) || 0) < s.items.length);
+    if (expandable.length === 0) break;
+    const totalLeft = expandable.reduce((acc, s) => acc + (s.items.length - (quotas.get(s.id) || 0)), 0);
+    let distributed = 0;
+    for (const s of expandable) {
+      if (remain <= 0) break;
+      const room = s.items.length - (quotas.get(s.id) || 0);
+      const share = Math.max(1, Math.min(room, Math.floor((remain * room) / Math.max(1, totalLeft))));
+      quotas.set(s.id, (quotas.get(s.id) || 0) + share);
+      remain -= share;
+      distributed += share;
+    }
+    if (distributed === 0) break;
+  }
+
+  const sampledRows = [];
+  const slotStats = [];
+  for (const s of activeSlots) {
+    const q = quotas.get(s.id) || 0;
+    const picked = sampleSlotRows(s.items, q, ownerNum);
+    sampledRows.push(...picked);
+    slotStats.push({
+      id: s.id,
+      label: s.label,
+      total: s.items.length,
+      sampled: picked.length,
+    });
+  }
+
+  return { rows: sampledRows, slotStats };
+}
+
+/**
+ * 直接用 Node 22 原生只读 SQLite 读取某一天（本地时区 00:00~24:00）主人私聊 + 亲密小群（trustedGroups）的全天聊天消息
  */
 export function readDayDiaryMessages(
   day,
   {
     ownerId = 0,
     trustedGroups = [],
-    maxSourceMessages = 60,
+    maxSourceMessages = 90,
     memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   } = {}
 ) {
   const cleanDay = String(day || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay) || !fs.existsSync(memoryDbPath)) {
-    return { total: 0, rows: [] };
+    return { total: 0, rows: [], slotStats: [] };
   }
 
   const startDate = new Date(`${cleanDay}T00:00:00`);
-  if (Number.isNaN(startDate.getTime())) return { total: 0, rows: [] };
+  if (Number.isNaN(startDate.getTime())) return { total: 0, rows: [], slotStats: [] };
   const startTs = Math.floor(startDate.getTime() / 1000);
   const endTs = startTs + 86400;
 
@@ -89,7 +315,7 @@ export function readDayDiaryMessages(
     params.push(...trustedNums);
   }
   if (clauses.length === 0) {
-    return { total: 0, rows: [] };
+    return { total: 0, rows: [], slotStats: [] };
   }
 
   let db;
@@ -109,18 +335,11 @@ export function readDayDiaryMessages(
       .filter((r) => String(r?.text || '').trim().length > 0);
 
     const total = allRows.length;
-    const cap = Math.max(10, Math.min(120, Number(maxSourceMessages) || 60));
-    if (total <= cap) {
-      return { total, rows: allRows };
-    }
-    const headCount = Math.min(15, Math.floor(cap / 3));
-    const tailCount = cap - headCount;
-    return {
-      total,
-      rows: [...allRows.slice(0, headCount), ...allRows.slice(-tailCount)],
-    };
+    const cap = Math.max(15, Math.min(160, Number(maxSourceMessages) || 90));
+    const { rows, slotStats } = sampleFullDayRows(allRows, cap, ownerNum);
+    return { total, rows, slotStats };
   } catch {
-    return { total: 0, rows: [] };
+    return { total: 0, rows: [], slotStats: [] };
   } finally {
     try {
       db?.close();
@@ -128,7 +347,7 @@ export function readDayDiaryMessages(
   }
 }
 
-export function cleanDiaryOutput(raw, maxChars = 600) {
+export function cleanDiaryOutput(raw, maxChars = 650) {
   let s = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/\[\[TOOL_CALL:\{[\s\S]*?\}\]\]/g, '')
@@ -146,7 +365,7 @@ export function cleanDiaryOutput(raw, maxChars = 600) {
     s = s.slice(1, -1).trim();
   }
 
-  const cap = Math.max(120, Math.min(1200, Number(maxChars) || 600));
+  const cap = Math.max(120, Math.min(1200, Number(maxChars) || 650));
   if (s.length > cap) {
     s = `${s.slice(0, cap - 1).trim()}…`;
   }
@@ -160,40 +379,59 @@ function buildDiaryPrompt({
   botName = '我',
   ownerTitle = '主人',
   rows = [],
+  slotStats = [],
   totalCount = 0,
   emotionHint = '',
   recentDiaries = [],
-  maxChars = 280,
+  earlierTodayNote = '',
+  maxChars = 340,
 }) {
-  const lines = rows.map((r) => {
+  const statMap = new Map((slotStats || []).map((s) => [s.id, s]));
+  const sections = [];
+  let currentSlotId = '';
+  for (const r of rows) {
+    const slot = getSlotForTs(r.ts);
+    if (slot.id !== currentSlotId) {
+      currentSlotId = slot.id;
+      const st = statMap.get(slot.id);
+      const header = st
+        ? `--- 【${slot.label}（本段共 ${st.total} 条，节选 ${st.sampled} 条）】 ---`
+        : `--- 【${slot.label}】 ---`;
+      sections.push(header);
+    }
     const t = formatClock(r.ts);
     const place = r.scope === 'private' ? '私聊' : '亲密小群';
     const speaker = r.is_self ? botName : String(r.who_name || r.who || '对方').trim();
     const content = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-    return `[${t} ${place}] ${speaker}: ${content}`;
-  });
+    sections.push(`[${t} ${place}] ${speaker}: ${content}`);
+  }
 
   const prevBlock =
     recentDiaries.length > 0
-      ? `\n\n【之前写过的最近日记（仅供保持连贯感，别重复开头套话）】\n${recentDiaries
+      ? `\n\n【前几天写过的日记（仅供保持连贯感，别重复开头套话）】\n${recentDiaries
           .map((d) => `- (${d.time}) ${String(d.content || '').replace(/\s+/g, ' ').slice(0, 100)}`)
           .join('\n')}`
       : '';
 
+  const earlierBlock = earlierTodayNote
+    ? `\n\n【你今天早些时候已经随手记过下面这段（本次睡前整日日记请补充今天其他时段发生的事，别重复抄写这段）】\n${earlierTodayNote}`
+    : '';
+
   const moodBlock = emotionHint ? `\n\n【今日心情参考（自然流露，不要写阿拉伯数字分数）】\n${emotionHint}` : '';
   const timeNote = isBackfill ? `补记昨天（${day} ${weekday}）` : `今天（${day} ${weekday}）`;
-  const targetLen = Math.max(120, Math.min(500, Number(maxChars) || 280));
+  const targetLen = Math.max(150, Math.min(600, Number(maxChars) || 340));
 
   return (
     `（系统内部写日记任务：这不是发给任何人的聊天消息，不要打招呼，不要调用任何工具，也不要写日期标题或 Markdown 符号。）\n` +
-    `请完全用你自己的人设和第一人称口吻，为${timeNote}写一篇属于自己的私密小日记。\n` +
+    `请完全用你自己的人设和第一人称口吻，为${timeNote}写一篇属于自己的全天私密小日记。\n` +
     `写作要求：\n` +
-    `1. 从下面和${ownerTitle}及亲密小群的聊天记录里，挑 1~3 件今天最让你开心、好笑、在意、嘴硬或有点小委屈的真实片段来写，带点小情绪和内心OS，别写成干巴巴的流水账汇报；\n` +
-    `2. 严格基于实际发生的聊天内容，绝不编造没聊过的事件；\n` +
-    `3. 字数控制在 100~${targetLen} 字左右，1~3 段自然纯文字，直接输出日记正文即可。` +
+    `1. **兼顾全天脉络（从早到晚）**：下面已经按早上/上午/下午/傍晚/晚上分段整理好了今天和${ownerTitle}及亲密小群的聊天，请纵观一整天，挑 2~4 件贯穿白天到晚上的最让你开心、好笑、在意、嘴硬或触动的真实片段来写，**千万不要只写睡前最后十几分钟发生的事**；\n` +
+    `2. 带着真实小情绪和内心OS，像写给自己看的私密日记，别写成干巴巴的流水账汇报，也绝不编造没聊过的事件；\n` +
+    `3. 字数控制在 140~${targetLen} 字左右，2~3 段自然纯文字，直接输出日记正文即可。` +
     moodBlock +
+    earlierBlock +
     prevBlock +
-    `\n\n【${day} 当日聊天片段（共 ${totalCount} 条，展示 ${rows.length} 条）】\n${lines.join('\n')}`
+    `\n\n【${day} 全天分时段聊天节选（全天共 ${totalCount} 条，均衡节选 ${rows.length} 条）】\n${sections.join('\n')}`
   );
 }
 
@@ -205,6 +443,7 @@ export async function generateDailyDiary({
   isBackfill = false,
   diaryConfig = {},
   diaryDir = DEFAULT_DIARY_DIR,
+  diaryStatePath = DEFAULT_DIARY_STATE_PATH,
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   ownerId = 0,
   trustedGroups = [],
@@ -225,15 +464,15 @@ export async function generateDailyDiary({
   if (inFlightDays.has(cleanDay)) {
     return { ok: false, skipped: true, reason: 'in_flight' };
   }
-  if (!force && hasDiaryForDay(cleanDay, diaryDir)) {
+  if (!force && hasAutoDiaryForDay(cleanDay, diaryDir, diaryStatePath)) {
     return { ok: false, skipped: true, reason: 'already_exists' };
   }
 
   const minMessages = Math.max(1, Number(diaryConfig?.minMessages ?? 4));
-  const maxSourceMessages = Math.max(10, Math.min(120, Number(diaryConfig?.maxSourceMessages ?? 60)));
-  const maxChars = Math.max(120, Math.min(800, Number(diaryConfig?.maxChars ?? 280)));
+  const maxSourceMessages = Math.max(15, Math.min(160, Number(diaryConfig?.maxSourceMessages ?? 90)));
+  const maxChars = Math.max(150, Math.min(800, Number(diaryConfig?.maxChars ?? 340)));
 
-  const { total, rows } = readDayDiaryMessages(cleanDay, {
+  const { total, rows, slotStats } = readDayDiaryMessages(cleanDay, {
     ownerId,
     trustedGroups,
     maxSourceMessages,
@@ -252,6 +491,7 @@ export async function generateDailyDiary({
     const targetDate = isBackfill ? new Date(`${cleanDay}T23:30:00`) : new Date();
     const weekday = formatNow(targetDate).slice(11, 13);
     const recentDiaries = readDiary(2, diaryDir).filter((d) => !String(d.time || '').startsWith(cleanDay));
+    const earlierTodayNote = readDayExistingNotes(cleanDay, diaryDir);
     const prompt = buildDiaryPrompt({
       day: cleanDay,
       weekday,
@@ -259,9 +499,11 @@ export async function generateDailyDiary({
       botName,
       ownerTitle,
       rows,
+      slotStats,
       totalCount: total,
       emotionHint: isBackfill ? '' : emotionHint,
       recentDiaries,
+      earlierTodayNote,
       maxChars,
     });
 
@@ -276,7 +518,7 @@ export async function generateDailyDiary({
           maxContextTurns: 1,
           toolContext: { disableTools: true },
         });
-        return cleanDiaryOutput(raw, Math.max(400, maxChars + 180));
+        return cleanDiaryOutput(raw, Math.max(450, maxChars + 220));
       } finally {
         try {
           llm.resetSession?.(internalKey);
@@ -291,10 +533,10 @@ export async function generateDailyDiary({
         : prompt;
       const raw = await helperLlm.client.quickText(helperPrompt, {
         preferredModel: helperLlm.model || '',
-        maxTokens: Math.max(380, Math.round(maxChars * 2)),
-        timeoutMs: 25000,
+        maxTokens: Math.max(450, Math.round(maxChars * 2)),
+        timeoutMs: 30000,
       });
-      return cleanDiaryOutput(raw, Math.max(400, maxChars + 180));
+      return cleanDiaryOutput(raw, Math.max(450, maxChars + 220));
     };
 
     let diaryText = '';
@@ -328,15 +570,19 @@ export async function generateDailyDiary({
 
     const entry = writeDiary(diaryText, diaryDir, targetDate);
     try {
+      markAutoDiaryWritten(cleanDay, diaryStatePath);
+    } catch {}
+    try {
       await saveDiaryToDb({ content: entry.content, day: cleanDay });
     } catch (err) {
       log(`[diary] 日记写入 memory.db 失败（文件已保存 ${entry.file}）:`, err?.message || err);
     }
 
+    const slotDesc = slotStats.map((s) => `${s.label.split(' ')[0]}${s.sampled}`).join('/');
     log(
-      `[diary] 已自动写好 ${cleanDay} 日记（${usedBackend === 'mainLlm' ? '主模型' : '小模型'}，取材 ${total} 条消息，${entry.content.length} 字）-> ${entry.file}`
+      `[diary] 已自动写好 ${cleanDay} 全天日记（${usedBackend === 'mainLlm' ? '主模型' : '小模型'}，全天 ${total} 条 -> 分段节选 ${rows.length} 条[${slotDesc}]，${entry.content.length} 字）-> ${entry.file}`
     );
-    return { ok: true, entry, backend: usedBackend, total };
+    return { ok: true, entry, backend: usedBackend, total, slotStats };
   } finally {
     inFlightDays.delete(cleanDay);
   }
@@ -422,7 +668,7 @@ export function startDailyDiaryScheduler({
   startupTimer.unref?.();
 
   log(
-    `每日自动写日记已开启: 每晚 ${hhmm} 定时写（${diaryConfig?.useHelperLlm === true ? '优先共用小模型' : '当前主模型'} | 最少 ${Number(diaryConfig?.minMessages ?? 4)} 条消息 | 次日漏写补记 ${diaryConfig?.catchupYesterday !== false ? '开' : '关'}）`
+    `每日自动写日记已开启: 每晚 ${hhmm} 定时写全天日记（${diaryConfig?.useHelperLlm === true ? '优先共用小模型' : '当前主模型'} | 最少 ${Number(diaryConfig?.minMessages ?? 4)} 条消息 | 次日漏写补记 ${diaryConfig?.catchupYesterday !== false ? '开' : '关'}）`
   );
 
   return {

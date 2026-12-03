@@ -194,8 +194,8 @@ export const DEFAULT_CONFIG = {
     minute: 40,
     catchupYesterday: true,
     minMessages: 4,
-    maxSourceMessages: 60,
-    maxChars: 280,
+    maxSourceMessages: 90,
+    maxChars: 340,
     useHelperLlm: false,
   },
   forward: {
