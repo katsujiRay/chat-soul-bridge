@@ -28,6 +28,7 @@ const STOPWORDS = new Set([
   '哈哈', '哈哈哈', '哈哈哈哈', '呵呵', '嘿嘿', '呜呜', '好的', '好吧', '行吧', '可以的', '知道', '不知道', '看看', '看一下',
   '是不是', '有没有', '能不能', '要不要', '老大', '主人', '群主',
   '记得', '时候', '时间', '说话', '告诉', '东西', '事情', '刚才', '刚刚', '以后', '回来', '出来', '起来', '一直', '真的', '比较',
+  '好笑', '死了', '笑死', '开心', '难受', '无语', '离谱', '厉害', '不错', '提到', '确实', '非常', '超级', '有点', '完全', '感觉',
   '图片', '表情', '语音', '视频', '转发', '引用', '消息', '合并转发',
 ]);
 
@@ -152,6 +153,23 @@ function buildLikeClauses(col, terms) {
   };
 }
 
+function extractCenteredSnippet(text, terms, maxChars) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  const low = clean.toLowerCase();
+  let hitPos = -1;
+  for (const t of terms || []) {
+    const idx = low.indexOf(String(t || '').toLowerCase());
+    if (idx !== -1 && (hitPos === -1 || idx < hitPos)) hitPos = idx;
+  }
+  if (hitPos === -1 || hitPos < Math.floor(maxChars * 0.4)) {
+    return `${clean.slice(0, maxChars)}…`;
+  }
+  const start = Math.max(0, hitPos - Math.floor(maxChars * 0.35));
+  const end = Math.min(clean.length, start + maxChars);
+  return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
+}
+
 function formatMonthDay(tsOrDay) {
   if (typeof tsOrDay === 'string' && /^\d{4}-\d{2}-\d{2}/.test(tsOrDay)) {
     return tsOrDay.slice(5, 10);
@@ -261,7 +279,7 @@ export function buildAutoRecallBlock({
         hits.push({
           score: matchCount * 10 + (cleanBody.length >= 16 ? 2 : 0),
           ts: Number(r.ts || 0),
-          line: `- [${formatMonthDay(r.ts)} ${sourceTag}] ${who}: ${cleanBody.slice(0, maxChars)}${cleanBody.length > maxChars ? '…' : ''}`,
+          line: `- [${formatMonthDay(r.ts)} ${sourceTag}] ${who}: ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
           dedupKey: cleanBody.slice(0, 24),
         });
       }
@@ -286,7 +304,7 @@ export function buildAutoRecallBlock({
           hits.push({
             score: matchCount * 12 + 3,
             ts: new Date(`${d.day}T22:00:00`).getTime() / 1000 || 0,
-            line: `- [${formatMonthDay(d.day)} 日记] ${cleanBody.slice(0, maxChars)}${cleanBody.length > maxChars ? '…' : ''}`,
+            line: `- [${formatMonthDay(d.day)} 日记] ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
             dedupKey: cleanBody.slice(0, 24),
           });
         }
