@@ -218,18 +218,28 @@
   },
 
   "summary": {
-    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db 的 msg 表，后台异步按会话滚动生成详尽脉络摘要（默认上限480字，0ms 不阻塞回复），并按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；本会话有新鲜摘要时自动将每轮原始对话极简瘦身至 slimContextTurns(默认2轮) + 群原话 slimGroupRecentMessages(默认3条)，省 80%+ 主模型 token；未配小模型或暂无摘要时自动无缝回退完整条数",
+    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db，后台异步按会话滚动生成详尽脉络摘要（上限480字，0ms 不阻塞回复），按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；有新鲜摘要时自动瘦身至 slimContextTurns(默认8轮) + 群原话 slimGroupRecentMessages(默认10条，严格大于触发阈值防摘要滞后黑洞)，摘要滞后时代码层自动放宽原话窗口；长连接模型(persistent)自动跳过未变摘要防堆积",
     "enabled": true,
     "triggerEveryMessages": 6,
     "minIntervalMs": 60000,
     "maxSourceMessages": 45,
     "maxSummaryChars": 480,
     "maxSummaryAgeHours": 48,
-    "slimContextTurns": 2,
-    "slimGroupRecentMessages": 3,
+    "slimContextTurns": 8,
+    "slimGroupRecentMessages": 10,
     "includeCrossChatSummary": true,
     "maxCrossChatGroups": 2,
-    "timeoutMs": 12000
+    "timeoutMs": 25000
+  },
+
+  "autoRecall": {
+    "_comment": "【11.6 代码层毫秒级自动联想召回（src/auto-recall.js，直读 state/memory.db FTS5，0 额外 API 费用，绝不写入 context.db）】按模型会话形态(persistent长连接 / http无状态 / other其他)精准分流：默认 mode=\"http_only\" 仅对无状态 HTTP 模型生效（零堆积、不污染长连接）；maxHits=每轮最多注入条数(2); maxCharsPerHit=单条上限(70字); minAgeMinutes=排除最近几分钟刚聊过的内容(90); includeDiary=是否同时联想历史日记(true)",
+    "enabled": true,
+    "mode": "http_only",
+    "maxHits": 2,
+    "maxCharsPerHit": 70,
+    "minAgeMinutes": 90,
+    "includeDiary": true
   },
 
   "emotion": {

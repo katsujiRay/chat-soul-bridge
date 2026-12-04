@@ -1227,10 +1227,34 @@ function createAgyCliClient({
   };
 }
 
+/**
+ * 将模型接入方式统一抽象为 3 类会话形态，供记忆/摘要/自动联想按协议精准分流：
+ *   - 'persistent'：有状态长连接 / Agent CLI 子进程（如 agy-cli、未来 Claude Code / Codex CLI），进程自带完整上下文；
+ *   - 'http'      ：无状态 HTTP REST（openai / deepseek / anthropic / gemini），每轮从 context.db 重建对话；
+ *   - 'other'     ：其他/自定义/混合接入方式（保守策略：每轮保留摘要与待办，默认关闭自动联想）。
+ */
+export function resolveSessionMode(protocol = '', explicitMode = '') {
+  const manual = String(explicitMode || '').trim().toLowerCase();
+  if (manual === 'persistent' || manual === 'long' || manual === 'stateful' || manual === 'cli') {
+    return 'persistent';
+  }
+  if (manual === 'http' || manual === 'rest' || manual === 'stateless') {
+    return 'http';
+  }
+  if (manual === 'other' || manual === 'custom') {
+    return 'other';
+  }
+  const p = String(protocol || '').trim().toLowerCase();
+  if (p === 'agy-cli' || p === 'agy' || p === 'antigravity') return 'persistent';
+  if (p === 'openai' || p === 'anthropic' || p === 'gemini') return 'http';
+  return 'other';
+}
+
 /** 统一多模型工厂：按 protocol 路由到 gemini / openai / anthropic / agy-cli 客户端 */
 export function createLlmClient(options) {
   const protocol = normalizeProtocol(options.protocol || options.provider);
   const providerName = options.providerName || protocol;
+  const sessionMode = resolveSessionMode(protocol, options.sessionMode);
   let client;
   if (protocol === 'gemini') {
     client = createGeminiClient({ ...options, providerName });
@@ -1244,6 +1268,7 @@ export function createLlmClient(options) {
   const maxTurns = options.maxContextTurns ?? 20;
   return {
     ...client,
+    sessionMode,
     commitTurn(chatKey, persistText, images, replyText, toolContext) {
       saveTurnToLocalContext(chatKey, persistText, images, replyText, toolContext, maxTurns);
     },

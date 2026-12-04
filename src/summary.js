@@ -275,11 +275,13 @@ export function noteMessageForSummary({
   summaryConfig = {},
   botName = '我',
   ownerId = 0,
+  isProactive = false,
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   summaryFilePath = DEFAULT_SUMMARY_PATH,
   log = () => {},
 } = {}) {
   if (summaryConfig?.enabled === false || !helperClient?.quickText) return;
+  if (isProactive) return; // 单方面主动冒泡不推动摘要刷新，防止陈年旧话题自我循环续命
   const key = String(chatKey || '');
   if (!key || inFlight.has(key)) return;
 
@@ -349,6 +351,50 @@ export async function warmupSummaries({
 }
 
 /**
+ * 毫秒级统计某会话在 lastMsgId 之后尚未进入摘要的新消息条数，防止摘要滞后时瘦身裁掉刚聊过的关键消息
+ */
+function countUnsummarizedMessages(chatKey, lastMsgId, { ownerId = 0, memoryDbPath = DEFAULT_MEMORY_DB_PATH } = {}) {
+  const minId = Number(lastMsgId || 0);
+  if (!minId || !fs.existsSync(memoryDbPath)) return 0;
+  const key = String(chatKey || '');
+  let db;
+  try {
+    db = new DatabaseSync(memoryDbPath, { readOnly: true });
+    if (key.startsWith('group:')) {
+      const gid = Number(key.slice('group:'.length));
+      if (!Number.isFinite(gid) || gid <= 0) return 0;
+      const row = db
+        .prepare(`SELECT COUNT(*) AS c FROM msg WHERE scope = 'group' AND group_id = ? AND kind = 'message' AND id > ?`)
+        .get(gid, minId);
+      return Number(row?.c || 0);
+    }
+    if (key.startsWith('private:')) {
+      const uid = Number(key.slice('private:'.length));
+      if (!Number.isFinite(uid) || uid <= 0) return 0;
+      const isOwner = Boolean(ownerId) && String(uid) === String(ownerId);
+      const sql = isOwner
+        ? `SELECT COUNT(*) AS c FROM msg WHERE scope = 'private' AND (who = ? OR is_self = 1) AND kind = 'message' AND id > ?`
+        : `SELECT COUNT(*) AS c FROM msg WHERE scope = 'private' AND who = ? AND kind = 'message' AND id > ?`;
+      const row = db.prepare(sql).get(uid, minId);
+      return Number(row?.c || 0);
+    }
+    return 0;
+  } catch {
+    return 0;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+}
+
+function formatSummaryCutoff(rec) {
+  const tsSec = Number(rec?.lastMsgTs || 0) || Math.floor(Number(rec?.updatedAt || 0) / 1000);
+  const s = formatShortTs(tsSec);
+  return s ? `，截至 ${s}` : '';
+}
+
+/**
  * 0ms 读取本地缓存摘要并按 memoryPrivacy 三级隔离拼装当轮注入块，同时返回是否可瘦身原始上下文条数
  */
 export function buildSummaryContext({
@@ -358,14 +404,15 @@ export function buildSummaryContext({
   privateMemoryGroups = [],
   summaryConfig = {},
   baseMaxContextTurns = 20,
-  baseGroupRecentCount = 9,
+  baseGroupRecentCount = 12,
+  memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   summaryFilePath = DEFAULT_SUMMARY_PATH,
 } = {}) {
   const fallback = {
     promptBlock: '',
     hasOwnSummary: false,
     effectiveMaxContextTurns: Math.max(2, Number(baseMaxContextTurns) || 20),
-    effectiveGroupRecentCount: Math.max(1, Number(baseGroupRecentCount) || 9),
+    effectiveGroupRecentCount: Math.max(1, Number(baseGroupRecentCount) || 12),
   };
   if (summaryConfig?.enabled === false) return fallback;
 
@@ -395,12 +442,11 @@ export function buildSummaryContext({
 
   if (ownRec) {
     const label = isGroup ? '本群近期脉络' : isOwnerPrivate ? '私聊近期脉络' : '近期对话脉络';
-    lines.push(`- [${label}] ${ownRec.text}`);
+    lines.push(`- [${label}${formatSummaryCutoff(ownRec)}] ${ownRec.text}`);
   }
 
   if (includeCross) {
     if (isOwnerPrivate && maxCrossGroups > 0) {
-      // 主人私聊：可附带近期活跃群聊脉络（优先亲密小群/熟人互通群，其次近 24h 活跃外群）
       const groupEntries = Object.entries(store)
         .filter(([k, rec]) => k.startsWith('group:') && isFresh(rec))
         .map(([k, rec]) => {
@@ -414,12 +460,11 @@ export function buildSummaryContext({
 
       for (const e of groupEntries) {
         const tag = e.priority === 2 ? `亲密群 ${e.gid}` : `群 ${e.gid}`;
-        lines.push(`- [${tag} 近期动态] ${e.rec.text}`);
+        lines.push(`- [${tag} 近期动态${formatSummaryCutoff(e.rec)}] ${e.rec.text}`);
       }
     } else if (isTrustedGroup) {
-      // 亲密小群：与主人私聊完全互通，也可带入其他亲密小群
       if (ownerKey && isFresh(store[ownerKey])) {
-        lines.push(`- [与主人私聊近期脉络] ${store[ownerKey].text}`);
+        lines.push(`- [与主人私聊近期脉络${formatSummaryCutoff(store[ownerKey])}] ${store[ownerKey].text}`);
       }
       if (maxCrossGroups > 0) {
         const otherTrusted = Object.entries(store)
@@ -427,31 +472,44 @@ export function buildSummaryContext({
           .sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0))
           .slice(0, Math.max(1, maxCrossGroups - 1));
         for (const [k, rec] of otherTrusted) {
-          lines.push(`- [亲密群 ${k.slice('group:'.length)} 近期动态] ${rec.text}`);
+          lines.push(`- [亲密群 ${k.slice('group:'.length)} 近期动态${formatSummaryCutoff(rec)}] ${rec.text}`);
         }
       }
     } else if (isPrivateMemoryGroup) {
-      // 熟人互通群：仅附带主人私聊参考并强约束不可外泄细节
       if (ownerKey && isFresh(store[ownerKey])) {
-        lines.push(`- [主人私聊近况（仅供心里有数，严禁在群里提及或外泄私聊细节）] ${store[ownerKey].text}`);
+        lines.push(`- [主人私聊近况（仅供心里有数，严禁在群里提及或外泄私聊细节${formatSummaryCutoff(store[ownerKey])}）] ${store[ownerKey].text}`);
       }
     }
-    // 普通外部群与非主人私聊：严禁跨会话拼装任何其他会话摘要
   }
 
   const promptBlock =
     lines.length > 0
-      ? `\n【近期聊天脉络摘要（小模型滚动整理，供快速衔接前情）】\n${lines.join('\n')}`
+      ? `\n【近期聊天脉络摘要（小模型滚动整理；仅反映截至括号时间的前情，之后的新进展一律以最新对话为准）】\n${lines.join('\n')}`
       : '';
 
   const hasOwnSummary = Boolean(ownRec);
-  const slimTurns = Math.max(1, Math.min(fallback.effectiveMaxContextTurns, Number(summaryConfig?.slimContextTurns ?? 2)));
-  const slimRecent = Math.max(1, Math.min(fallback.effectiveGroupRecentCount, Number(summaryConfig?.slimGroupRecentMessages ?? 3)));
+  const slimTurns = Math.max(2, Math.min(fallback.effectiveMaxContextTurns, Number(summaryConfig?.slimContextTurns ?? 8)));
+  const slimRecent = Math.max(4, Math.min(Math.max(fallback.effectiveGroupRecentCount, 12), Number(summaryConfig?.slimGroupRecentMessages ?? 10)));
+
+  let effectiveTurns = hasOwnSummary ? slimTurns : fallback.effectiveMaxContextTurns;
+  let effectiveRecent = hasOwnSummary ? slimRecent : fallback.effectiveGroupRecentCount;
+
+  // 滞后自愈护栏：若摘要落后于 memory.db 最新消息达到/超过瘦身原话条数，自动放宽原话窗口，杜绝“未摘要消息被裁掉”黑洞
+  if (hasOwnSummary && ownRec?.lastMsgId) {
+    const unsummarizedGap = countUnsummarizedMessages(key, ownRec.lastMsgId, { ownerId, memoryDbPath });
+    if (unsummarizedGap >= slimRecent) {
+      effectiveRecent = Math.min(Math.max(fallback.effectiveGroupRecentCount, 18), unsummarizedGap + 3);
+      effectiveTurns = Math.max(
+        slimTurns,
+        Math.min(fallback.effectiveMaxContextTurns, Math.ceil(unsummarizedGap / 2) + 4)
+      );
+    }
+  }
 
   return {
     promptBlock,
     hasOwnSummary,
-    effectiveMaxContextTurns: hasOwnSummary ? slimTurns : fallback.effectiveMaxContextTurns,
-    effectiveGroupRecentCount: hasOwnSummary ? slimRecent : fallback.effectiveGroupRecentCount,
+    effectiveMaxContextTurns: effectiveTurns,
+    effectiveGroupRecentCount: effectiveRecent,
   };
 }

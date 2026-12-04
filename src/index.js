@@ -16,6 +16,7 @@ import path from 'node:path';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { loadConfig } from './config.js';
 import { acquireSingleInstanceLock, getBotRuntime, resolveBotResourcePath } from './runtime.js';
+import { buildAutoRecallBlock, shouldRunAutoRecall } from './auto-recall.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
 import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, saveDiaryToDb, updateChatMessageTextInDb } from './db.js';
 import { startDailyDiaryScheduler } from './diary.js';
@@ -301,6 +302,7 @@ function resolveLlmConfig() {
     return {
       providerName: activeName,
       protocol,
+      sessionMode: String(entry.sessionMode || llm.sessionMode || '').trim(),
       apiKey: expandEnvString(entry.apiKey) || envFallbackKey || '',
       baseUrl: expandEnvString(entry.baseUrl) || process.env.LLM_BASE_URL || '',
       binPath: expandEnvString(entry.binPath) || '',
@@ -547,7 +549,7 @@ function getSummaryHelperClient() {
   return { client: null, model: '' };
 }
 
-function notifySummaryOnMessage(chatKey) {
+function notifySummaryOnMessage(chatKey, { isProactive = false } = {}) {
   if (config.summary?.enabled === false) return;
   const { client, model } = getSummaryHelperClient();
   if (!client) return;
@@ -558,8 +560,26 @@ function notifySummaryOnMessage(chatKey) {
     summaryConfig: config.summary,
     botName: getPersona().name,
     ownerId: config.ownerId,
+    isProactive,
     log,
   });
+}
+
+// 仅对 persistent（长连接型，如 agy-cli）去重未变化的摘要与待办，防止常驻会话历史重复堆积；
+// http 与 other 型每轮无状态重建，必须完整注入绝不跳过。
+const persistentInjectCache = new Map();
+function filterBlocksForSessionMode(chatKey, { summaryBlock = '', todoBlock = '' } = {}) {
+  if (llm.sessionMode !== 'persistent') {
+    return { summaryBlock, todoBlock };
+  }
+  const prev = persistentInjectCache.get(chatKey) || { summarySig: '', todoSig: '' };
+  const nextSummary = summaryBlock && summaryBlock === prev.summarySig ? '' : summaryBlock;
+  const nextTodo = todoBlock && todoBlock === prev.todoSig ? '' : todoBlock;
+  persistentInjectCache.set(chatKey, {
+    summarySig: summaryBlock || prev.summarySig,
+    todoSig: todoBlock || prev.todoSig,
+  });
+  return { summaryBlock: nextSummary, todoBlock: nextTodo };
 }
 
 function getActiveSummaryChatKeys() {
@@ -767,7 +787,7 @@ function sanitizeReplyForHistory(text) {
   return isFaceEnabled() ? clean : stripKnownFaceShortcodes(clean);
 }
 
-async function sendReply(event, text, { replyToMessageId = '' } = {}) {
+async function sendReply(event, text, { replyToMessageId = '', isProactive = false } = {}) {
   const parsed = extractInlineReplyDirective(text);
   const memeParsed = extractInlineMemeDirectives(parsed.text);
   const enableFace = isFaceEnabled();
@@ -870,7 +890,7 @@ async function sendReply(event, text, { replyToMessageId = '' } = {}) {
       text: parts[i],
     }).then((r) => {
       if (r && !r.ok && !r.skipped) log('写入记忆库失败(发):', r.error || r);
-      else if (i === parts.length - 1) notifySummaryOnMessage(chatKey);
+      else if (i === parts.length - 1) notifySummaryOnMessage(chatKey, { isProactive });
     });
   }
 
@@ -1649,10 +1669,10 @@ async function maybeSendProactive(chatKey, targetEvent) {
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
         summaryConfig: config.summary,
         baseMaxContextTurns: activeLlm.maxContextTurns,
-        baseGroupRecentCount: 6,
+        baseGroupRecentCount: 10,
       });
 
-      const recent = getRecentMessages(chatKey, summaryCtx.hasOwnSummary ? 3 : 6);
+      const recent = getRecentMessages(chatKey, summaryCtx.effectiveGroupRecentCount);
       const recentBlock = recent.length
         ? `\n【之前聊到这儿】\n${recent.map((m) => `${m.time} ${m.sender}: ${m.text}`).join('\n')}`
         : '';
@@ -1662,7 +1682,11 @@ async function maybeSendProactive(chatKey, targetEvent) {
         (isPrivate || isTrustedGroup) && config.todos?.enabled !== false
           ? formatTodosForPrompt(todoInjectMax)
           : '';
-      const todoBlock = todoLine ? `\n${todoLine}` : '';
+      const rawTodoBlock = todoLine ? `\n${todoLine}` : '';
+      const { summaryBlock: effSummaryBlock, todoBlock } = filterBlocksForSessionMode(chatKey, {
+        summaryBlock: summaryCtx.promptBlock,
+        todoBlock: rawTodoBlock,
+      });
       const timeSlot = describeTimeOfDay();
       const sceneHint = isPrivate
         ? `你和主人已经好一会儿没说话了，现在是${timeSlot}空闲时间，你突然想主动私聊找他聊两句（可以问问他在干嘛、分享个小念头、或者顺着待办小纸条或之前聊过的事随口问一句）。自然一点，1~2句短话就行，别用“在吗”这种机械开场白。`
@@ -1681,7 +1705,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
           : '';
       const exprBlock = exprHint ? `\n${exprHint}` : '';
 
-      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${summaryCtx.promptBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
+      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${effSummaryBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
       log(`触发主动找你聊: ${chatKey}（已冷场 ${Math.floor(idleMs / 60000)} 分，命中率 ${Math.round(prob * 100)}%）`);
 
       let directSent = false;
@@ -1701,7 +1725,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
       });
 
       if (reply && !directSent) {
-        await sendReply(targetEvent, reply);
+        await sendReply(targetEvent, reply, { isProactive: true });
         if (!isPrivate) {
           lastGroupBotReplyAt.set(String(targetEvent.group_id), Date.now());
           lastGroupBotReplyText.set(String(targetEvent.group_id), sanitizeReplyForHistory(reply).slice(0, 300));
@@ -2191,6 +2215,7 @@ async function handleMessage(event) {
   // 重置记忆指令（只清短期对话上下文，保留长期小本本记忆与历史库）
   if (/^(\/reset|\/清空|重置记忆)$/i.test(text)) {
     llm.resetSession(chatKey);
+    persistentInjectCache.delete(chatKey);
     await sendReply(event, '好嘞，刚才的短期对话上下文已经清空啦，长期小本本和历史记录都还保留着哦！');
     log(`已重置会话记忆: ${chatKey}`);
     return;
@@ -2241,10 +2266,13 @@ async function handleMessage(event) {
         const extMoodBlock = formatMoodForPrompt({ inGroup: true, maskReason: true, includeHint: false });
         if (extMoodBlock) contextPrefix += `\n${extMoodBlock}`;
       }
-      if ((isOwnerPrivate || isTrustedGroup) && config.todos?.enabled !== false) {
-        const todoLine = formatTodosForPrompt(Math.max(1, Number(config.todos?.injectMaxItems ?? 5)));
-        if (todoLine) contextPrefix += `\n${todoLine}`;
-      }
+      const rawTodoBlock =
+        (isOwnerPrivate || isTrustedGroup) && config.todos?.enabled !== false
+          ? (() => {
+              const todoLine = formatTodosForPrompt(Math.max(1, Number(config.todos?.injectMaxItems ?? 5)));
+              return todoLine ? `\n${todoLine}` : '';
+            })()
+          : '';
 
       const summaryCtx = buildSummaryContext({
         chatKey,
@@ -2253,10 +2281,31 @@ async function handleMessage(event) {
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
         summaryConfig: config.summary,
         baseMaxContextTurns: activeLlm.maxContextTurns,
-        baseGroupRecentCount: 9,
+        baseGroupRecentCount: 12,
       });
-      if (summaryCtx.promptBlock) {
-        contextPrefix += summaryCtx.promptBlock;
+      const { summaryBlock: effSummaryBlock, todoBlock: effTodoBlock } = filterBlocksForSessionMode(chatKey, {
+        summaryBlock: summaryCtx.promptBlock,
+        todoBlock: rawTodoBlock,
+      });
+      if (effTodoBlock) contextPrefix += effTodoBlock;
+      if (effSummaryBlock) contextPrefix += effSummaryBlock;
+
+      // 毫秒级自动联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
+      if (text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
+        const personaInfo = getPersona();
+        const recallBlock = buildAutoRecallBlock({
+          rawText: text,
+          chatKey,
+          sessionMode: llm.sessionMode,
+          autoRecallConfig: config.autoRecall,
+          ownerId: config.ownerId,
+          trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+          privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
+          extraStopwords: [personaInfo.name, ...(personaInfo.keywords || [])],
+        });
+        if (recallBlock) {
+          contextPrefix += recallBlock;
+        }
       }
 
       const presentIds = [event.user_id];
@@ -2919,7 +2968,7 @@ log(
   `群聊续聊判断已就绪: 回声检测 ${config.groupTrigger?.followupEchoEnabled !== false ? '开' : '关'} | 短时指代 ${Math.round(Number(config.groupTrigger?.followupDirectWindowMs ?? 25000) / 1000)}s | 语义裁判 ${semanticJudge.label}`
 );
 log(
-  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 2)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 3)}条群原话)` : '关'} | 落盘 ${getSummaryFilePath()}`
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${shouldRunAutoRecall(config.autoRecall, llm.sessionMode) ? `开(${config.autoRecall?.mode || 'http_only'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);

@@ -275,7 +275,8 @@ npm run sync-memory -- --bot=bot_1000000000
 | `safety` | 统一风控护栏：`minGlobalSendGapMs~maxGlobalSendGapMs`、`globalMaxSendPerHour`（`200`）、`maxMessageChars`（`500`）、`sensitiveCheck`、`wakeLimit`、`retcodeGuard` |
 | `proactive` | 主动冒泡：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`（45 分）、`checkIntervalMinMs/MaxMs`（15~25 分）、`startupGraceMs`（10 分）、`probability`（0.35 起自动递增至 85%）、`unansweredResetHours`（12h 解锁）、`quietStartHour/EndHour` |
 | `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（`12`）、`overnightMaxTurns`（`4`）、`maxAgeHours`（`48`） |
-| `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`minIntervalMs`（`60000`）、`maxSourceMessages`（`45`）、`maxSummaryChars`（`480`）、`slimContextTurns`（有摘要时瘦身至 `2` 轮）、`slimGroupRecentMessages`（瘦身至 `3` 条）、`includeCrossChatSummary` |
+| `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`slimContextTurns`（`8` 轮）、`slimGroupRecentMessages`（`10` 条，滞后自动放宽防断层）、`timeoutMs`（`25000`）；长连接模型（`persistent`）自动跳过未变摘要防堆积 |
+| `autoRecall` | **毫秒级自动联想召回**（`src/auto-recall.js`，直读 `memory.db` FTS5，不入历史）：按三类会话形态（`persistent` / `http` / `other`）分流，默认 `mode: "http_only"` 仅对无状态 HTTP 模型生效，`maxHits: 2`、`maxCharsPerHit: 70`、`minAgeMinutes: 90` |
 | `emotion` | 好感与心情引擎（`state/emotion.json`）：`style`（`balanced` / `direct` / `tsundere`）、`syncMoodToExternalGroups`、`runtimeMoodHint`、好感增长/冷却/日上限与心情回归参数 |
 | `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（`7`）、`injectMaxItems`（`5`） |
 | `diary` | **每日自动写日记**（`tools/Diary/YYYY-MM-DD.md` + `memory.db`）：`enabled`、`hour/minute`（默认 `22:40`）、`catchupYesterday`（漏写补记）、`minMessages`（`4`）、`maxChars`（`280`）、`useHelperLlm`（默认 `false` 走主模型贴人设，异常回退小模型） |
