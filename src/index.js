@@ -91,6 +91,15 @@ import {
 } from './summary.js';
 import { markSyncHandled, syncMemoryAndCatchup, waitForClientReady } from './sync.js';
 import {
+  buildCrossChatBridgeBlock,
+  buildTodayTimelineBlock,
+  ensureTimelineFile,
+  getTimelineFilePath,
+  noteMessageForTimeline,
+  refreshTodayTimeline,
+  shouldRunCrossChatBridge,
+} from './timeline.js';
+import {
   configureTodos,
   ensureTodosFile,
   formatTodosForPrompt,
@@ -550,37 +559,56 @@ function getSummaryHelperClient() {
   return { client: null, model: '' };
 }
 
-function notifySummaryOnMessage(chatKey, { isProactive = false } = {}) {
-  if (config.summary?.enabled === false) return;
+function notifySummaryOnMessage(chatKey, { isProactive = false, isOwnerSender = false } = {}) {
   const { client, model } = getSummaryHelperClient();
   if (!client) return;
-  noteMessageForSummary({
-    chatKey,
-    helperClient: client,
-    preferredModel: model,
-    summaryConfig: config.summary,
-    botName: getPersona().name,
-    ownerId: config.ownerId,
-    isProactive,
-    log,
-  });
+  const botName = getPersona().name;
+  if (config.summary?.enabled !== false) {
+    noteMessageForSummary({
+      chatKey,
+      helperClient: client,
+      preferredModel: model,
+      summaryConfig: config.summary,
+      botName,
+      ownerId: config.ownerId,
+      isProactive,
+      log,
+    });
+  }
+  if (config.timeline?.enabled !== false) {
+    noteMessageForTimeline({
+      chatKey,
+      isOwnerSender,
+      isProactive,
+      ownerId: config.ownerId,
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+      helperClient: client,
+      preferredModel: model,
+      timelineConfig: config.timeline,
+      botName,
+      ownerTitle: config.identity?.ownerTitle || '主人',
+      log,
+    });
+  }
 }
 
-// 仅对 persistent（长连接型，如 agy-cli）去重未变化的摘要与待办，防止常驻会话历史重复堆积；
+// 仅对 persistent（长连接型，如 agy-cli）去重未变化的摘要、待办与今日大事记，防止常驻会话历史重复堆积；
 // http 与 other 型每轮无状态重建，必须完整注入绝不跳过。
 const persistentInjectCache = new Map();
-function filterBlocksForSessionMode(chatKey, { summaryBlock = '', todoBlock = '' } = {}) {
+function filterBlocksForSessionMode(chatKey, { summaryBlock = '', todoBlock = '', timelineBlock = '' } = {}) {
   if (llm.sessionMode !== 'persistent') {
-    return { summaryBlock, todoBlock };
+    return { summaryBlock, todoBlock, timelineBlock };
   }
-  const prev = persistentInjectCache.get(chatKey) || { summarySig: '', todoSig: '' };
+  const prev = persistentInjectCache.get(chatKey) || { summarySig: '', todoSig: '', timelineSig: '' };
   const nextSummary = summaryBlock && summaryBlock === prev.summarySig ? '' : summaryBlock;
   const nextTodo = todoBlock && todoBlock === prev.todoSig ? '' : todoBlock;
+  const nextTimeline = timelineBlock && timelineBlock === prev.timelineSig ? '' : timelineBlock;
   persistentInjectCache.set(chatKey, {
     summarySig: summaryBlock || prev.summarySig,
     todoSig: todoBlock || prev.todoSig,
+    timelineSig: timelineBlock || prev.timelineSig,
   });
-  return { summaryBlock: nextSummary, todoBlock: nextTodo };
+  return { summaryBlock: nextSummary, todoBlock: nextTodo, timelineBlock: nextTimeline };
 }
 
 function getActiveSummaryChatKeys() {
@@ -598,18 +626,33 @@ function getActiveSummaryChatKeys() {
 }
 
 function triggerBackgroundSummaryWarmup() {
-  if (config.summary?.enabled === false) return;
   const { client, model } = getSummaryHelperClient();
   if (!client) return;
-  void warmupSummaries({
-    chatKeys: getActiveSummaryChatKeys(),
-    helperClient: client,
-    preferredModel: model,
-    summaryConfig: config.summary,
-    botName: getPersona().name,
-    ownerId: config.ownerId,
-    log,
-  });
+  const botName = getPersona().name;
+  if (config.summary?.enabled !== false) {
+    void warmupSummaries({
+      chatKeys: getActiveSummaryChatKeys(),
+      helperClient: client,
+      preferredModel: model,
+      summaryConfig: config.summary,
+      botName,
+      ownerId: config.ownerId,
+      log,
+    });
+  }
+  if (config.timeline?.enabled !== false) {
+    void refreshTodayTimeline({
+      helperClient: client,
+      preferredModel: model,
+      timelineConfig: config.timeline,
+      botName,
+      ownerId: config.ownerId,
+      ownerTitle: config.identity?.ownerTitle || '主人',
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+      force: true,
+      log,
+    });
+  }
 }
 
 // 每个会话串行排队，避免并发消息打乱 previous_interaction_id
@@ -1706,9 +1749,24 @@ async function maybeSendProactive(chatKey, targetEvent) {
           ? formatTodosForPrompt(todoInjectMax)
           : '';
       const rawTodoBlock = todoLine ? `\n${todoLine}` : '';
-      const { summaryBlock: effSummaryBlock, todoBlock } = filterBlocksForSessionMode(chatKey, {
+      const rawTimelineBlock = buildTodayTimelineBlock({
+        chatKey,
+        ownerId: config.ownerId,
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        timelineConfig: config.timeline,
+      });
+      const { summaryBlock: effSummaryBlock, todoBlock, timelineBlock: effTimelineBlock } = filterBlocksForSessionMode(chatKey, {
         summaryBlock: summaryCtx.promptBlock,
         todoBlock: rawTodoBlock,
+        timelineBlock: rawTimelineBlock,
+      });
+      const proactiveBridgeBlock = buildCrossChatBridgeBlock({
+        chatKey,
+        sessionMode: llm.sessionMode,
+        ownerId: config.ownerId,
+        ownerTitle: config.identity?.ownerTitle || '主人',
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        timelineConfig: config.timeline,
       });
       const timeSlot = describeTimeOfDay();
       const sceneHint = isPrivate
@@ -1744,7 +1802,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
         });
       }
 
-      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${effSummaryBlock}${proactiveCrossBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
+      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${effTimelineBlock}${effSummaryBlock}${proactiveBridgeBlock}${proactiveCrossBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
       log(`触发主动找你聊: ${chatKey}（已冷场 ${Math.floor(idleMs / 60000)} 分，命中率 ${Math.round(prob * 100)}%）`);
 
       let directSent = false;
@@ -2208,7 +2266,9 @@ async function handleMessage(event) {
       ts: event.time ? Number(event.time) : Date.now() / 1000,
     }).then((r) => {
       if (r && !r.ok && !r.skipped) log('写入记忆库失败(收):', r.error || r);
-      else notifySummaryOnMessage(chatKey);
+      else notifySummaryOnMessage(chatKey, {
+        isOwnerSender: Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId),
+      });
     });
   }
 
@@ -2324,12 +2384,33 @@ async function handleMessage(event) {
         baseMaxContextTurns: activeLlm.maxContextTurns,
         baseGroupRecentCount: 12,
       });
-      const { summaryBlock: effSummaryBlock, todoBlock: effTodoBlock } = filterBlocksForSessionMode(chatKey, {
+      const rawTimelineBlock = buildTodayTimelineBlock({
+        chatKey,
+        ownerId: config.ownerId,
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        timelineConfig: config.timeline,
+      });
+      const { summaryBlock: effSummaryBlock, todoBlock: effTodoBlock, timelineBlock: effTimelineBlock } = filterBlocksForSessionMode(chatKey, {
         summaryBlock: summaryCtx.promptBlock,
         todoBlock: rawTodoBlock,
+        timelineBlock: rawTimelineBlock,
       });
       if (effTodoBlock) contextPrefix += effTodoBlock;
+      if (effTimelineBlock) contextPrefix += effTimelineBlock;
       if (effSummaryBlock) contextPrefix += effSummaryBlock;
+
+      // 私聊 ↔ 亲密群无缝接话桥（默认仅 http 无状态模型，绝不写入 context.db）
+      const bridgeBlock = buildCrossChatBridgeBlock({
+        chatKey,
+        sessionMode: llm.sessionMode,
+        ownerId: config.ownerId,
+        ownerTitle: config.identity?.ownerTitle || '主人',
+        trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+        timelineConfig: config.timeline,
+      });
+      if (bridgeBlock) {
+        contextPrefix += bridgeBlock;
+      }
 
       // 毫秒级自动联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
       if (text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
@@ -3013,6 +3094,7 @@ ensureDiaryDir(diaryDir);
 ensureTodosFile();
 ensureRateLimitFile();
 ensureSummaryFile();
+ensureTimelineFile();
 onTodosChanged(() => scheduleNextTodoCheck());
 let diaryScheduler = null;
 for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -3044,7 +3126,7 @@ log(
   `群聊续聊判断已就绪: 回声检测 ${config.groupTrigger?.followupEchoEnabled !== false ? '开' : '关'} | 短时指代 ${Math.round(Number(config.groupTrigger?.followupDirectWindowMs ?? 25000) / 1000)}s | 语义裁判 ${semanticJudge.label}`
 );
 log(
-  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${shouldRunAutoRecall(config.autoRecall, llm.sessionMode) ? `开(${config.autoRecall?.mode || 'http_only'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${shouldRunAutoRecall(config.autoRecall, llm.sessionMode) ? `开(${config.autoRecall?.mode || 'http_only'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);
