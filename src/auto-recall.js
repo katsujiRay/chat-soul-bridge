@@ -2,13 +2,17 @@
  * 代码层毫秒级自动联想召回引擎（src/auto-recall.js）
  *
  * 设计目标：
- *   1. 解决轻量无状态 HTTP 模型（如 deepseek-flash）偏“快答直出”、很少主动调用 chat_recall 翻老记忆的痛点；
+ *   1. 解决轻量无状态 HTTP 模型（如 deepseek-flash）偏“快答直出”、很少主动调用 chat_recall 翻老记忆/跨群进展的痛点；
  *   2. 按模型会话类型（sessionMode: 'persistent' | 'http' | 'other'）精准分流：
  *      - 默认 mode="http_only"，仅对无状态 HTTP 模型生效（用完即丢，绝不写入 state/context.db，0 上下文堆积）；
  *      - 对长连接型（persistent，如 agy-cli）与 other 默认关闭，零干扰、零污染长连接历史；
- *   3. 直读 state/memory.db 的 FTS5 索引（msg_fts + diary_fts），耗时 < 3ms、0 额外 API 费用；
+ *   3. 直读 state/memory.db（msg + diary_chunk），耗时 < 15ms、0 额外 API 费用；
  *   4. 严格遵守 memoryPrivacy 三级隐私边界（普通外群绝不混入私聊或日记）；
- *   5. 强降噪门控：短水话直接 0 字节跳过，排除最近 minAgeMinutes 内刚聊过的重复片段，每轮最多注入 2 条 × 70 字。
+ *   5. 精准跨聊联动与强降噪：
+ *      - 同会话继续排除最近 minAgeMinutes 内刚聊过的重复片段；
+ *      - 跨会话（私聊 ↔ 亲密小群）取消 90 分钟屏蔽，刚在群里改口/说过的事切到私聊立刻能闪回；
+ *      - 支持「今晚吃的什么 / 今天买了啥 / 刚才群里说了啥」等时间+日常事件问句，且优先命中主人本人发言（不被群里刷屏调侃淹没）；
+ *      - 支持结合上一条私聊上下文反查跨群最新进展（避免主动冒泡或被反问时死盯已过时的旧约定）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +23,10 @@ const ROOT = getBotRuntime().dataRoot;
 const DEFAULT_MEMORY_DB_PATH = path.join(ROOT, 'state', 'memory.db');
 
 const RECALL_CUE_RE =
-  /上次|之前|以前|前几天|前阵子|那次|那天|还记得|忘了吗|忘了没|答应|说过|约好|约定|买过|吃过|提过|聊过|发过|写过|日记|回忆|老早|当初|从前/;
+  /上次|之前|以前|前几天|前阵子|那次|那天|还记得|忘了吗|忘了没|答应|说过|约好|约定|买过|吃过|提过|聊过|发过|写过|日记|回忆|老早|当初|从前|不是说了|群里说|群里聊|还好意思问/;
+
+const FOLLOWUP_CHALLENGE_RE =
+  /还好意思|忘了|忘啦|不记得|不是说|刚说|说过|提过|群里|刚才|刚刚|没看|失忆|记性|到底|后来呢|最后呢/;
 
 const STOPWORDS = new Set([
   '什么', '怎么', '为什么', '为啥', '可以', '不能', '不是', '没有', '已经', '现在', '今天', '明天', '昨天', '今晚', '早上', '晚上',
@@ -29,8 +36,36 @@ const STOPWORDS = new Set([
   '是不是', '有没有', '能不能', '要不要', '老大', '主人', '群主',
   '记得', '时候', '时间', '说话', '告诉', '东西', '事情', '刚才', '刚刚', '以后', '回来', '出来', '起来', '一直', '真的', '比较',
   '好笑', '死了', '笑死', '开心', '难受', '无语', '离谱', '厉害', '不错', '提到', '确实', '非常', '超级', '有点', '完全', '感觉',
-  '图片', '表情', '语音', '视频', '转发', '引用', '消息', '合并转发',
+  '图片', '表情', '语音', '视频', '转发', '引用', '消息', '合并转发', '到底', '最后', '怎么了', '干嘛', '干啥',
 ]);
+
+const DAILY_INTENT_RULES = [
+  {
+    name: 'food',
+    trigger: /(?:晚饭|晚餐|午饭|午餐|早饭|早餐|夜宵|外卖|点餐|吃的啥|吃什么|吃的什么|吃了啥|吃了什么|吃啥|喝的啥|喝什么|喝了啥)/,
+    sqlTerms: ['点了', '外卖', '麻辣烫', '火锅', '炸鸡', '晚饭', '晚餐', '午饭', '早饭', '夜宵', '烧烤', '烤肉', '奶茶', '汉堡', '米线', '拉面', '吃'],
+    boostTerms: ['计划有变', '改吃', '别吃', '点了', '外卖', '晚饭', '晚餐', '午饭', '麻辣烫', '火锅', '炸鸡', '烧烤', '烤肉', '汉堡', '米线', '拉面', '面', '双人餐'],
+    preferOwner: true,
+    defaultTodayWindow: true,
+  },
+  {
+    name: 'shopping',
+    trigger: /(?:买了啥|买什么|买的什么|买了什么|下单|快递|提车|订了啥|订了什么)/,
+    sqlTerms: ['买了', '下单', '快递', '提车', '订了', '到手', '买'],
+    boostTerms: ['买了', '下单', '快递', '提车', '订了', '到手'],
+    preferOwner: true,
+    defaultTodayWindow: false,
+  },
+  {
+    name: 'activity',
+    trigger: /(?:去哪|去了哪|去干嘛|干嘛去|干了啥|做了啥|看了啥|看的啥|玩了啥|玩的啥|群里聊|群里说|刚聊|刚说)/,
+    sqlTerms: ['去了', '看了', '玩了', '买了', '点了', '打算', '计划', '准备', '刚才'],
+    boostTerms: ['计划有变', '去了', '看了', '玩了', '打算', '准备'],
+    preferOwner: true,
+    defaultTodayWindow: true,
+    allowRecentOwnerFallback: true,
+  },
+];
 
 export function shouldRunAutoRecall(autoRecallConfig = {}, sessionMode = 'other') {
   if (autoRecallConfig?.enabled === false) return false;
@@ -51,12 +86,62 @@ function sanitizeIncomingForQuery(rawText) {
     .trim();
 }
 
-export function extractRecallTerms(rawText, extraStopwords = []) {
+function resolveTimeWindowSec(rawText, defaultTodayWindow = false) {
+  const txt = String(rawText || '');
+  const now = new Date();
+  const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).getTime() / 1000;
+  const today0 = startOfDay(now);
+  const nowSec = Math.floor(now.getTime() / 1000);
+
+  if (/今晚|今天晚上|晚饭|晚餐|夜宵/.test(txt)) {
+    const today16 = today0 + 16 * 3600;
+    return {
+      minTs: nowSec >= today16 ? today16 - 1800 : today0 - 8 * 3600,
+      maxTs: nowSec,
+      label: 'evening',
+    };
+  }
+  if (/中午|午饭|午餐/.test(txt)) {
+    return { minTs: today0 + 10 * 3600, maxTs: today0 + 16 * 3600, label: 'noon' };
+  }
+  if (/早饭|早餐|今早|今天早上/.test(txt)) {
+    return { minTs: today0 + 5 * 3600, maxTs: today0 + 12 * 3600, label: 'morning' };
+  }
+  if (/昨晚|昨天晚上/.test(txt)) {
+    return { minTs: today0 - 8 * 3600, maxTs: today0 + 4 * 3600, label: 'last_evening' };
+  }
+  if (/昨天|昨日/.test(txt)) {
+    return { minTs: today0 - 24 * 3600, maxTs: today0, label: 'yesterday' };
+  }
+  if (/刚才|刚刚/.test(txt)) {
+    return { minTs: nowSec - 4 * 3600, maxTs: nowSec, label: 'just_now' };
+  }
+  if (/今天|今日/.test(txt) || defaultTodayWindow) {
+    return { minTs: today0, maxTs: nowSec, label: 'today' };
+  }
+  return { minTs: 0, maxTs: nowSec, label: '' };
+}
+
+export function detectDailyEventIntent(rawText) {
+  const clean = sanitizeIncomingForQuery(rawText);
+  if (!clean) return null;
+  for (const rule of DAILY_INTENT_RULES) {
+    if (rule.trigger.test(clean)) {
+      return {
+        ...rule,
+        window: resolveTimeWindowSec(clean, rule.defaultTodayWindow),
+      };
+    }
+  }
+  return null;
+}
+
+export function extractRecallTerms(rawText, extraStopwords = [], { relaxed = false, maxTerms = 3 } = {}) {
   const clean = sanitizeIncomingForQuery(rawText);
   if (!clean) return { hasCue: false, terms: [] };
 
   const hasCue = RECALL_CUE_RE.test(clean);
-  if (!hasCue && clean.length < 5) {
+  if (!relaxed && !hasCue && clean.length < 5) {
     return { hasCue: false, terms: [] };
   }
 
@@ -117,17 +202,24 @@ export function extractRecallTerms(rawText, extraStopwords = []) {
     }
   }
 
-  const seen = new Set();
-  const deduped = [];
-  for (const c of candidates.sort((a, b) => b.weight - a.weight || b.term.length - a.term.length)) {
+  const byKey = new Map();
+  for (const c of candidates) {
     const key = c.term.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    deduped.push(c.term);
-    if (deduped.length >= 3) break;
+    const prev = byKey.get(key);
+    if (prev) {
+      prev.freq += 1;
+      prev.weight = Math.max(prev.weight, c.weight);
+    } else {
+      byKey.set(key, { term: c.term, weight: c.weight, freq: 1 });
+    }
   }
+  const limit = Math.max(1, Math.min(8, Number(maxTerms) || 3));
+  const deduped = [...byKey.values()]
+    .sort((a, b) => b.weight + (b.freq - 1) * 2 - (a.weight + (a.freq - 1) * 2) || b.term.length - a.term.length)
+    .slice(0, limit)
+    .map((c) => c.term);
 
-  if (!hasCue) {
+  if (!relaxed && !hasCue) {
     const hasStrong = deduped.some((t) => t.length >= 3 || /[A-Za-z]{2,}/.test(t));
     if (!hasStrong && deduped.length < 2) {
       return { hasCue: false, terms: [] };
@@ -141,11 +233,11 @@ function escapeLike(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
 }
 
-function buildLikeClauses(col, terms) {
+function buildLikeClauses(col, terms, { minLen = 2, maxTerms = 3 } = {}) {
   const safe = (terms || [])
     .map((t) => String(t || '').trim())
-    .filter((t) => t.length >= 2)
-    .slice(0, 3);
+    .filter((t) => t.length >= minLen)
+    .slice(0, maxTerms);
   if (safe.length === 0) return null;
   return {
     sql: `(${safe.map(() => `${col} LIKE ? ESCAPE '\\'`).join(' OR ')})`,
@@ -170,20 +262,54 @@ function extractCenteredSnippet(text, terms, maxChars) {
   return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
 }
 
-function formatMonthDay(tsOrDay) {
+function formatMonthDayTime(tsOrDay) {
   if (typeof tsOrDay === 'string' && /^\d{4}-\d{2}-\d{2}/.test(tsOrDay)) {
     return tsOrDay.slice(5, 10);
   }
   const d = new Date(Number(tsOrDay || 0) * 1000);
   if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function buildScopeSpecs({ isOwnerPrivate, isTrustedGroup, isPrivateMemoryGroup, isGroup, groupId, userId, ownerNum, trustedSet }) {
+  const sameChat = { clauses: [], params: [] };
+  const crossChat = { clauses: [], params: [] };
+
+  if (isOwnerPrivate) {
+    sameChat.clauses.push(`m.scope = 'private'`);
+    const tNums = [...trustedSet].map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    if (tNums.length > 0) {
+      crossChat.clauses.push(`(m.scope = 'group' AND m.group_id IN (${tNums.map(() => '?').join(',')}))`);
+      crossChat.params.push(...tNums);
+    }
+  } else if (isTrustedGroup || isPrivateMemoryGroup) {
+    sameChat.clauses.push(`(m.scope = 'group' AND m.group_id = ?)`);
+    sameChat.params.push(groupId);
+    if (ownerNum > 0) {
+      crossChat.clauses.push(`(m.scope = 'private' AND (m.who = ? OR m.is_self = 1))`);
+      crossChat.params.push(ownerNum);
+    }
+  } else if (isGroup && groupId > 0) {
+    sameChat.clauses.push(`(m.scope = 'group' AND m.group_id = ?)`);
+    sameChat.params.push(groupId);
+  } else if (userId > 0) {
+    sameChat.clauses.push(`(m.scope = 'private' AND m.who = ?)`);
+    sameChat.params.push(userId);
+  }
+
+  return { sameChat, crossChat };
 }
 
 /**
- * 毫秒级自动联想召回：直读 state/memory.db FTS5（msg_fts + diary_fts），严格遵循 memoryPrivacy 三级隔离
+ * 毫秒级自动联想召回：直读 state/memory.db（msg + diary_chunk），严格遵循 memoryPrivacy 三级隔离
  */
 export function buildAutoRecallBlock({
   rawText = '',
+  fallbackContextText = '',
   chatKey = '',
   sessionMode = 'other',
   autoRecallConfig = {},
@@ -195,13 +321,6 @@ export function buildAutoRecallBlock({
 } = {}) {
   if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return '';
   if (!fs.existsSync(memoryDbPath)) return '';
-
-  const { hasCue, terms } = extractRecallTerms(rawText, extraStopwords);
-  if (terms.length === 0) return '';
-
-  const msgLike = buildLikeClauses('m.text', terms);
-  const diaryLike = buildLikeClauses('d.text', terms);
-  if (!msgLike || !diaryLike) return '';
 
   const key = String(chatKey || '');
   const isGroup = key.startsWith('group:');
@@ -215,100 +334,222 @@ export function buildAutoRecallBlock({
   const isTrustedGroup = isGroup && trustedSet.has(String(groupId));
   const isPrivateMemoryGroup = isGroup && !isTrustedGroup && privMemSet.has(String(groupId));
 
+  const dailyIntent = detectDailyEventIntent(rawText);
+  const extracted = extractRecallTerms(rawText, extraStopwords);
+  let { hasCue, terms } = extracted;
+
+  // 短句反问/追问（如“你还好意思问”“不是说过了吗”）：自动借用本会话上一句的核心词去跨聊反查最新进展
+  let contextCrossOnlyTerms = [];
+  const shouldBorrowContext =
+    Boolean(fallbackContextText) &&
+    (isOwnerPrivate || isTrustedGroup) &&
+    (Boolean(dailyIntent) || FOLLOWUP_CHALLENGE_RE.test(rawText) || (terms.length === 0 && hasCue));
+  if (shouldBorrowContext) {
+    const fb = extractRecallTerms(fallbackContextText, extraStopwords, { relaxed: true });
+    contextCrossOnlyTerms = fb.terms.filter((t) => !terms.includes(t)).slice(0, 2);
+  }
+
+  if (!dailyIntent && terms.length === 0 && contextCrossOnlyTerms.length === 0) return '';
+
   const maxHits = Math.max(1, Math.min(4, Number(autoRecallConfig?.maxHits ?? 2)));
   const maxChars = Math.max(40, Math.min(120, Number(autoRecallConfig?.maxCharsPerHit ?? 70)));
   const minAgeMin = Math.max(15, Number(autoRecallConfig?.minAgeMinutes ?? 90));
   const includeDiary = autoRecallConfig?.includeDiary !== false && (isOwnerPrivate || isTrustedGroup);
-  const cutoffTs = Math.floor(Date.now() / 1000) - minAgeMin * 60;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const sameChatCutoffTs = nowSec - minAgeMin * 60;
+  const crossChatCutoffTs = nowSec - 5; // 跨聊不屏蔽近期消息，刚在亲密群说过的事切私聊立刻能命中
   const todayStr = new Date().toISOString().slice(0, 10);
+
+  const { sameChat, crossChat } = buildScopeSpecs({
+    isOwnerPrivate,
+    isTrustedGroup,
+    isPrivateMemoryGroup,
+    isGroup,
+    groupId,
+    userId,
+    ownerNum,
+    trustedSet,
+  });
 
   let db;
   try {
     db = new DatabaseSync(memoryDbPath, { readOnly: true });
     const hits = [];
 
-    const scopeClauses = [];
-    const scopeParams = [];
-    if (isOwnerPrivate) {
-      scopeClauses.push(`m.scope = 'private'`);
-      const tNums = [...trustedSet].map(Number).filter((n) => Number.isFinite(n) && n > 0);
-      if (tNums.length > 0) {
-        scopeClauses.push(`(m.scope = 'group' AND m.group_id IN (${tNums.map(() => '?').join(',')}))`);
-        scopeParams.push(...tNums);
-      }
-    } else if (isTrustedGroup || isPrivateMemoryGroup) {
-      scopeClauses.push(`(m.scope = 'group' AND m.group_id = ?)`);
-      scopeParams.push(groupId);
-      if (ownerNum > 0) {
-        scopeClauses.push(`(m.scope = 'private' AND (m.who = ? OR m.is_self = 1))`);
-        scopeParams.push(ownerNum);
-      }
-    } else if (isGroup && groupId > 0) {
-      scopeClauses.push(`(m.scope = 'group' AND m.group_id = ?)`);
-      scopeParams.push(groupId);
-    } else if (userId > 0) {
-      scopeClauses.push(`(m.scope = 'private' AND m.who = ?)`);
-      scopeParams.push(userId);
-    }
+    const pushRowHit = (r, { score, snippetTerms, isCross }) => {
+      const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
+      if (cleanBody.length < 6) return;
+      const sourceTag =
+        r.scope === 'private'
+          ? isPrivateMemoryGroup
+            ? '私聊参考·勿外泄'
+            : '私聊'
+          : '群聊';
+      const who = r.is_self ? '我' : String(r.who_name || '对方').slice(0, 10);
+      hits.push({
+        score,
+        isCross: Boolean(isCross),
+        ts: Number(r.ts || 0),
+        line: `- [${formatMonthDayTime(r.ts)} ${sourceTag}] ${who}: ${extractCenteredSnippet(cleanBody, snippetTerms, maxChars)}`,
+        dedupKey: cleanBody.slice(0, 24),
+      });
+    };
 
-    if (scopeClauses.length > 0) {
-      const msgSql = `
-        SELECT m.id, m.scope, m.group_id, m.who_name, m.is_self, m.text, m.ts
-        FROM msg m
-        WHERE m.kind = 'message'
-          AND m.ts <= ?
-          AND (${scopeClauses.join(' OR ')})
-          AND ${msgLike.sql}
-        ORDER BY m.ts DESC, m.id DESC
-        LIMIT 12
-      `;
-      const rows = db.prepare(msgSql).all(cutoffTs, ...scopeParams, ...msgLike.params);
-      for (const r of rows) {
-        const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
-        if (cleanBody.length < 6) continue;
-        const matchCount = terms.filter((t) => cleanBody.toLowerCase().includes(t.toLowerCase())).length;
-        if (matchCount === 0) continue;
-        if (!hasCue && terms.length >= 2 && matchCount < 2 && cleanBody.length < 15) continue;
-        const sourceTag =
-          r.scope === 'private'
-            ? isPrivateMemoryGroup
-              ? '私聊参考·勿外泄'
-              : '私聊'
-            : '群聊';
-        const who = r.is_self ? '我' : String(r.who_name || '对方').slice(0, 10);
-        hits.push({
-          score: matchCount * 10 + (cleanBody.length >= 16 ? 2 : 0),
-          ts: Number(r.ts || 0),
-          line: `- [${formatMonthDay(r.ts)} ${sourceTag}] ${who}: ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
-          dedupKey: cleanBody.slice(0, 24),
-        });
-      }
-    }
+    // A. 日常时间/事件意图召回（如“今晚吃的什么”“今天买了啥”“刚才群里聊了啥”）：优先主人本人发言 + 跨聊最新进展
+    if (dailyIntent && (sameChat.clauses.length > 0 || crossChat.clauses.length > 0)) {
+      const intentLike = buildLikeClauses('m.text', dailyIntent.sqlTerms, { minLen: 1, maxTerms: 18 });
+      const win = dailyIntent.window || { minTs: 0, maxTs: nowSec };
+      const runIntentQuery = (scopeSpec, isCross, ownerOnly) => {
+        if (scopeSpec.clauses.length === 0 || !intentLike) return;
+        const maxTs = isCross ? Math.min(win.maxTs, crossChatCutoffTs) : Math.min(win.maxTs, sameChatCutoffTs);
+        if (win.minTs > 0 && maxTs < win.minTs) return;
+        const ownerClause = ownerOnly && ownerNum > 0 ? 'AND m.who = ? AND m.is_self = 0' : '';
+        const ownerParams = ownerOnly && ownerNum > 0 ? [ownerNum] : [];
+        const sql = `
+          SELECT m.id, m.scope, m.group_id, m.who, m.who_name, m.is_self, m.text, m.ts
+          FROM msg m
+          WHERE m.kind = 'message'
+            AND m.ts >= ?
+            AND m.ts <= ?
+            ${ownerClause}
+            AND (${scopeSpec.clauses.join(' OR ')})
+            AND ${intentLike.sql}
+          ORDER BY m.ts DESC, m.id DESC
+          LIMIT 16
+        `;
+        const rows = db.prepare(sql).all(win.minTs || 0, maxTs, ...ownerParams, ...scopeSpec.params, ...intentLike.params);
+        for (const r of rows) {
+          const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
+          if (cleanBody.length < 6) continue;
+          const boostHits = (dailyIntent.boostTerms || []).filter((t) => cleanBody.includes(t)).length;
+          const isOwnerMsg = ownerNum > 0 && Number(r.who) === ownerNum && !r.is_self;
+          // 跳过单纯起哄或无实质信息的短句，高优先保留主人亲口说出的计划变更/具体食物/决定
+          let score = 12 + boostHits * 8 + (isOwnerMsg ? 14 : 0) + (isCross ? 6 : 0) + (cleanBody.length >= 14 ? 3 : 0);
+          if (r.is_self) score -= 6;
+          if (/视频字幕|鸡骨头|干饭魂|压迫感/.test(cleanBody)) score -= 12;
+          pushRowHit(r, { score, snippetTerms: dailyIntent.boostTerms || dailyIntent.sqlTerms, isCross });
+        }
+      };
 
-    if (includeDiary) {
-      try {
-        const diarySql = `
-          SELECT d.id, d.day, d.text
-          FROM diary_chunk d
-          WHERE d.day <= ?
-            AND ${diaryLike.sql}
-          ORDER BY d.day DESC, d.id DESC
+      // 先跨聊查主人本人，再同聊查主人本人，最后补全员（防止群内机器人水聊挤掉主人发言）
+      if (dailyIntent.preferOwner && ownerNum > 0) {
+        runIntentQuery(crossChat, true, true);
+        runIntentQuery(sameChat, false, true);
+      }
+      if (hits.length < maxHits) {
+        runIntentQuery(crossChat, true, false);
+        runIntentQuery(sameChat, false, false);
+      }
+      // “刚才群里说了啥”类泛问句若无词命中，直接捞取跨聊最近主人发言
+      if (hits.length === 0 && dailyIntent.allowRecentOwnerFallback && crossChat.clauses.length > 0 && ownerNum > 0) {
+        const sql = `
+          SELECT m.id, m.scope, m.group_id, m.who, m.who_name, m.is_self, m.text, m.ts
+          FROM msg m
+          WHERE m.kind = 'message'
+            AND m.ts >= ?
+            AND m.ts <= ?
+            AND m.who = ? AND m.is_self = 0
+            AND (${crossChat.clauses.join(' OR ')})
+          ORDER BY m.ts DESC, m.id DESC
           LIMIT 6
         `;
-        const drows = db.prepare(diarySql).all(todayStr, ...diaryLike.params);
-        for (const d of drows) {
-          const cleanBody = String(d.text || '').replace(/\s+/g, ' ').trim();
-          if (cleanBody.length < 10) continue;
-          const matchCount = terms.filter((t) => cleanBody.toLowerCase().includes(t.toLowerCase())).length;
-          if (matchCount === 0) continue;
-          hits.push({
-            score: matchCount * 12 + 3,
-            ts: new Date(`${d.day}T22:00:00`).getTime() / 1000 || 0,
-            line: `- [${formatMonthDay(d.day)} 日记] ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
-            dedupKey: cleanBody.slice(0, 24),
-          });
+        const rows = db.prepare(sql).all(win.minTs || nowSec - 6 * 3600, crossChatCutoffTs, ownerNum, ...crossChat.params);
+        for (const r of rows) {
+          if (String(r.text || '').trim().length < 6) continue;
+          pushRowHit(r, { score: 16, snippetTerms: [], isCross: true });
         }
-      } catch {}
+      }
+    }
+
+    // B. 常规实词关键词召回（同会话卡 minAgeMinutes；跨会话放开近期消息！）
+    if (terms.length > 0) {
+      const msgLike = buildLikeClauses('m.text', terms);
+      if (msgLike) {
+        const runKeywordQuery = (scopeSpec, isCross) => {
+          if (scopeSpec.clauses.length === 0) return;
+          const cutoff = isCross ? crossChatCutoffTs : sameChatCutoffTs;
+          const sql = `
+            SELECT m.id, m.scope, m.group_id, m.who, m.who_name, m.is_self, m.text, m.ts
+            FROM msg m
+            WHERE m.kind = 'message'
+              AND m.ts <= ?
+              AND (${scopeSpec.clauses.join(' OR ')})
+              AND ${msgLike.sql}
+            ORDER BY m.ts DESC, m.id DESC
+            LIMIT 12
+          `;
+          const rows = db.prepare(sql).all(cutoff, ...scopeSpec.params, ...msgLike.params);
+          for (const r of rows) {
+            const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
+            if (cleanBody.length < 6) continue;
+            const matchCount = terms.filter((t) => cleanBody.toLowerCase().includes(t.toLowerCase())).length;
+            if (matchCount === 0) continue;
+            if (!hasCue && terms.length >= 2 && matchCount < 2 && cleanBody.length < 15) continue;
+            const isOwnerMsg = ownerNum > 0 && Number(r.who) === ownerNum && !r.is_self;
+            const score = matchCount * 10 + (isOwnerMsg ? 6 : 0) + (isCross ? 4 : 0) + (cleanBody.length >= 16 ? 2 : 0);
+            pushRowHit(r, { score, snippetTerms: terms, isCross });
+          }
+        };
+        runKeywordQuery(crossChat, true);
+        runKeywordQuery(sameChat, false);
+      }
+    }
+
+    // C. 借用上一轮私聊/对话核心词反查跨聊最新进展（如上一句在问“炸鸡”，跨群秒抓“别吃炸鸡了，吃麻辣烫”）
+    if (contextCrossOnlyTerms.length > 0 && crossChat.clauses.length > 0) {
+      const ctxLike = buildLikeClauses('m.text', contextCrossOnlyTerms, { minLen: 2, maxTerms: 2 });
+      if (ctxLike) {
+        const sql = `
+          SELECT m.id, m.scope, m.group_id, m.who, m.who_name, m.is_self, m.text, m.ts
+          FROM msg m
+          WHERE m.kind = 'message'
+            AND m.ts >= ?
+            AND m.ts <= ?
+            AND (${crossChat.clauses.join(' OR ')})
+            AND ${ctxLike.sql}
+          ORDER BY m.ts DESC, m.id DESC
+          LIMIT 8
+        `;
+        const rows = db.prepare(sql).all(nowSec - 24 * 3600, crossChatCutoffTs, ...crossChat.params, ...ctxLike.params);
+        for (const r of rows) {
+          const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
+          if (cleanBody.length < 6) continue;
+          const isOwnerMsg = ownerNum > 0 && Number(r.who) === ownerNum && !r.is_self;
+          const score = 15 + (isOwnerMsg ? 12 : 0) + (cleanBody.length >= 12 ? 3 : 0) - (r.is_self ? 5 : 0);
+          pushRowHit(r, { score, snippetTerms: contextCrossOnlyTerms, isCross: true });
+        }
+      }
+    }
+
+    // D. 历史日记召回（仅主人私聊与亲密小群，且有明确实词时）
+    if (includeDiary && terms.length > 0) {
+      const diaryLike = buildLikeClauses('d.text', terms);
+      if (diaryLike) {
+        try {
+          const diarySql = `
+            SELECT d.id, d.day, d.text
+            FROM diary_chunk d
+            WHERE d.day <= ?
+              AND ${diaryLike.sql}
+            ORDER BY d.day DESC, d.id DESC
+            LIMIT 6
+          `;
+          const drows = db.prepare(diarySql).all(todayStr, ...diaryLike.params);
+          for (const d of drows) {
+            const cleanBody = String(d.text || '').replace(/\s+/g, ' ').trim();
+            if (cleanBody.length < 10) continue;
+            const matchCount = terms.filter((t) => cleanBody.toLowerCase().includes(t.toLowerCase())).length;
+            if (matchCount === 0) continue;
+            hits.push({
+              score: matchCount * 12 + 3,
+              isCross: false,
+              ts: new Date(`${d.day}T22:00:00`).getTime() / 1000 || 0,
+              line: `- [${formatMonthDayTime(d.day)} 日记] ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
+              dedupKey: cleanBody.slice(0, 24),
+            });
+          }
+        } catch {}
+      }
     }
 
     if (hits.length === 0) return '';
@@ -325,8 +566,77 @@ export function buildAutoRecallBlock({
     if (picked.length === 0) return '';
     const privacyNote = isPrivateMemoryGroup
       ? '（含私聊记忆仅供心里有数，严禁在群里外泄隐私）'
-      : '（较早历史联想，若与最新对话冲突一律以最新为准）';
+      : '（跨聊与历史联想，注意对照时间先后，以较新进展为准）';
     return `\n【脑海闪回${privacyNote}】\n${picked.join('\n')}`;
+  } catch {
+    return '';
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+}
+
+/**
+ * 私聊主动冒泡前的跨群进展防过时核查（仅 http 会话，耗时 < 5ms）：
+ * 若私聊最后停留在某旧话题（如“炸鸡”），而亲密群里在之后已有主人更新进展（如“别吃炸鸡了，吃麻辣烫”），自动提醒，避免冒泡傻问旧约定。
+ */
+export function buildProactiveCrossChatCheckBlock({
+  recentPrivateText = '',
+  lastPrivateMsgTsSec = 0,
+  chatKey = '',
+  sessionMode = 'other',
+  autoRecallConfig = {},
+  ownerId = 0,
+  trustedGroups = [],
+  extraStopwords = [],
+  memoryDbPath = DEFAULT_MEMORY_DB_PATH,
+} = {}) {
+  if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return '';
+  if (!fs.existsSync(memoryDbPath)) return '';
+  const key = String(chatKey || '');
+  const ownerNum = Number(ownerId || 0);
+  if (!ownerNum || key !== `private:${ownerNum}`) return '';
+  const tNums = (trustedGroups || []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  if (tNums.length === 0) return '';
+
+  const { terms } = extractRecallTerms(recentPrivateText, extraStopwords, { relaxed: true, maxTerms: 6 });
+  if (terms.length === 0) return '';
+  const like = buildLikeClauses('m.text', terms, { minLen: 2, maxTerms: 6 });
+  if (!like) return '';
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const sinceTs = lastPrivateMsgTsSec > 0 ? Math.max(nowSec - 24 * 3600, lastPrivateMsgTsSec) : nowSec - 12 * 3600;
+  const maxChars = Math.max(50, Math.min(100, Number(autoRecallConfig?.maxCharsPerHit ?? 75)));
+
+  let db;
+  try {
+    db = new DatabaseSync(memoryDbPath, { readOnly: true });
+    const sql = `
+      SELECT m.id, m.who, m.who_name, m.is_self, m.text, m.ts
+      FROM msg m
+      WHERE m.kind = 'message'
+        AND m.scope = 'group'
+        AND m.group_id IN (${tNums.map(() => '?').join(',')})
+        AND m.ts >= ?
+        AND m.ts <= ?
+        AND m.who = ? AND m.is_self = 0
+        AND ${like.sql}
+      ORDER BY m.ts DESC, m.id DESC
+      LIMIT 4
+    `;
+    const rows = db.prepare(sql).all(...tNums, sinceTs, nowSec - 5, ownerNum, ...like.params);
+    const lines = [];
+    const seen = new Set();
+    for (const r of rows) {
+      const body = String(r.text || '').replace(/\s+/g, ' ').trim();
+      if (body.length < 6 || seen.has(body.slice(0, 24))) continue;
+      seen.add(body.slice(0, 24));
+      lines.push(`- [${formatMonthDayTime(r.ts)} 亲密群] ${String(r.who_name || '主人').slice(0, 10)}: ${extractCenteredSnippet(body, terms, maxChars)}`);
+      if (lines.length >= 2) break;
+    }
+    if (lines.length === 0) return '';
+    return `\n【跨聊最新进展提醒（亲密群里在私聊之后已有新说明，切勿再追问已变更的旧约定）】\n${lines.join('\n')}`;
   } catch {
     return '';
   } finally {

@@ -482,10 +482,11 @@ export function buildSummaryContext({
     }
   }
 
-  const promptBlock =
-    lines.length > 0
-      ? `\n【近期聊天脉络摘要（小模型滚动整理；仅反映截至括号时间的前情，之后的新进展一律以最新对话为准）】\n${lines.join('\n')}`
-      : '';
+  const promptHeader =
+    lines.length > 1
+      ? '【近期聊天脉络摘要（小模型滚动整理；注意对照各渠道截至时间，若亲密群/私聊有更新进展，一律以较新时间点为准，勿再追问已变更的旧约定）】'
+      : '【近期聊天脉络摘要（小模型滚动整理；仅反映截至括号时间的前情，之后的新进展一律以最新对话为准）】';
+  const promptBlock = lines.length > 0 ? `\n${promptHeader}\n${lines.join('\n')}` : '';
 
   const hasOwnSummary = Boolean(ownRec);
   const slimTurns = Math.max(2, Math.min(fallback.effectiveMaxContextTurns, Number(summaryConfig?.slimContextTurns ?? 8)));
@@ -509,6 +510,8 @@ export function buildSummaryContext({
   return {
     promptBlock,
     hasOwnSummary,
+    ownSummaryText: ownRec?.text || '',
+    ownLastMsgTs: Number(ownRec?.lastMsgTs || 0),
     effectiveMaxContextTurns: effectiveTurns,
     effectiveGroupRecentCount: effectiveRecent,
   };

@@ -16,7 +16,7 @@ import path from 'node:path';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { loadConfig } from './config.js';
 import { acquireSingleInstanceLock, getBotRuntime, resolveBotResourcePath } from './runtime.js';
-import { buildAutoRecallBlock, shouldRunAutoRecall } from './auto-recall.js';
+import { buildAutoRecallBlock, buildProactiveCrossChatCheckBlock, shouldRunAutoRecall } from './auto-recall.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
 import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, saveDiaryToDb, updateChatMessageTextInDb } from './db.js';
 import { startDailyDiaryScheduler } from './diary.js';
@@ -1727,8 +1727,24 @@ async function maybeSendProactive(chatKey, targetEvent) {
             })
           : '';
       const exprBlock = exprHint ? `\n${exprHint}` : '';
+      let proactiveCrossBlock = '';
+      if (isPrivate && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
+        const personaInfo = getPersona();
+        const recentTail = recent.slice(-2).map((m) => m.text).join(' ');
+        const summaryTail = String(summaryCtx.ownSummaryText || '').slice(-140);
+        proactiveCrossBlock = buildProactiveCrossChatCheckBlock({
+          recentPrivateText: `${recentTail} ${summaryTail}`.trim(),
+          lastPrivateMsgTsSec: Number(summaryCtx.ownLastMsgTs || 0),
+          chatKey,
+          sessionMode: llm.sessionMode,
+          autoRecallConfig: config.autoRecall,
+          ownerId: config.ownerId,
+          trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+          extraStopwords: [personaInfo.name, ...(personaInfo.keywords || [])],
+        });
+      }
 
-      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${effSummaryBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
+      const prompt = `[当前时间: ${nowStr}] ${sceneTag}${emoBlock}${todoBlock}${effSummaryBlock}${proactiveCrossBlock}${recentBlock}${exprBlock}\n（主动冒泡机会：${sceneHint}）`;
       log(`触发主动找你聊: ${chatKey}（已冷场 ${Math.floor(idleMs / 60000)} 分，命中率 ${Math.round(prob * 100)}%）`);
 
       let directSent = false;
@@ -2318,8 +2334,11 @@ async function handleMessage(event) {
       // 毫秒级自动联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
       if (text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
         const personaInfo = getPersona();
+        const prevMsgs = getRecentMessages(chatKey, 3).slice(0, -1);
+        const fallbackContextText = prevMsgs.map((m) => m.text).join(' ');
         const recallBlock = buildAutoRecallBlock({
           rawText: text,
+          fallbackContextText,
           chatKey,
           sessionMode: llm.sessionMode,
           autoRecallConfig: config.autoRecall,
