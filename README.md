@@ -272,6 +272,7 @@ npm run sync-memory -- --bot=bot_1000000000
 | `memoryPrivacy` | 四级隐私隔离：`trustedGroups`（亲密小群完全互通）、`privateMemoryGroups`（熟人群打通日常记忆但硬禁隐私工具）、其余外群全量隔离 |
 | `groupTrigger` | 群聊唤醒策略：`atMention`、`replyToMe`、`keywords`、`topicKeywords`、管理员优先唤醒、续聊回声直判、`semanticJudge`（自动复用 `helperLlm`）、`maxConsecutiveWithoutOwner` |
 | `reply` | 回复节奏与防八股：`maxBurstParts`（默认 `4`）、`maxImageBytes`（`5MB`）、`typingDelay`、首句与气泡打字停顿、`clicheFilter`（拦截科普/客服腔静默重 Roll） |
+| `video` | **短视频视觉+听觉理解**（`src/video.js`）：`ffmpeg` 抽帧拼分镜图（`2×2` / `3×3`）+ 硅基流动免费 `FunAudioLLM/SenseVoiceSmall` 人声转写字幕（`maxVideoBytes` 默认 `30MB`，`ffmpegPath` 留空自动探测系统或 `imageio-ffmpeg`） |
 | `safety` | 统一风控护栏：`minGlobalSendGapMs~maxGlobalSendGapMs`、`globalMaxSendPerHour`（`200`）、`maxMessageChars`（`500`）、`sensitiveCheck`、`wakeLimit`、`retcodeGuard` |
 | `proactive` | 主动冒泡：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`（45 分）、`checkIntervalMinMs/MaxMs`（15~25 分）、`startupGraceMs`（10 分）、`probability`（0.35 起自动递增至 85%）、`unansweredResetHours`（12h 解锁）、`quietStartHour/EndHour` |
 | `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（`12`）、`overnightMaxTurns`（`4`）、`maxAgeHours`（`48`） |

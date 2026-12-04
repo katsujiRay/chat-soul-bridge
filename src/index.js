@@ -100,6 +100,7 @@ import {
   removeTodosByIds,
 } from './todos.js';
 import { buildTools, createToolExecutor, freeWebSearch, selectToolsForContext } from './tools.js';
+import { processIncomingVideos, resolveFfmpegBin } from './video.js';
 
 const runtime = getBotRuntime();
 const ROOT = runtime.dataRoot;
@@ -958,11 +959,12 @@ async function downloadImage(url, maxBytes) {
   }
 }
 
-/** 解析 OneBot v11 消息段数组（提取纯文本、图片/动图/商城表情 URL、合并转发 ID、引用 ID 与 @ 标记/列表） */
+/** 解析 OneBot v11 消息段数组（提取纯文本、图片/动图/商城表情 URL、短视频、合并转发 ID、引用 ID 与 @ 标记/列表） */
 function parseMessage(event) {
   const selfId = String(event.self_id || config.snowluma.botId || '');
   const textParts = [];
   const imageUrls = [];
+  const videoItems = [];
   const forwardIds = [];
   const mentionedUserIds = [];
   let replyId = null;
@@ -987,6 +989,12 @@ function parseMessage(event) {
       } else if (seg.type === 'mface') {
         if (seg.data?.url) imageUrls.push(seg.data.url);
         if (seg.data?.summary) textParts.push(String(seg.data.summary));
+      } else if (seg.type === 'video' && (seg.data?.url || seg.data?.file || seg.data?.path)) {
+        videoItems.push({
+          url: String(seg.data?.url || ''),
+          file: String(seg.data?.file || ''),
+          path: String(seg.data?.path || ''),
+        });
       } else if (seg.type === 'forward' && seg.data?.id) {
         forwardIds.push(String(seg.data.id));
       } else if (seg.type === 'reply' && seg.data?.id) {
@@ -1003,13 +1011,25 @@ function parseMessage(event) {
     }
     const cqReply = event.raw_message.match(/\[CQ:reply,id=([^\],\s]+)\]/);
     if (cqReply) replyId = String(cqReply[1]);
+    for (const vm of event.raw_message.matchAll(/\[CQ:video,([^\]]+)\]/g)) {
+      const attrs = vm[1];
+      const urlM = attrs.match(/(?:^|,)url=([^,\]]+)/);
+      const fileM = attrs.match(/(?:^|,)file=([^,\]]+)/);
+      if (urlM || fileM) {
+        videoItems.push({
+          url: urlM ? decodeURIComponent(urlM[1]).replace(/&amp;/g, '&') : '',
+          file: fileM ? fileM[1] : '',
+          path: '',
+        });
+      }
+    }
   }
 
   let text = textParts.join('').trim();
   for (const fid of forwardIds) {
     text = `${text} [合并转发 id=${fid}]`.trim();
   }
-  return { text, imageUrls, forwardIds, mentionedUserIds, replyId, isAtMe };
+  return { text, imageUrls, videoItems, forwardIds, mentionedUserIds, replyId, isAtMe };
 }
 
 /**
@@ -1070,7 +1090,7 @@ async function resolveQuotedMessage(chatKey, replyId) {
 
   const recent = getRecentMessages(chatKey, 30);
   const hit = recent.find((m) => String(m.message_id) === targetId);
-  const isIncompleteCache = !hit?.text || hit.text === '[图片]' || hit.text.includes('[合并转发');
+  const isIncompleteCache = !hit?.text || hit.text === '[图片]' || hit.text === '[视频]' || hit.text.includes('[合并转发');
   if (hit && !isIncompleteCache) {
     return {
       sender: hit.sender || String(hit.user_id || '未知'),
@@ -1092,8 +1112,11 @@ async function resolveQuotedMessage(chatKey, replyId) {
       const userId = String(data.sender?.user_id || data.user_id || '');
       const speaker = resolveSpeakerIdentity(userId, rawSender, config, getPersona().name);
       const parsed = parseMessage(data);
-      let qText = parsed.text || (parsed.imageUrls.length > 0 ? '[图片]' : '');
+      let qText =
+        parsed.text ||
+        (parsed.imageUrls.length > 0 ? '[图片]' : parsed.videoItems.length > 0 ? '[视频]' : '');
       let qImages = parsed.imageUrls;
+      const qVideos = parsed.videoItems || [];
       let isForward = false;
       if (parsed.forwardIds.length > 0) {
         const exp = await expandForwardsInMessage(parsed.forwardIds, qText, qImages);
@@ -1103,8 +1126,8 @@ async function resolveQuotedMessage(chatKey, replyId) {
           isForward = true;
         }
       }
-      if (qText || qImages.length > 0) {
-        return { sender: speaker.label, userId, text: qText, imageUrls: qImages, isForward };
+      if (qText || qImages.length > 0 || qVideos.length > 0) {
+        return { sender: speaker.label, userId, text: qText, imageUrls: qImages, videoItems: qVideos, isForward };
       }
     }
   } catch (err) {
@@ -2004,18 +2027,20 @@ async function handleMessage(event) {
 
   const parsedIncoming = parseMessage(event);
   let { text, imageUrls } = parsedIncoming;
-  const { forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
-  // 纯 @ 机器人或「引用消息/聊天记录 + @ 机器人」（无额外正文）必须放行，不能当空消息静默丢弃
-  if (!text && imageUrls.length === 0 && !isAtMe && !replyId && forwardIds.length === 0) return;
+  const { videoItems, forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
+  // 纯 @ 机器人、纯短视频或「引用消息/聊天记录 + @ 机器人」（无额外正文）必须放行，不能当空消息静默丢弃
+  if (!text && imageUrls.length === 0 && videoItems.length === 0 && !isAtMe && !replyId && forwardIds.length === 0) return;
 
   const fallbackRecordText =
-    imageUrls.length > 0
-      ? '[图片]'
-      : isAtMe && replyId
-        ? '[引用消息并@了你]'
-        : isAtMe
-          ? '[@了你]'
-          : '[引用消息]';
+    videoItems.length > 0
+      ? '[视频]'
+      : imageUrls.length > 0
+        ? '[图片]'
+        : isAtMe && replyId
+          ? '[引用消息并@了你]'
+          : isAtMe
+            ? '[@了你]'
+            : '[引用消息]';
 
   // 触发判定使用原始发言文本（避免转发的旧聊天记录里出现角色名导致无关外群误触发）
   const rawTextForTrigger = text;
@@ -2087,7 +2112,7 @@ async function handleMessage(event) {
       rawTextForTrigger,
       isAtMe,
       replyId,
-      imageUrls.length > 0,
+      imageUrls.length > 0 || videoItems.length > 0,
       speaker,
       chatKey,
       mentionedUserIds
@@ -2485,19 +2510,21 @@ async function handleMessage(event) {
         }
       }
       const fallbackPromptText =
-        imageUrls.length > 0
-          ? '（发了一张图片）'
-          : isAtMe && replyId
-            ? '（引用上述消息并 @ 了你，请你看看）'
-            : isAtMe
-              ? '（单独 @ 了你一下）'
-              : '（引用了上述消息）';
+        videoItems.length > 0
+          ? '（发了一条短视频）'
+          : imageUrls.length > 0
+            ? '（发了一张图片）'
+            : isAtMe && replyId
+              ? '（引用上述消息并 @ 了你，请你看看）'
+              : isAtMe
+                ? '（单独 @ 了你一下）'
+                : '（引用了上述消息）';
       const currentLine =
         event.message_type === 'group'
           ? `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})]${replyHint} ${text || fallbackPromptText}`
           : `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}]${replyHint} ${text || fallbackPromptText}`;
 
-      const promptText = `${contextPrefix}\n${currentLine}`;
+      let promptText = `${contextPrefix}\n${currentLine}`;
 
       const triggerTag = directDetail ? `${triggerReason}:${directDetail}` : triggerReason;
       log(`收到 ${chatKey} (${senderName}, ${triggerTag}): ${text || fallbackRecordText}`);
@@ -2519,6 +2546,33 @@ async function handleMessage(event) {
           if (imageUrls.includes(qUrl)) continue;
           const img = await downloadImage(qUrl, maxBytes);
           if (img) images.push(img);
+        }
+      }
+
+      // 解析当前消息或被引用消息里的聊天短视频（ffmpeg 抽帧分镜图 + 硅基流动免费 SenseVoiceSmall 人声转写字幕）
+      let videoTranscriptForDb = '';
+      const pendingVideos = [...videoItems, ...(quotedMessage?.videoItems || [])];
+      if (pendingVideos.length > 0) {
+        const vidRes = await processIncomingVideos(pendingVideos, {
+          videoConfig: config.video,
+          sendOneBot,
+          log,
+        });
+        for (const vImg of vidRes.images) {
+          if (images.length < 3) images.push(vImg);
+          if (videoItems.length > 0 && ownImages.length < 3) ownImages.push(vImg);
+        }
+        if (vidRes.notes.length > 0) {
+          promptText += `\n${vidRes.notes.join('\n')}`;
+        }
+        if (vidRes.transcripts.length > 0 && videoItems.length > 0 && event.message_id) {
+          videoTranscriptForDb = vidRes.transcripts[0].slice(0, 180);
+          const enriched = `${text || '[视频]'} [视频字幕：${videoTranscriptForDb}]`;
+          updateChatMessageTextInDb({
+            scope: event.message_type === 'group' ? 'group' : 'private',
+            messageId: String(event.message_id),
+            text: enriched,
+          }).catch(() => {});
         }
       }
 
@@ -2703,7 +2757,10 @@ async function handleMessage(event) {
               log(`图片图注未生成(msg_id=${msgIdStr})，请检查模型配额或配置 mediaArchive.captionModel`);
               return;
             }
-            const enriched = origText ? `${origText} [图片：${caption}]` : `[图片：${caption}]`;
+            const baseTextForCaption = videoTranscriptForDb
+              ? `${origText || '[视频]'} [视频字幕：${videoTranscriptForDb}]`
+              : origText;
+            const enriched = baseTextForCaption ? `${baseTextForCaption} [图片：${caption}]` : `[图片：${caption}]`;
             const upd = await updateChatMessageTextInDb({ scope: msgScope, messageId: msgIdStr, text: enriched });
             if (upd?.ok) log(`已自动补写图片图注(msg_id=${msgIdStr}): ${caption}`);
             else log(`补写图片图注落盘失败(msg_id=${msgIdStr}):`, upd?.error || upd);
@@ -2972,6 +3029,13 @@ log(
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);
+if (config.video?.enabled !== false) {
+  const ff = resolveFfmpegBin(config.video?.ffmpegPath || '');
+  const asrOn = config.video?.asr?.enabled !== false && Boolean(expandEnvString(config.video?.asr?.apiKey || '') || process.env.SILICONFLOW_API_KEY);
+  log(
+    `短视频理解: ${ff ? `就绪(分镜 ${config.video?.gridCols ?? 3}x${config.video?.gridRows ?? 3} | 人声字幕 ${asrOn ? config.video?.asr?.model || 'FunAudioLLM/SenseVoiceSmall' : '未配Key跳过'})` : '未检测到 ffmpeg（安装 ffmpeg 或 pip install imageio-ffmpeg 后自动生效）'}`
+  );
+}
 log(
   `本地梗库已就绪: ${getSlangDbPath()}（种子 ${slangSeedRes.total}条/新补${slangSeedRes.inserted} | 自动嗅梗 ${config.slang?.autoSniff !== false ? '开' : '关'} | 重复词捕捉 ${config.slang?.repeatDetect !== false ? '开' : '关'} | 后台偷学 ${config.slang?.asyncLlmLearn === true ? '开' : '关'}）`
 );

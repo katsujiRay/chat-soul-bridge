@@ -167,6 +167,25 @@
     }
   },
 
+  "video": {
+    "_comment": "【9.2. 可选：短视频视觉+听觉理解（src/video.js）】自动识别直接发送的聊天短视频：用 ffmpeg 抽取等距分镜拼图（<=6s 自动 2x2，>6s 自动 3x3）交给多模态主模型看画面，并调用硅基流动免费 FunAudioLLM/SenseVoiceSmall 转写人声字幕（复用 SILICONFLOW_API_KEY）；ffmpegPath 留空自动探测 PATH 或 Python imageio-ffmpeg",
+    "enabled": true,
+    "maxVideoBytes": 31457280,
+    "maxDurationSec": 180,
+    "gridCols": 3,
+    "gridRows": 3,
+    "frameWidth": 420,
+    "ffmpegPath": "",
+    "asr": {
+      "enabled": true,
+      "apiKey": "${SILICONFLOW_API_KEY}",
+      "baseUrl": "https://api.siliconflow.cn/v1",
+      "model": "FunAudioLLM/SenseVoiceSmall",
+      "maxAudioSec": 120,
+      "timeoutMs": 30000
+    }
+  },
+
   "safety": {
     "_comment": "【9.5. 统一风控护栏（src/safety.js，限流时间戳持久化至 state/rate-limit.json）】enabled=总开关; minGlobalSendGapMs~maxGlobalSendGapMs=全局轻量防撞发包随机间距(默认800~1200ms，不阻塞单会话打字停顿); maxSendPerMinute/Hour=单会话每分钟/每小时发信上限(默认0不限，按需开启); globalMaxSendPerMinute/Hour=全账号每分钟/每小时发信上限(默认0不限分钟、每小时200条，预占+失败回滚); maxMessageChars=单条文本字数上限(默认500,回复超长会自动按标点切分); sensitiveCheck=外发敏感信息审计(拦截本机路径/凭据赋值/已配置密钥原文,不误杀图片表情MD5); wakeLimit=分场景唤醒限流(默认关闭,开启后可按群插话/群显式触发/私聊独立控频); retcodeGuard=OneBot返回retcode非0连续达到阈值后自动冷却熔断",
     "enabled": true,
