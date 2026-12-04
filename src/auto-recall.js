@@ -74,16 +74,39 @@ export function extractRecallTerms(rawText, extraStopwords = []) {
     }
   }
 
+  const SINGLE_FILLER_RE = /^[你我他她它的是了在有就也都还要去来看说聊问给跟和把被着过这那吗呢啊呀吧嘛哇哦嗯哈哟啥哪谁怎为但可太很真好不]/;
+
   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
     const seg = new Intl.Segmenter('zh-CN', { granularity: 'word' });
-    for (const part of seg.segment(clean)) {
-      if (!part.isWordLike) continue;
-      const w = part.segment.trim();
+    const parts = [...seg.segment(clean)].filter((p) => p.isWordLike).map((p) => p.segment.trim());
+    let singleRun = '';
+    const flushSingleRun = () => {
+      if (singleRun.length >= 2) {
+        if (singleRun.length <= 4 && !stop.has(singleRun) && !RECALL_CUE_RE.test(singleRun)) {
+          candidates.push({ term: singleRun, weight: 3 });
+        } else {
+          for (let i = 0; i <= singleRun.length - 2; i++) {
+            const bi = singleRun.slice(i, i + 2);
+            if (!stop.has(bi) && !RECALL_CUE_RE.test(bi)) {
+              candidates.push({ term: bi, weight: 2 });
+            }
+          }
+        }
+      }
+      singleRun = '';
+    };
+    for (const w of parts) {
+      if (/^[\u4e00-\u9fa5]$/.test(w) && !SINGLE_FILLER_RE.test(w)) {
+        singleRun += w;
+        continue;
+      }
+      flushSingleRun();
       if (w.length < 2 || w.length > 8) continue;
       if (/^[A-Za-z0-9]+$/.test(w)) continue;
       if (stop.has(w) || RECALL_CUE_RE.test(w)) continue;
       candidates.push({ term: w, weight: w.length >= 3 ? 5 : 3 });
     }
+    flushSingleRun();
   } else {
     const cjkRuns = clean.match(/[\u4e00-\u9fa5]{2,8}/g) || [];
     for (const run of cjkRuns) {
