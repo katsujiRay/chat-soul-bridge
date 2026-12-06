@@ -252,13 +252,34 @@
   },
 
   "autoRecall": {
-    "_comment": "【11.6 代码层毫秒级自动联想召回（src/auto-recall.js，直读 state/memory.db FTS5，0 额外 API 费用，绝不写入 context.db）】按模型会话形态(persistent长连接 / http无状态 / other其他)精准分流：默认 mode=\"http_only\" 仅对无状态 HTTP 模型生效（零堆积、不污染长连接）；maxHits=每轮最多注入条数(2); maxCharsPerHit=单条上限(70字); minAgeMinutes=排除最近几分钟刚聊过的内容(90); includeDiary=是否同时联想历史日记(true)",
+    "_comment": "【11.6 代码层毫秒级自动联想召回（src/auto-recall.js + src/semantic-recall.js，直读 state/memory.db + state/vectors.db，绝不写入 context.db）】按模型会话形态(persistent长连接 / http无状态 / other其他)精准分流：默认 mode=\"http_only\" 仅对无状态 HTTP 模型生效；semantic 默认复用 SILICONFLOW_API_KEY 调用免费 BAAI/bge-m3 向量模型在关键词未命中时补语义 Top-K 联想（未配 Key 自动静默降级为纯关键词）",
     "enabled": true,
     "mode": "http_only",
     "maxHits": 2,
     "maxCharsPerHit": 70,
     "minAgeMinutes": 90,
-    "includeDiary": true
+    "includeDiary": true,
+    "semantic": {
+      "enabled": true,
+      "apiKey": "${SILICONFLOW_API_KEY}",
+      "baseUrl": "https://api.siliconflow.cn/v1",
+      "model": "BAAI/bge-m3",
+      "minScore": 0.56,
+      "timeoutMs": 2500,
+      "maxVectors": 2000,
+      "batchSize": 24
+    }
+  },
+
+  "autoMemory": {
+    "_comment": "【11.65 后台自动记小本本（src/auto-memory.js，写入 state/memory.json）】默认 mode=\"http_only\" 仅对无状态 HTTP 模型生效：由免费 helperLlm 定期及每晚写日记后扫描主人私聊+亲密群本人发言，自动沉淀稳定偏好/忌口/习惯/纪念日进长期小本本并智能去重，防止膨胀",
+    "enabled": true,
+    "mode": "http_only",
+    "intervalHours": 6,
+    "minOwnerMessages": 8,
+    "maxNewPerRun": 2,
+    "maxTotalEntries": 30,
+    "timeoutMs": 25000
   },
 
   "timeline": {

@@ -605,6 +605,7 @@ export function computeNextDiaryDelayMs(hour = 22, minute = 40, now = new Date()
 export function startDailyDiaryScheduler({
   diaryConfig = {},
   getContext = () => ({}),
+  onAfterDiary = null,
   log = () => {},
 } = {}) {
   if (diaryConfig?.enabled === false) {
@@ -632,6 +633,13 @@ export function startDailyDiaryScheduler({
       });
       if (res?.skipped && !String(res.reason || '').startsWith('already_exists')) {
         log(`[diary] 跳过 ${day} 自动日记 (${res.reason})`);
+      }
+      if (typeof onAfterDiary === 'function') {
+        try {
+          await onAfterDiary(day, res);
+        } catch (err) {
+          log(`[diary] 后置任务异常 (${day}):`, err?.message || err);
+        }
       }
     } catch (err) {
       log(`[diary] 执行 ${day} 自动日记异常:`, err?.message || err);

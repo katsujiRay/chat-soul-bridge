@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getBotRuntime } from './runtime.js';
+import { resolveSemanticConfig, searchSemanticVectors } from './semantic-recall.js';
 
 const ROOT = getBotRuntime().dataRoot;
 const DEFAULT_MEMORY_DB_PATH = path.join(ROOT, 'state', 'memory.db');
@@ -575,6 +576,71 @@ export function buildAutoRecallBlock({
       db?.close();
     } catch {}
   }
+}
+
+/**
+ * 关键词 + 免费向量语义混合召回（仅在关键词未满额时补一次 BAAI/bge-m3 语义 Top-K，2500ms 硬超时静默降级）
+ */
+export async function buildAutoRecallBlockAsync(opts = {}) {
+  const {
+    rawText = '',
+    chatKey = '',
+    sessionMode = 'other',
+    autoRecallConfig = {},
+    ownerId = 0,
+    trustedGroups = [],
+    privateMemoryGroups = [],
+    vectorsDbPath,
+  } = opts;
+  if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return '';
+
+  const kwBlock = buildAutoRecallBlock(opts);
+  const maxHits = Math.max(1, Math.min(4, Number(autoRecallConfig?.maxHits ?? 2)));
+  const kwLines = kwBlock ? kwBlock.split('\n').filter((l) => l.startsWith('- [')) : [];
+
+  const semCfg = resolveSemanticConfig(autoRecallConfig);
+  if (!semCfg.enabled || kwLines.length >= maxHits) {
+    return kwBlock;
+  }
+
+  const remain = maxHits - kwLines.length;
+  const maxChars = Math.max(40, Math.min(120, Number(autoRecallConfig?.maxCharsPerHit ?? 70)));
+  const minAgeMinutes = Math.max(15, Number(autoRecallConfig?.minAgeMinutes ?? 90));
+  const semHits = await searchSemanticVectors({
+    queryText: rawText,
+    chatKey,
+    autoRecallConfig,
+    ownerId,
+    trustedGroups,
+    privateMemoryGroups,
+    maxHits: remain + 2,
+    maxChars,
+    minAgeMinutes,
+    ...(vectorsDbPath ? { vectorsDbPath } : {}),
+  });
+  if (!semHits || semHits.length === 0) return kwBlock;
+
+  const existingBodySet = new Set(kwLines.map((l) => l.replace(/^- \[[^\]]+\]\s*/, '').slice(0, 20)));
+  const merged = [...kwLines];
+  for (const h of semHits) {
+    const sig = h.line.replace(/^- \[[^\]]+\]\s*/, '').slice(0, 20);
+    if (existingBodySet.has(sig)) continue;
+    existingBodySet.add(sig);
+    merged.push(h.line);
+    if (merged.length >= maxHits) break;
+  }
+  if (merged.length === 0) return '';
+
+  const key = String(chatKey || '');
+  const isGroup = key.startsWith('group:');
+  const groupId = isGroup ? String(key.slice('group:'.length)) : '';
+  const trustedSet = new Set((trustedGroups || []).map(String));
+  const privMemSet = new Set((privateMemoryGroups || []).map(String));
+  const isPrivateMemoryGroup = isGroup && !trustedSet.has(groupId) && privMemSet.has(groupId);
+  const privacyNote = isPrivateMemoryGroup
+    ? '（含私聊记忆仅供心里有数，严禁在群里外泄隐私）'
+    : '（跨聊与历史联想，注意对照时间先后，以较新进展为准）';
+  return `\n【脑海闪回${privacyNote}】\n${merged.join('\n')}`;
 }
 
 /**

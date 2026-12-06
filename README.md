@@ -277,7 +277,8 @@ npm run sync-memory -- --bot=bot_1000000000
 | `proactive` | 主动冒泡：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`（45 分）、`checkIntervalMinMs/MaxMs`（15~25 分）、`startupGraceMs`（10 分）、`probability`（0.35 起自动递增至 85%）、`unansweredResetHours`（12h 解锁）、`quietStartHour/EndHour` |
 | `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（`12`）、`overnightMaxTurns`（`4`）、`maxAgeHours`（`48`） |
 | `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`slimContextTurns`（`8` 轮）、`slimGroupRecentMessages`（`10` 条，滞后自动放宽防断层）、`timeoutMs`（`25000`）；长连接模型（`persistent`）自动跳过未变摘要防堆积 |
-| `autoRecall` | **毫秒级自动联想召回**（`src/auto-recall.js`，直读 `memory.db`，不入历史）：按三类会话形态（`persistent` / `http` / `other`）分流，默认 `mode: "http_only"`，跨聊零延迟 + 日常事件问句优先命中主人发言 |
+| `autoRecall` | **毫秒级关键词 + 免费向量语义混合联想**（`src/auto-recall.js` + `src/semantic-recall.js`，不入历史）：默认 `mode: "http_only"`，跨聊零延迟 + 日常事件问句优先命中主人发言 + 免费 `BAAI/bge-m3` 语义补召回（`state/vectors.db`） |
+| `autoMemory` | **后台自动记小本本**（`src/auto-memory.js`，写 `state/memory.json`）：默认 `mode: "http_only"`，免费小模型定期及每晚写日记后扫描主人发言，自动去重沉淀偏好/忌口/习惯/纪念日 |
 | `timeline` | **今日共享时间线 + 跨聊无缝接话桥**（`src/timeline.js`，`state/today-timeline.json`）：后台免费小模型提炼当天「私聊+亲密群」大事记防刷屏洗丢记忆；`bridgeMode: "http_only"` 在私聊↔亲密群切换时无缝带入另一边最近 4~6 句原话（不入 `context.db`） |
 | `emotion` | 好感与心情引擎（`state/emotion.json`）：`style`（`balanced` / `direct` / `tsundere`）、`syncMoodToExternalGroups`、`runtimeMoodHint`、好感增长/冷却/日上限与心情回归参数 |
 | `todos` | 动态待办清单（`state/todos.json`）：`enabled`、`maxItems`（`20`）、`staleDays`（`7`）、`injectMaxItems`（`5`） |

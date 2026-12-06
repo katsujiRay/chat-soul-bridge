@@ -16,7 +16,19 @@ import path from 'node:path';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { loadConfig } from './config.js';
 import { acquireSingleInstanceLock, getBotRuntime, resolveBotResourcePath } from './runtime.js';
-import { buildAutoRecallBlock, buildProactiveCrossChatCheckBlock, shouldRunAutoRecall } from './auto-recall.js';
+import {
+  noteOwnerMessageForAutoMemory,
+  runAutoMemoryExtract,
+  shouldRunAutoMemory,
+} from './auto-memory.js';
+import { buildAutoRecallBlockAsync, buildProactiveCrossChatCheckBlock, shouldRunAutoRecall } from './auto-recall.js';
+import {
+  ensureVectorsDb,
+  getVectorsDbPath,
+  noteMessageForSemanticIndex,
+  resolveSemanticConfig,
+  syncSemanticVectors,
+} from './semantic-recall.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
 import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, saveDiaryToDb, updateChatMessageTextInDb } from './db.js';
 import { startDailyDiaryScheduler } from './diary.js';
@@ -590,6 +602,29 @@ function notifySummaryOnMessage(chatKey, { isProactive = false, isOwnerSender = 
       log,
     });
   }
+  if (isOwnerSender && shouldRunAutoMemory(config.autoMemory, llm.sessionMode)) {
+    noteOwnerMessageForAutoMemory({
+      chatKey,
+      isOwnerSender,
+      ownerId: config.ownerId,
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+      sessionMode: llm.sessionMode,
+      autoMemoryConfig: config.autoMemory,
+      helperClient: client,
+      preferredModel: model,
+      botName,
+      ownerTitle: config.identity?.ownerTitle || '主人',
+      log,
+    });
+  }
+  if (shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
+    noteMessageForSemanticIndex({
+      autoRecallConfig: config.autoRecall,
+      ownerId: config.ownerId,
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+      log,
+    });
+  }
 }
 
 // 仅对 persistent（长连接型，如 agy-cli）去重未变化的摘要、待办与今日大事记，防止常驻会话历史重复堆积；
@@ -650,6 +685,28 @@ function triggerBackgroundSummaryWarmup() {
       ownerTitle: config.identity?.ownerTitle || '主人',
       trustedGroups: config.memoryPrivacy?.trustedGroups || [],
       force: true,
+      log,
+    });
+  }
+  if (shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
+    void syncSemanticVectors({
+      autoRecallConfig: config.autoRecall,
+      ownerId: config.ownerId,
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+      maxItemsPerSync: 96,
+      log,
+    });
+  }
+  if (shouldRunAutoMemory(config.autoMemory, llm.sessionMode)) {
+    void runAutoMemoryExtract({
+      helperClient: client,
+      preferredModel: model,
+      autoMemoryConfig: config.autoMemory,
+      sessionMode: llm.sessionMode,
+      botName,
+      ownerId: config.ownerId,
+      ownerTitle: config.identity?.ownerTitle || '主人',
+      trustedGroups: config.memoryPrivacy?.trustedGroups || [],
       log,
     });
   }
@@ -2412,12 +2469,12 @@ async function handleMessage(event) {
         contextPrefix += bridgeBlock;
       }
 
-      // 毫秒级自动联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
+      // 毫秒级关键词 + 免费向量语义联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
       if (text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
         const personaInfo = getPersona();
         const prevMsgs = getRecentMessages(chatKey, 3).slice(0, -1);
         const fallbackContextText = prevMsgs.map((m) => m.text).join(' ');
-        const recallBlock = buildAutoRecallBlock({
+        const recallBlock = await buildAutoRecallBlockAsync({
           rawText: text,
           fallbackContextText,
           chatKey,
@@ -3095,6 +3152,9 @@ ensureTodosFile();
 ensureRateLimitFile();
 ensureSummaryFile();
 ensureTimelineFile();
+if (shouldRunAutoRecall(config.autoRecall, llm.sessionMode) && resolveSemanticConfig(config.autoRecall).enabled) {
+  ensureVectorsDb();
+}
 onTodosChanged(() => scheduleNextTodoCheck());
 let diaryScheduler = null;
 for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -3125,8 +3185,11 @@ if (config.reply?.typingDelay !== false) {
 log(
   `群聊续聊判断已就绪: 回声检测 ${config.groupTrigger?.followupEchoEnabled !== false ? '开' : '关'} | 短时指代 ${Math.round(Number(config.groupTrigger?.followupDirectWindowMs ?? 25000) / 1000)}s | 语义裁判 ${semanticJudge.label}`
 );
+const semCfg = resolveSemanticConfig(config.autoRecall);
+const autoRecallOn = shouldRunAutoRecall(config.autoRecall, llm.sessionMode);
+const autoMemoryOn = shouldRunAutoMemory(config.autoMemory, llm.sessionMode);
 log(
-  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${shouldRunAutoRecall(config.autoRecall, llm.sessionMode) ? `开(${config.autoRecall?.mode || 'http_only'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${autoRecallOn ? `开(${config.autoRecall?.mode || 'http_only'} | 语义向量:${semCfg.enabled ? `${semCfg.model} -> ${getVectorsDbPath()}` : '未配Key跳过'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 自动记小本本 ${autoMemoryOn ? `开(${config.autoMemory?.mode || 'http_only'})` : `关(${config.autoMemory?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);
@@ -3164,6 +3227,32 @@ initMemoryDb()
           helperLlm,
           saveDiaryToDb,
         };
+      },
+      onAfterDiary: async (day) => {
+        const { client, model } = getSummaryHelperClient();
+        if (client && shouldRunAutoMemory(config.autoMemory, llm.sessionMode)) {
+          await runAutoMemoryExtract({
+            helperClient: client,
+            preferredModel: model,
+            autoMemoryConfig: config.autoMemory,
+            sessionMode: llm.sessionMode,
+            botName: getPersona().name,
+            ownerId: config.ownerId,
+            ownerTitle: config.identity?.ownerTitle || '主人',
+            trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+            day,
+            log,
+          });
+        }
+        if (shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
+          await syncSemanticVectors({
+            autoRecallConfig: config.autoRecall,
+            ownerId: config.ownerId,
+            trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+            maxItemsPerSync: 48,
+            log,
+          });
+        }
       },
       log,
     });
