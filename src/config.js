@@ -210,7 +210,7 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     minIntervalMs: 900000,
     triggerEveryMessages: 16,
-    maxItems: 8,
+    maxItems: 10,
     maxCharsPerItem: 40,
     bridgeEnabled: true,
     bridgeMode: 'http_only',
