@@ -403,7 +403,7 @@ export function createMediaTaskManager({
 /**
  * 将已排序且完成媒体收口的 batch 编译为「文本轨 + 图片轨」双轨对象
  */
-export function compileIntakeBatch(sortedItems, { maxBatchImages = 4 } = {}) {
+export function compileIntakeBatch(sortedItems, { maxBatchImages = 4, identifyImage = null } = {}) {
   const images = [];
   const videoNotes = [];
   const archiveGroups = new Map();
@@ -424,6 +424,7 @@ export function compileIntakeBatch(sortedItems, { maxBatchImages = 4 } = {}) {
         event: item.event,
         text: item.text || '',
         images: [],
+        matchedMemeNames: [],
         videoTranscript: '',
       });
     }
@@ -469,19 +470,24 @@ export function compileIntakeBatch(sortedItems, { maxBatchImages = 4 } = {}) {
       }
     }
 
-    // 3. 图片轨与文本轨按原位严格对齐编号 [图1]、[图2]...
+    // 3. 图片轨与文本轨按原位严格对齐编号 [图1]、[图2]...（若命中自家本地表情包指纹则直接附带认亲标注）
     const imgTags = [];
     for (const imgTask of item.imageTasks || []) {
       if (imgTask.state === MEDIA_STATE.READY && imgTask.result) {
         stats.readyImages += 1;
         if (imgTask.recovered) stats.recoveredImages += 1;
-        if (!imgTask.isQuoted) group.images.push(imgTask.result);
+        const matched = typeof identifyImage === 'function' ? identifyImage(imgTask.result) : null;
+        if (!imgTask.isQuoted) {
+          group.images.push(imgTask.result);
+          if (matched?.stem) group.matchedMemeNames.push(matched.stem);
+        }
+        const selfMemeHint = matched?.stem ? `（你自己的本地表情包：${matched.stem}）` : '';
         if (images.length < maxBatchImages) {
           images.push(imgTask.result);
-          imgTags.push(`[图${images.length}]`);
+          imgTags.push(`[图${images.length}${selfMemeHint}]`);
         } else {
           stats.cappedImages += 1;
-          imgTags.push('[图片未展开（本批已达上限）]');
+          imgTags.push(matched?.stem ? `[图片未展开：你的表情包「${matched.stem}」]` : '[图片未展开（本批已达上限）]');
         }
       } else if (imgTask.state === MEDIA_STATE.TIMEOUT) {
         stats.timeoutImages += 1;
@@ -563,6 +569,7 @@ export function compileIntakeBatch(sortedItems, { maxBatchImages = 4 } = {}) {
 export function createChatIntakeManager({
   mediaManager,
   getConfig = () => ({}),
+  identifyImage = null,
   onFlush,
   log = () => {},
 } = {}) {
@@ -661,7 +668,7 @@ export function createChatIntakeManager({
       }
       // 全部收齐后按 (QQ原始时间戳 ts 升序, 本地到达序号 seq 升序) 稳定排序
       batch.sort((a, b) => (Number(a.ts || 0) - Number(b.ts || 0)) || (a.seq - b.seq));
-      const compiled = compileIntakeBatch(batch, { maxBatchImages: cfg.maxBatchImages });
+      const compiled = compileIntakeBatch(batch, { maxBatchImages: cfg.maxBatchImages, identifyImage });
       if (compiled.items.length > 1 || compiled.stats.timeoutImages > 0 || compiled.stats.recoveredImages > 0) {
         log(
           `[intake] 合批提交 ${chatKey}: ${compiled.stats.msgCount} 条消息, 图=${compiled.images.length}` +

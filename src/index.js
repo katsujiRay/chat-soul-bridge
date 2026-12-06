@@ -76,7 +76,7 @@ import {
 import { resolveImageGenConfig } from './image-gen.js';
 import { createLlmClient } from './llm.js';
 import { archiveImagesForMessage, ensureMediaArchiveDir } from './media-archive.js';
-import { cacheMessageImages, readMemeBase64 } from './meme.js';
+import { cacheMessageImages, matchLocalMeme, readMemeBase64 } from './meme.js';
 import {
   ensureDiaryDir,
   findCrossChatRecentMatches,
@@ -574,6 +574,26 @@ function getSummaryHelperClient() {
     return { client: semanticJudge.client, model: semanticJudge.model || '' };
   }
   return { client: null, model: '' };
+}
+
+/**
+ * 解析后台图片图注客户端（优先走免费视觉小模型，如智谱免费 glm-4v-flash，不消耗 agy-cli 额度也兼容纯文本主模型）
+ */
+function getImageCaptionClient() {
+  const explicitModel = String(config.mediaArchive?.captionModel || '').trim();
+  const helperBaseUrl = expandEnvString(config.helperLlm?.baseUrl || '');
+  if (helperLlm.enabled && helperLlm.client && typeof helperLlm.client.captionImages === 'function') {
+    if (explicitModel) {
+      return { client: helperLlm.client, model: explicitModel };
+    }
+    if (helperBaseUrl.includes('bigmodel.cn')) {
+      return { client: helperLlm.client, model: 'glm-4v-flash' };
+    }
+  }
+  if (llm?.sessionMode !== 'persistent' && typeof llm.captionImages === 'function') {
+    return { client: llm, model: explicitModel };
+  }
+  return null;
 }
 
 function notifySummaryOnMessage(chatKey, { isProactive = false, isOwnerSender = false } = {}) {
@@ -2152,6 +2172,7 @@ const mediaTaskManager = createMediaTaskManager({
 const intakeManager = createChatIntakeManager({
   mediaManager: mediaTaskManager,
   getConfig: () => config.reply?.intake || {},
+  identifyImage: (img) => matchLocalMeme(memeDir, img),
   onFlush: (chatKey, compiled) => handleCompiledIntakeBatch(chatKey, compiled),
   log,
 });
@@ -2996,29 +3017,38 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         }
       }
 
-      // 主回复发出后再按各自原始 message_id 异步补写图片图注进 state/memory.db
-      if (
-        config.mediaArchive?.enabled !== false &&
-        config.mediaArchive?.autoCaption !== false &&
-        typeof llm.captionImages === 'function'
-      ) {
-        const capModel = String(config.mediaArchive?.captionModel || '').trim();
+      // 主回复发出后再按各自原始 message_id 异步补写图片图注进 state/memory.db（自家表情包 0ms 直写，其他图优先走免费视觉小模型 glm-4v-flash）
+      if (config.mediaArchive?.enabled !== false && config.mediaArchive?.autoCaption !== false) {
+        const captionTarget = getImageCaptionClient();
         for (const grp of compiled.archiveGroups || []) {
           if (!grp.images?.length || !grp.messageId) continue;
           const msgScope = grp.event?.message_type === 'group' ? 'group' : 'private';
           const msgIdStr = String(grp.messageId);
           const origText = grp.text || '';
           const vidTr = grp.videoTranscript || '';
-          llm
-            .captionImages(grp.images, capModel)
+          const baseTextForCaption = vidTr
+            ? `${origText || '[视频]'} [视频字幕：${vidTr}]`
+            : origText;
+
+          if (grp.matchedMemeNames?.length > 0 && grp.matchedMemeNames.length >= grp.images.length) {
+            const memeCaption = `本地表情包「${[...new Set(grp.matchedMemeNames)].join('、')}」`;
+            const enriched = baseTextForCaption ? `${baseTextForCaption} [图片：${memeCaption}]` : `[图片：${memeCaption}]`;
+            updateChatMessageTextInDb({ scope: msgScope, messageId: msgIdStr, text: enriched })
+              .then((upd) => {
+                if (upd?.ok) log(`已秒识自家表情包并写入图注(msg_id=${msgIdStr}): ${memeCaption}`);
+              })
+              .catch(() => {});
+            continue;
+          }
+
+          if (!captionTarget) continue;
+          captionTarget.client
+            .captionImages(grp.images, captionTarget.model)
             .then(async (caption) => {
               if (!caption) {
                 log(`图片图注未生成(msg_id=${msgIdStr})，请检查模型配额或配置 mediaArchive.captionModel`);
                 return;
               }
-              const baseTextForCaption = vidTr
-                ? `${origText || '[视频]'} [视频字幕：${vidTr}]`
-                : origText;
               const enriched = baseTextForCaption ? `${baseTextForCaption} [图片：${caption}]` : `[图片：${caption}]`;
               const upd = await updateChatMessageTextInDb({ scope: msgScope, messageId: msgIdStr, text: enriched });
               if (upd?.ok) log(`已自动补写图片图注(msg_id=${msgIdStr}): ${caption}`);

@@ -14,6 +14,7 @@ import { formatNow } from './memory.js';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
 const INDEX_NAME = 'index.json';
+const memeHashCache = new Map(); // memeDir -> { signature, bySha256: Map<hex, { filename, stem, description }> }
 
 // 缓存最近收到消息的图片 URL，方便模型随时调用 meme_save 存图
 const messageImageCache = new Map(); // message_id -> [url, ...]
@@ -183,4 +184,49 @@ export function readMemeBase64(memeDir, filename) {
   }
   const buf = fs.readFileSync(fullPath);
   return { ok: true, filename: safeName, base64: `base64://${buf.toString('base64')}` };
+}
+
+/**
+ * 0.5ms 本地表情包 SHA-256 指纹认亲：
+ *   当对方把机器人自己发的表情包复读/转发回来时，秒级识别出它就是 tools/meme/ 里的某张图，
+ *   避免机器人认不出自己刚发过的图而盲目翻找工具。
+ */
+export function matchLocalMeme(memeDir, imageObj) {
+  if (!memeDir || !imageObj?.data || !fs.existsSync(memeDir)) return null;
+  try {
+    const absDir = path.resolve(memeDir);
+    const files = fs
+      .readdirSync(absDir)
+      .filter((f) => IMAGE_EXTS.has(path.extname(f).toLowerCase()))
+      .sort();
+    const dirStat = fs.statSync(absDir);
+    const signature = `${Math.floor(dirStat.mtimeMs)}:${files.length}`;
+    let cache = memeHashCache.get(absDir);
+    if (!cache || cache.signature !== signature) {
+      const index = loadIndex(absDir);
+      const bySha256 = new Map();
+      for (const f of files) {
+        try {
+          const buf = fs.readFileSync(path.join(absDir, f));
+          const hex = crypto.createHash('sha256').update(buf).digest('hex');
+          const stem = f.replace(/\.[^.]+$/, '');
+          bySha256.set(hex, {
+            filename: f,
+            stem,
+            desc: String(index[f]?.desc || '').trim(),
+          });
+        } catch {}
+      }
+      cache = { signature, bySha256 };
+      memeHashCache.set(absDir, cache);
+    }
+    const rawBuf = Buffer.isBuffer(imageObj.data)
+      ? imageObj.data
+      : Buffer.from(String(imageObj.data), 'base64');
+    if (rawBuf.length === 0) return null;
+    const hex = crypto.createHash('sha256').update(rawBuf).digest('hex');
+    return cache.bySha256.get(hex) || null;
+  } catch {
+    return null;
+  }
 }
