@@ -39,15 +39,45 @@ export function ensureSummaryFile(filePath = DEFAULT_SUMMARY_PATH) {
   return existed;
 }
 
-export function loadSummaries(filePath = DEFAULT_SUMMARY_PATH) {
+export function getLogicalDayKey(date = new Date(), resetHour = 5) {
+  const h = Math.max(0, Math.min(23, Number(resetHour ?? 5)));
+  const shifted = new Date(date.getTime() - h * 3600 * 1000);
+  const y = shifted.getFullYear();
+  const m = String(shifted.getMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLogicalDayStartSec(date = new Date(), resetHour = 5) {
+  const h = Math.max(0, Math.min(23, Number(resetHour ?? 5)));
+  const shifted = new Date(date.getTime() - h * 3600 * 1000);
+  const start = new Date(shifted.getFullYear(), shifted.getMonth(), shifted.getDate(), h, 0, 0);
+  return Math.floor(start.getTime() / 1000);
+}
+
+export function loadSummaries(filePath = DEFAULT_SUMMARY_PATH, { resetHour = 5, autoReset = true } = {}) {
   try {
     if (!fs.existsSync(filePath)) return {};
     const stat = fs.statSync(filePath);
+    const todayKey = getLogicalDayKey(new Date(), resetHour);
     if (filePath === DEFAULT_SUMMARY_PATH && cachedStore && stat.mtimeMs === cachedMtimeMs) {
-      return cachedStore;
+      if (!autoReset || cachedStore._meta?.day === todayKey) {
+        return cachedStore;
+      }
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const clean = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    if (autoReset) {
+      const storedDay = String(clean._meta?.day || '');
+      const hasChatKeys = Object.keys(clean).some((k) => k.startsWith('group:') || k.startsWith('private:'));
+      if (storedDay !== todayKey && (hasChatKeys || storedDay)) {
+        const fresh = { _meta: { day: todayKey, resetAt: Date.now() } };
+        try {
+          saveSummaries(fresh, filePath);
+        } catch {}
+        return fresh;
+      }
+    }
     if (filePath === DEFAULT_SUMMARY_PATH) {
       cachedStore = clean;
       cachedMtimeMs = stat.mtimeMs;
@@ -73,10 +103,13 @@ function saveSummaries(store, filePath = DEFAULT_SUMMARY_PATH) {
   }
 }
 
-export function getSummaryRecord(chatKey, filePath = DEFAULT_SUMMARY_PATH) {
-  const store = loadSummaries(filePath);
+export function getSummaryRecord(chatKey, filePath = DEFAULT_SUMMARY_PATH, { resetHour = 5 } = {}) {
+  const store = loadSummaries(filePath, { resetHour });
   const rec = store[String(chatKey || '')];
-  return rec && typeof rec === 'object' && typeof rec.text === 'string' && rec.text.trim() ? rec : null;
+  const todayKey = getLogicalDayKey(new Date(), resetHour);
+  if (!rec || typeof rec !== 'object' || typeof rec.text !== 'string' || !rec.text.trim()) return null;
+  if (rec.day && rec.day !== todayKey) return null;
+  return rec;
 }
 
 function formatShortTs(tsSec) {
@@ -92,17 +125,19 @@ function formatShortTs(tsSec) {
 export function readRecentMemoryRows(
   chatKey,
   {
-    limit = 35,
+    limit = 45,
     sinceId = 0,
-    maxAgeHours = 48,
+    maxAgeHours = 24,
+    minTsSec = 0,
     ownerId = 0,
     memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   } = {}
 ) {
   if (!fs.existsSync(memoryDbPath)) return [];
   const key = String(chatKey || '');
-  const cap = Math.max(5, Math.min(80, Number(limit) || 35));
-  const minTs = Date.now() / 1000 - Math.max(1, Number(maxAgeHours) || 48) * 3600;
+  const cap = Math.max(5, Math.min(80, Number(limit) || 45));
+  const ageMinTs = Date.now() / 1000 - Math.max(1, Number(maxAgeHours) || 24) * 3600;
+  const minTs = Math.max(ageMinTs, Number(minTsSec || 0));
   const minId = Math.max(0, Number(sinceId) || 0);
 
   let db;
@@ -117,6 +152,7 @@ export function readRecentMemoryRows(
           `SELECT id, who, who_name, is_self, text, ts
            FROM msg
            WHERE scope = 'group' AND group_id = ? AND kind = 'message' AND ts >= ? AND id > ?
+             AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
            ORDER BY ts DESC, id DESC
            LIMIT ?`
         )
@@ -130,11 +166,13 @@ export function readRecentMemoryRows(
         ? `SELECT id, who, who_name, is_self, text, ts
            FROM msg
            WHERE scope = 'private' AND (who = ? OR is_self = 1) AND kind = 'message' AND ts >= ? AND id > ?
+             AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
            ORDER BY ts DESC, id DESC
            LIMIT ?`
         : `SELECT id, who, who_name, is_self, text, ts
            FROM msg
            WHERE scope = 'private' AND who = ? AND kind = 'message' AND ts >= ? AND id > ?
+             AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
            ORDER BY ts DESC, id DESC
            LIMIT ?`;
       rows = db.prepare(sql).all(uid, minTs, minId, cap);
@@ -159,13 +197,19 @@ function cleanSummaryOutput(raw, maxChars = 480) {
     .trim();
   const cap = Math.max(120, Math.min(800, Number(maxChars) || 480));
   if (s.length > cap) {
-    s = `${s.slice(0, cap - 1).trim()}…`;
+    const cut = s.slice(0, cap);
+    const lastEnd = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；'));
+    if (lastEnd >= Math.floor(cap * 0.6)) {
+      s = cut.slice(0, lastEnd + 1).trim();
+    } else {
+      s = `${cut.slice(0, cap - 1).trim()}…`;
+    }
   }
   return s;
 }
 
 /**
- * 调用共用免费小模型为单个会话增量滚动生成摘要并落盘 state/summaries.json
+ * 调用共用免费小模型为单个会话基于「当前生活日滑动窗口」从零重写最新摘要（彻底告别旧摘要滚雪球截断）
  */
 export async function refreshChatSummary({
   chatKey,
@@ -187,21 +231,23 @@ export async function refreshChatSummary({
     return { ok: false, updated: false, reason: 'in_flight' };
   }
 
-  const maxAgeHours = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 48));
+  const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
+  const maxAgeHours = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 24));
   const maxSource = Math.max(10, Math.min(80, Number(summaryConfig?.maxSourceMessages ?? 45)));
   const maxChars = Math.max(120, Math.min(800, Number(summaryConfig?.maxSummaryChars ?? 480)));
   const minMessagesToInit = Math.max(3, Math.min(10, Math.min(Number(summaryConfig?.triggerEveryMessages ?? 6), 5)));
+  const todayKey = getLogicalDayKey(new Date(), resetHour);
+  const dayStartSec = getLogicalDayStartSec(new Date(), resetHour);
 
-  const existing = getSummaryRecord(key, summaryFilePath);
-  const existingValid =
-    existing &&
-    Date.now() - Number(existing.updatedAt || 0) <= maxAgeHours * 3600 * 1000 &&
-    Number(existing.lastMsgId || 0) > 0;
+  const existing = getSummaryRecord(key, summaryFilePath, { resetHour });
+  const existingLastId = Number(existing?.lastMsgId || 0);
 
+  // 滑动窗口直读当前生活日最新 maxSource 条有效文本消息（不再把旧摘要滚雪球喂回小模型）
   const rows = readRecentMemoryRows(key, {
     limit: maxSource,
-    sinceId: existingValid ? Number(existing.lastMsgId || 0) : 0,
+    sinceId: 0,
     maxAgeHours,
+    minTsSec: dayStartSec,
     ownerId,
     memoryDbPath,
   });
@@ -209,7 +255,11 @@ export async function refreshChatSummary({
   if (rows.length === 0) {
     return { ok: true, updated: false, reason: 'no_new_rows' };
   }
-  if (!existingValid && !force && rows.length < minMessagesToInit) {
+  const latestRowId = Number(rows[rows.length - 1]?.id || 0);
+  if (!force && existing && latestRowId <= existingLastId) {
+    return { ok: true, updated: false, reason: 'no_new_rows' };
+  }
+  if (!existing && !force && rows.length < minMessagesToInit) {
     return { ok: true, updated: false, reason: 'too_few_rows' };
   }
 
@@ -224,20 +274,20 @@ export async function refreshChatSummary({
       })
       .join('\n');
 
-    const prevBlock = existingValid ? `【上一版摘要】\n${existing.text}\n\n` : '';
+    const targetCap = Math.max(140, maxChars - 40);
     const sceneLabel = key.startsWith('group:') ? '群聊' : '私聊';
     const prompt =
-      `你是聊天记录整理助手。请把下面的${sceneLabel}近期对话整理成一段详尽但紧凑的中文脉络摘要，供角色「${botName}」在不翻看大量原始消息的情况下准确接上全部前情。\n` +
+      `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，从零重写一份紧凑新鲜的中文脉络摘要，供角色「${botName}」精准接上当下正在聊的话题。\n` +
       `要求：\n` +
-      `1. 字数控制在 ${Math.round(maxChars * 0.55)}~${maxChars} 字以内（内容少时简短如实总结，绝不凑字数），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
-      `2. 详细保留：具体人名与各自做了/说了什么、聊到的主要话题与关键细节、刚玩过的梗/外号/笑点原词、明确约定或待办事项、明显的情绪转折或互动氛围；\n` +
-      `3. 若有【上一版摘要】，将其与新增记录融合成最新状态，保留仍有效的前情与约定，淘汰已过时的寒暄碎话；严格忠于原文，绝不编造未出现的信息。\n\n` +
-      `${prevBlock}【新增近期记录（共 ${rows.length} 条）】\n${transcript}`;
+      `1. 总字数严格控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
+      `2. 重点写【后半段最新正在聊的话题、最新结论、关键细节与明确约定/安排】，以及刚玩过的梗/外号原词；较早已经结束的闲聊一笔带过或直接略去；\n` +
+      `3. 严格忠于下面原文，不得脑补或编造未出现的信息。\n\n` +
+      `【近期对话记录（按时间从早到晚，共 ${rows.length} 条）】\n${transcript}`;
 
     const raw = await helperClient.quickText(prompt, {
       preferredModel: preferredModel || '',
-      maxTokens: Math.max(320, Math.round(maxChars * 1.6)),
-      timeoutMs: Math.max(6000, Number(summaryConfig?.timeoutMs ?? 12000)),
+      maxTokens: Math.max(320, Math.round(maxChars * 1.5)),
+      timeoutMs: Math.max(6000, Number(summaryConfig?.timeoutMs ?? 25000)),
     });
     const text = cleanSummaryOutput(raw, maxChars);
     if (!text) {
@@ -245,8 +295,10 @@ export async function refreshChatSummary({
     }
 
     const lastRow = rows[rows.length - 1];
-    const store = loadSummaries(summaryFilePath);
+    const store = loadSummaries(summaryFilePath, { resetHour });
+    store._meta = { day: todayKey, updatedAt: Date.now() };
     store[key] = {
+      day: todayKey,
       text,
       lastMsgId: Number(lastRow.id || 0),
       lastMsgTs: Number(lastRow.ts || Date.now() / 1000),
@@ -255,7 +307,7 @@ export async function refreshChatSummary({
     };
     saveSummaries(store, summaryFilePath);
     pendingCounts.set(key, 0);
-    log(`[summary] 已更新 ${key} 滚动摘要（吸收 ${rows.length} 条 -> ${text.length} 字）`);
+    log(`[summary] 已重写 ${key} 滑动摘要（${todayKey}，窗口 ${rows.length} 条 -> ${text.length} 字）`);
     return { ok: true, updated: true, text, sourceCount: rows.length };
   } catch (err) {
     log(`[summary] 更新 ${key} 摘要失败:`, err?.message || err);
@@ -290,7 +342,8 @@ export function noteMessageForSummary({
 
   const triggerEvery = Math.max(3, Number(summaryConfig?.triggerEveryMessages ?? 6));
   const minIntervalMs = Math.max(15000, Number(summaryConfig?.minIntervalMs ?? 60000));
-  const existing = getSummaryRecord(key, summaryFilePath);
+  const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
+  const existing = getSummaryRecord(key, summaryFilePath, { resetHour });
   const lastAt = Math.max(Number(existing?.updatedAt || 0), lastAttemptAt.get(key) || 0);
   const elapsed = Date.now() - lastAt;
 
@@ -330,8 +383,9 @@ export async function warmupSummaries({
   const uniqueKeys = [...new Set((chatKeys || []).map((k) => String(k || '').trim()).filter(Boolean))];
   const minIntervalMs = Math.max(15000, Number(summaryConfig?.minIntervalMs ?? 120000));
 
+  const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
   for (const key of uniqueKeys) {
-    const existing = getSummaryRecord(key, summaryFilePath);
+    const existing = getSummaryRecord(key, summaryFilePath, { resetHour });
     if (existing && Date.now() - Number(existing.updatedAt || 0) < minIntervalMs) {
       continue;
     }
@@ -419,11 +473,14 @@ export function buildSummaryContext({
   const key = String(chatKey || '');
   if (!key) return fallback;
 
-  const store = loadSummaries(summaryFilePath);
-  const maxAgeMs = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 48)) * 3600 * 1000;
+  const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
+  const todayKey = getLogicalDayKey(new Date(), resetHour);
+  const store = loadSummaries(summaryFilePath, { resetHour });
+  const maxAgeMs = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 24)) * 3600 * 1000;
   const now = Date.now();
   const isFresh = (rec) =>
     Boolean(rec && typeof rec.text === 'string' && rec.text.trim()) &&
+    (!rec.day || rec.day === todayKey) &&
     now - Number(rec.updatedAt || 0) <= maxAgeMs;
 
   const ownRec = isFresh(store[key]) ? store[key] : null;
