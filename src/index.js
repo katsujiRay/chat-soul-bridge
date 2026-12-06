@@ -21,7 +21,12 @@ import {
   runAutoMemoryExtract,
   shouldRunAutoMemory,
 } from './auto-memory.js';
-import { buildAutoRecallBlockAsync, buildProactiveCrossChatCheckBlock, shouldRunAutoRecall } from './auto-recall.js';
+import {
+  buildAutoRecallBlockAsync,
+  buildProactiveCrossChatCheckBlock,
+  shouldRunAutoRecall,
+} from './auto-recall.js';
+import { createChatIntakeManager, createMediaTaskManager } from './intake.js';
 import {
   ensureVectorsDb,
   getVectorsDbPath,
@@ -725,26 +730,10 @@ function enqueue(chatKey, task) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// 追踪各会话收到新消息的序号：用于长间隔停顿时检测插话并提前收尾，避免跨轮错位
+// 追踪各会话收到新消息的序号：用于群聊思考期间有新消息插队时自动带引用回复
 const chatIncomingSeq = new Map();
 // 追踪主人在各个群最近一次发言时间戳（供群聊乐子单向搬运判断主人是否在场）
 const lastOwnerGroupSpeakAt = new Map();
-
-async function sleepInterruptible(ms, shouldInterrupt) {
-  const total = Math.max(0, Number(ms) || 0);
-  if (total <= 400 || typeof shouldInterrupt !== 'function') {
-    await sleep(total);
-    return;
-  }
-  const deadline = Date.now() + total;
-  while (Date.now() < deadline) {
-    if (shouldInterrupt()) {
-      await sleep(Math.min(350, Math.max(0, deadline - Date.now())));
-      return;
-    }
-    await sleep(Math.min(250, Math.max(0, deadline - Date.now())));
-  }
-}
 
 // 记录机器人自己发出去的消息 ID（用来判断群友是否引用了机器人）
 const myMessageIds = new Set();
@@ -904,41 +893,13 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
   const chatKey =
     event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
   const botName = getPersona().name;
-  const startSeq = chatIncomingSeq.get(chatKey) || 0;
-  const useTypingDelay = config.reply?.typingDelay !== false;
-  const interruptibleTyping = config.reply?.interruptibleTyping === true;
-  const firstMin = Math.max(0, Number(config.reply?.firstReplyMinMs ?? 1500));
-  const firstMax = Math.max(firstMin, Number(config.reply?.firstReplyMaxMs ?? 3500));
-  const burstBase = Math.max(0, Number(config.reply?.burstBaseMs ?? 1500));
-  const burstPerChar = Math.max(0, Number(config.reply?.burstPerCharMs ?? 400));
-  const burstMax = Math.max(burstBase, Number(config.reply?.burstMaxMs ?? 12000));
-  const burstJitter = Math.max(0, Number(config.reply?.burstJitterMs ?? 600));
-  const longGapProb = Math.max(0, Math.min(0.6, Number(config.reply?.longGapProbability ?? 0)));
-  const longGapMin = Math.max(1000, Number(config.reply?.longGapMinMs ?? 3000));
-  const longGapMax = Math.max(longGapMin, Number(config.reply?.longGapMaxMs ?? 5500));
-  const shouldInterruptTyping = interruptibleTyping
-    ? () => (chatIncomingSeq.get(chatKey) || 0) !== startSeq
-    : null;
+  const burstGapMs = Math.max(0, Number(config.reply?.burstGapMs ?? 300));
   let lastMsgId = '';
 
   for (let i = 0; i < parts.length; i++) {
-    if (i === 0) {
-      if (useTypingDelay && firstMax > 0) {
-        const firstDelay = firstMin + Math.floor(Math.random() * (firstMax - firstMin + 1));
-        if (firstDelay > 0) {
-          await sleepInterruptible(firstDelay, shouldInterruptTyping);
-        }
-      }
-    } else if (useTypingDelay) {
-      const isLongGap = longGapProb > 0 && Math.random() < longGapProb;
-      const rawBurst =
-        burstBase + parts[i].length * burstPerChar + Math.floor(Math.random() * (burstJitter + 1));
-      const delay = isLongGap
-        ? longGapMin + Math.floor(Math.random() * Math.max(1, longGapMax - longGapMin))
-        : Math.min(burstMax, rawBurst);
-      if (delay > 0) {
-        await sleepInterruptible(delay, shouldInterruptTyping);
-      }
+    // 首条气泡 0ms 立即发出；拆成多条气泡时仅留极短固定防乱序间隔（burstGapMs=0 则完全无停顿）
+    if (i > 0 && burstGapMs > 0) {
+      await sleep(burstGapMs);
     }
 
     const payloadMsg = buildOneBotMessageWithFaces(parts[i], {
@@ -1001,8 +962,8 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
     if (resolvedFile) {
       const read = readMemeBase64(memeDir, resolvedFile);
       if (read.ok) {
-        if (parts.length > 0 && useTypingDelay) {
-          await sleepInterruptible(650, shouldInterruptTyping);
+        if (parts.length > 0 && burstGapMs > 0) {
+          await sleep(burstGapMs);
         }
         const imgSegs = [{ type: 'image', data: { file: read.base64 } }];
         try {
@@ -1064,6 +1025,7 @@ function parseMessage(event) {
   const selfId = String(event.self_id || config.snowluma.botId || '');
   const textParts = [];
   const imageUrls = [];
+  const imageItems = [];
   const videoItems = [];
   const forwardIds = [];
   const mentionedUserIds = [];
@@ -1084,10 +1046,19 @@ function parseMessage(event) {
         } else if (/^\d+$/.test(atUid)) {
           mentionedUserIds.push(atUid);
         }
-      } else if (seg.type === 'image' && seg.data?.url) {
-        imageUrls.push(seg.data.url);
+      } else if (seg.type === 'image' && (seg.data?.url || seg.data?.file || seg.data?.path)) {
+        const u = String(seg.data?.url || '');
+        if (u) imageUrls.push(u);
+        imageItems.push({
+          url: u,
+          file: String(seg.data?.file || ''),
+          localPath: String(seg.data?.path || ''),
+        });
       } else if (seg.type === 'mface') {
-        if (seg.data?.url) imageUrls.push(seg.data.url);
+        if (seg.data?.url) {
+          imageUrls.push(seg.data.url);
+          imageItems.push({ url: String(seg.data.url), file: String(seg.data?.file || ''), localPath: '' });
+        }
         if (seg.data?.summary) textParts.push(String(seg.data.summary));
       } else if (seg.type === 'video' && (seg.data?.url || seg.data?.file || seg.data?.path)) {
         videoItems.push({
@@ -1111,6 +1082,15 @@ function parseMessage(event) {
     }
     const cqReply = event.raw_message.match(/\[CQ:reply,id=([^\],\s]+)\]/);
     if (cqReply) replyId = String(cqReply[1]);
+    for (const im of event.raw_message.matchAll(/\[CQ:image,([^\]]+)\]/g)) {
+      const attrs = im[1];
+      const urlM = attrs.match(/(?:^|,)url=([^,\]]+)/);
+      const fileM = attrs.match(/(?:^|,)file=([^,\]]+)/);
+      const u = urlM ? decodeURIComponent(urlM[1]).replace(/&amp;/g, '&') : '';
+      const f = fileM ? fileM[1] : '';
+      if (u) imageUrls.push(u);
+      if (u || f) imageItems.push({ url: u, file: f, localPath: '' });
+    }
     for (const vm of event.raw_message.matchAll(/\[CQ:video,([^\]]+)\]/g)) {
       const attrs = vm[1];
       const urlM = attrs.match(/(?:^|,)url=([^,\]]+)/);
@@ -1129,7 +1109,7 @@ function parseMessage(event) {
   for (const fid of forwardIds) {
     text = `${text} [合并转发 id=${fid}]`.trim();
   }
-  return { text, imageUrls, videoItems, forwardIds, mentionedUserIds, replyId, isAtMe };
+  return { text, imageUrls, imageItems, videoItems, forwardIds, mentionedUserIds, replyId, isAtMe };
 }
 
 /**
@@ -2129,6 +2109,38 @@ async function handlePoke(event) {
   });
 }
 
+// ── 媒体解析子状态管理器 + 每会话 3 态收件防抖合批状态机（src/intake.js） ──
+const mediaTaskManager = createMediaTaskManager({
+  downloadImage,
+  sendOneBot,
+  detectImageMime,
+  maxImageBytes: config.maxImageBytes || 5242880,
+  retryBackoffMs: config.reply?.intake?.retryBackoffMs ?? 400,
+  imageTimeoutMs: config.reply?.intake?.imageTimeoutMs ?? 6000,
+  videoTimeoutMs: config.reply?.intake?.videoTimeoutMs ?? 12000,
+  forwardTimeoutMs: config.reply?.intake?.forwardTimeoutMs ?? 5000,
+  onLateArchive: ({ sourceMsgId, scope, groupId, userId, image }) => {
+    if (!sourceMsgId || !image || config.mediaArchive?.enabled === false) return;
+    archiveImagesForMessage({
+      messageId: String(sourceMsgId),
+      images: [image],
+      scope,
+      groupId,
+      userId,
+      maxFiles: config.mediaArchive?.maxFiles ?? 300,
+      maxTotalMB: config.mediaArchive?.maxTotalMB ?? 200,
+    });
+  },
+  log,
+});
+
+const intakeManager = createChatIntakeManager({
+  mediaManager: mediaTaskManager,
+  getConfig: () => config.reply?.intake || {},
+  onFlush: (chatKey, compiled) => handleCompiledIntakeBatch(chatKey, compiled),
+  log,
+});
+
 async function handleMessage(event) {
   // 监听 OneBot 心跳/生命周期事件：捕获 离线->重新上线切换，自动重新触发记忆库同步门控
   if (event.post_type === 'meta_event') {
@@ -2157,15 +2169,24 @@ async function handleMessage(event) {
   }
 
   const parsedIncoming = parseMessage(event);
-  let { text, imageUrls } = parsedIncoming;
-  const { videoItems, forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
+  const { text, imageUrls, imageItems = [], videoItems, forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
   // 纯 @ 机器人、纯短视频或「引用消息/聊天记录 + @ 机器人」（无额外正文）必须放行，不能当空消息静默丢弃
-  if (!text && imageUrls.length === 0 && videoItems.length === 0 && !isAtMe && !replyId && forwardIds.length === 0) return;
+  if (
+    !text &&
+    imageUrls.length === 0 &&
+    imageItems.length === 0 &&
+    videoItems.length === 0 &&
+    !isAtMe &&
+    !replyId &&
+    forwardIds.length === 0
+  ) {
+    return;
+  }
 
   const fallbackRecordText =
     videoItems.length > 0
       ? '[视频]'
-      : imageUrls.length > 0
+      : imageItems.length > 0 || imageUrls.length > 0
         ? '[图片]'
         : isAtMe && replyId
           ? '[引用消息并@了你]'
@@ -2175,15 +2196,7 @@ async function handleMessage(event) {
 
   // 触发判定使用原始发言文本（避免转发的旧聊天记录里出现角色名导致无关外群误触发）
   const rawTextForTrigger = text;
-  let recentRecordText = text;
-  if (forwardIds.length > 0) {
-    const expanded = await expandForwardsInMessage(forwardIds, text, imageUrls);
-    if (expanded.expandedCount > 0) {
-      text = expanded.text;
-      recentRecordText = expanded.compactText;
-      imageUrls = expanded.imageUrls;
-    }
-  }
+  const recentRecordText = text;
 
   const chatKey =
     event.message_type === 'private'
@@ -2236,6 +2249,7 @@ async function handleMessage(event) {
   let directDetail = '';
   let allowSkipTurn = false;
   let quotedMessage;
+  let joinedActiveGroupBatch = false;
   if (event.message_type === 'group') {
     const triggerRes = checkGroupTrigger(
       event.group_id,
@@ -2243,7 +2257,7 @@ async function handleMessage(event) {
       rawTextForTrigger,
       isAtMe,
       replyId,
-      imageUrls.length > 0 || videoItems.length > 0,
+      imageItems.length > 0 || imageUrls.length > 0 || videoItems.length > 0,
       speaker,
       chatKey,
       mentionedUserIds
@@ -2307,6 +2321,11 @@ async function handleMessage(event) {
         }
       }
     }
+
+    // 若本群正处于已触发后的短时收件合批窗口（COLLECTING），顺手收录后续补发消息（同一触发人可重置计时，他人插话只收录不重置）
+    if (!triggerReason && intakeManager.hasActiveCollecting(chatKey)) {
+      joinedActiveGroupBatch = true;
+    }
   }
 
   if (!/^(\/reset|\/清空|重置记忆)$/i.test(text)) {
@@ -2318,7 +2337,7 @@ async function handleMessage(event) {
       whoName: senderName,
       isSelf: false,
       isOwner: String(event.user_id) === String(config.ownerId || ''),
-      isTriggered: Boolean(triggerReason),
+      isTriggered: Boolean(triggerReason || joinedActiveGroupBatch),
       text: text || fallbackRecordText,
       ts: event.time ? Number(event.time) : Date.now() / 1000,
     }).then((r) => {
@@ -2358,7 +2377,7 @@ async function handleMessage(event) {
     });
   }
 
-  if (event.message_type === 'group' && !triggerReason) {
+  if (event.message_type === 'group' && !triggerReason && !joinedActiveGroupBatch) {
     if (config.groupTrigger?.logSkipped !== false) {
       const preview = (recentRecordText || fallbackRecordText || '').replace(/\s+/g, ' ').slice(0, 50);
       log(`已入库 ${chatKey} (${senderName}, 未触发: ${skipReason || '未命中规则'}): ${preview}`);
@@ -2370,14 +2389,137 @@ async function handleMessage(event) {
   liveMessageAt.set(chatKey, Date.now());
   markSyncHandled(chatKey, event.message_id, event.time ? Number(event.time) : Date.now() / 1000);
 
-  // 重置记忆指令（只清短期对话上下文，保留长期小本本记忆与历史库）
+  // 重置记忆指令（立刻放行并清空当前未提交的合批缓冲，保留长期小本本记忆与历史库）
   if (/^(\/reset|\/清空|重置记忆)$/i.test(text)) {
+    intakeManager.cancel(chatKey);
     llm.resetSession(chatKey);
     persistentInjectCache.delete(chatKey);
     await sendReply(event, '好嘞，刚才的短期对话上下文已经清空啦，长期小本本和历史记录都还保留着哦！');
     log(`已重置会话记忆: ${chatKey}`);
     return;
   }
+
+  // 0ms 启动后台异步媒体解析子任务（图片 3 级原图补救、合并转发展开、引用解析、短视频抽帧转写），绝不阻塞同步入队排序
+  const msgScope = event.message_type === 'group' ? 'group' : 'private';
+  const msgTag = `${event.message_id || 'm'}_${incomingSeqAtReceive}`;
+  const maxBatchImgs = Math.max(1, Number(config.reply?.intake?.maxBatchImages ?? 4));
+  const imageTasks = imageItems.slice(0, maxBatchImgs + 2).map((spec, idx) =>
+    mediaTaskManager.startImageTask({
+      tagId: `${msgTag}_img${idx}`,
+      sourceMsgId: event.message_id || '',
+      scope: msgScope,
+      groupId: msgScope === 'group' ? event.group_id : null,
+      userId: event.user_id,
+      url: spec.url,
+      file: spec.file,
+      localPath: spec.localPath,
+      imgIndex: idx,
+      isQuoted: false,
+    })
+  );
+
+  const forwardTask =
+    forwardIds.length > 0
+      ? mediaTaskManager.startGenericTask({
+          tagId: `${msgTag}_fwd`,
+          kind: 'forward',
+          sourceMsgId: event.message_id || '',
+          runFn: async () => {
+            const expanded = await expandForwardsInMessage(forwardIds, text, imageUrls);
+            if (expanded.expandedCount > 0 && event.message_id) {
+              updateChatMessageTextInDb({
+                scope: msgScope,
+                messageId: String(event.message_id),
+                text: expanded.text,
+              }).catch(() => {});
+            }
+            return expanded;
+          },
+        })
+      : null;
+
+  const quoteTask =
+    replyId && quotedMessage === undefined
+      ? mediaTaskManager.startGenericTask({
+          tagId: `${msgTag}_quote`,
+          kind: 'quote',
+          sourceMsgId: event.message_id || '',
+          runFn: () => resolveQuotedMessage(chatKey, replyId),
+        })
+      : null;
+
+  const videoTask =
+    videoItems.length > 0
+      ? mediaTaskManager.startGenericTask({
+          tagId: `${msgTag}_vid`,
+          kind: 'video',
+          sourceMsgId: event.message_id || '',
+          runFn: () =>
+            processIncomingVideos(videoItems, {
+              videoConfig: config.video,
+              sendOneBot,
+              log,
+            }),
+        })
+      : null;
+
+  const isExplicitGroupTrigger =
+    event.message_type === 'group' && ['at', 'reply', 'name', 'keyword'].includes(triggerReason);
+
+  intakeManager.enqueue(chatKey, {
+    ts: event.time ? Number(event.time) : Math.floor(Date.now() / 1000),
+    messageId: String(event.message_id || ''),
+    isGroup: event.message_type === 'group',
+    groupId: event.message_type === 'group' ? event.group_id : null,
+    userId: String(event.user_id || ''),
+    senderName,
+    senderLabel: speaker.label,
+    speaker,
+    impScope,
+    event,
+    text,
+    recentRecordText,
+    fallbackRecordText,
+    mentionedUserIds,
+    replyId,
+    isAtMe,
+    quotedMessage,
+    hasOwnVideo: videoItems.length > 0,
+    isTrigger: Boolean(triggerReason),
+    isExplicitTrigger: isExplicitGroupTrigger,
+    triggerReason: triggerReason || '',
+    directDetail,
+    matchedTopics,
+    allowSkipTurn,
+    incomingSeqAtReceive,
+    imageTasks,
+    forwardTask,
+    quoteTask,
+    videoTask,
+  });
+}
+
+async function handleCompiledIntakeBatch(chatKey, compiled) {
+  const primary = compiled?.primaryItem;
+  if (!primary) return;
+
+  const event = primary.event;
+  const speaker = primary.speaker;
+  const senderName = primary.senderName;
+  const impScope = primary.impScope;
+  const triggerReason = primary.triggerReason || (event.message_type === 'private' ? 'private' : 'group');
+  const directDetail = primary.directDetail || '';
+  const matchedTopics = [...new Set(compiled.items.flatMap((it) => it.matchedTopics || []))];
+  const mentionedUserIds = [...new Set(compiled.items.flatMap((it) => it.mentionedUserIds || []))];
+  const allowSkipTurn = Boolean(primary.allowSkipTurn) && compiled.items.length === 1;
+  const incomingSeqAtReceive = Math.max(...compiled.items.map((it) => Number(it.incomingSeqAtReceive || 0)));
+  const rawTextForTrigger = compiled.rawCombinedText || compiled.mergedText || '';
+  const text = compiled.mergedText || rawTextForTrigger;
+  const fallbackRecordText = primary.fallbackRecordText || '[消息]';
+  const recentRecordText = compiled.rawCombinedText || primary.recentRecordText || fallbackRecordText;
+  const quotedMessage =
+    primary.quotedMessage || (primary.quoteTask?.state === 'READY' ? primary.quoteTask.result : null);
+  const images = compiled.images || [];
 
   const wakeCategory =
     event.message_type === 'private'
@@ -2396,7 +2538,7 @@ async function handleMessage(event) {
     activeGroupReplyCount.set(activeGroupKey, (activeGroupReplyCount.get(activeGroupKey) || 0) + 1);
   }
 
-  enqueue(chatKey, async () => {
+  await enqueue(chatKey, async () => {
     try {
       const nowStr = formatNow();
       const sceneTag = formatSceneTag(event, config, speaker);
@@ -2490,9 +2632,12 @@ async function handleMessage(event) {
         }
       }
 
-      const presentIds = [event.user_id];
+      const presentIds = [...new Set(compiled.items.map((it) => it.userId).filter(Boolean))];
       if (event.message_type === 'group') {
-        const recent = getRecentMessages(chatKey, summaryCtx.effectiveGroupRecentCount + 1).slice(0, -1);
+        const batchMsgIds = new Set(compiled.items.map((it) => String(it.messageId || '')).filter(Boolean));
+        const recent = getRecentMessages(chatKey, summaryCtx.effectiveGroupRecentCount + compiled.items.length).filter(
+          (m) => !batchMsgIds.has(String(m.message_id || ''))
+        ).slice(-summaryCtx.effectiveGroupRecentCount);
         for (const m of recent) presentIds.push(m.user_id);
         if (recent.length > 0) {
           const historyLines = recent
@@ -2543,11 +2688,6 @@ async function handleMessage(event) {
             : '跨聊近期相关记忆';
           contextPrefix += `\n[${crossLabel}：${crossHits.join(' | ')}]`;
         }
-      }
-
-      // 自动展开被引用消息的原话（以及引用消息里附带的图片）
-      if (replyId && quotedMessage === undefined) {
-        quotedMessage = await resolveQuotedMessage(chatKey, replyId);
       }
 
       // 1ms 精准捞取当前相关人物的极简印象行（大群 O(1) 硬封顶最多 1~2 人，且不落盘进 context.db 防漂移）
@@ -2651,102 +2791,48 @@ async function handleMessage(event) {
         }
       }
 
-      let replyHint = '';
-      if (replyId) {
-        if (quotedMessage && quotedMessage.text) {
-          const extraImgNote = quotedMessage.imageUrls?.length > 0 && quotedMessage.text !== '[图片]' ? '（含图片）' : '';
-          if (quotedMessage.isForward || quotedMessage.text.startsWith('[合并转发')) {
-            const maxFwdChars = Math.max(1600, Number(config.forward?.maxExpandChars ?? 5000));
-            replyHint = ` [引用了 ${quotedMessage.sender} 的合并转发(id=${replyId})${extraImgNote}：\n${quotedMessage.text.slice(0, maxFwdChars)}\n]`;
-          } else {
-            const snippet = quotedMessage.text.replace(/\s+/g, ' ').slice(0, 220);
-            replyHint = ` [引用了 ${quotedMessage.sender} 的消息(id=${replyId}): 「${snippet}」${extraImgNote}]`;
-          }
-        } else {
-          replyHint = ` [引用了消息 id=${replyId}]`;
-        }
-      }
-      const fallbackPromptText =
-        videoItems.length > 0
-          ? '（发了一条短视频）'
-          : imageUrls.length > 0
-            ? '（发了一张图片）'
-            : isAtMe && replyId
-              ? '（引用上述消息并 @ 了你，请你看看）'
-              : isAtMe
-                ? '（单独 @ 了你一下）'
-                : '（引用了上述消息）';
       const currentLine =
-        event.message_type === 'group'
-          ? `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})]${replyHint} ${text || fallbackPromptText}`
-          : `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}]${replyHint} ${text || fallbackPromptText}`;
+        compiled.items.length > 1
+          ? event.message_type === 'group'
+            ? `[当前合批消息 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})]\n${text || fallbackRecordText}`
+            : `[当前合批消息 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}]\n${text || fallbackRecordText}`
+          : event.message_type === 'group'
+            ? `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})] ${text || fallbackRecordText}`
+            : `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}] ${text || fallbackRecordText}`;
 
       let promptText = `${contextPrefix}\n${currentLine}`;
+      if (compiled.videoNotes?.length > 0) {
+        promptText += `\n${compiled.videoNotes.join('\n')}`;
+      }
 
       const triggerTag = directDetail ? `${triggerReason}:${directDetail}` : triggerReason;
-      log(`收到 ${chatKey} (${senderName}, ${triggerTag}): ${text || fallbackRecordText}`);
+      const batchTag = compiled.items.length > 1 ? `, 合批${compiled.items.length}条` : '';
+      log(`收到 ${chatKey} (${senderName}, ${triggerTag}${batchTag}): ${(text || fallbackRecordText).replace(/\s+/g, ' ').slice(0, 120)}`);
 
-      // 下载当前消息里的图片；若引用了含图消息且未超 3 张上限，一并下载供模型查看
-      const images = [];
-      const ownImages = [];
-      const maxBytes = config.maxImageBytes || 5242880;
-      for (const url of imageUrls.slice(0, 3)) {
-        const img = await downloadImage(url, maxBytes);
-        if (img) {
-          images.push(img);
-          ownImages.push(img);
-        }
-      }
-      if (quotedMessage?.imageUrls?.length && images.length < 3) {
-        for (const qUrl of quotedMessage.imageUrls) {
-          if (images.length >= 3) break;
-          if (imageUrls.includes(qUrl)) continue;
-          const img = await downloadImage(qUrl, maxBytes);
-          if (img) images.push(img);
-        }
-      }
-
-      // 解析当前消息或被引用消息里的聊天短视频（ffmpeg 抽帧分镜图 + 硅基流动免费 SenseVoiceSmall 人声转写字幕）
-      let videoTranscriptForDb = '';
-      const pendingVideos = [...videoItems, ...(quotedMessage?.videoItems || [])];
-      if (pendingVideos.length > 0) {
-        const vidRes = await processIncomingVideos(pendingVideos, {
-          videoConfig: config.video,
-          sendOneBot,
-          log,
-        });
-        for (const vImg of vidRes.images) {
-          if (images.length < 3) images.push(vImg);
-          if (videoItems.length > 0 && ownImages.length < 3) ownImages.push(vImg);
-        }
-        if (vidRes.notes.length > 0) {
-          promptText += `\n${vidRes.notes.join('\n')}`;
-        }
-        if (vidRes.transcripts.length > 0 && videoItems.length > 0 && event.message_id) {
-          videoTranscriptForDb = vidRes.transcripts[0].slice(0, 180);
-          const enriched = `${text || '[视频]'} [视频字幕：${videoTranscriptForDb}]`;
+      // 按各自原始 message_id 归档本批原图至 state/media/，并回写视频字幕至 state/memory.db
+      for (const grp of compiled.archiveGroups || []) {
+        if (grp.videoTranscript && grp.messageId) {
+          const enriched = `${grp.text || '[视频]'} [视频字幕：${grp.videoTranscript}]`;
           updateChatMessageTextInDb({
-            scope: event.message_type === 'group' ? 'group' : 'private',
-            messageId: String(event.message_id),
+            scope: grp.event?.message_type === 'group' ? 'group' : 'private',
+            messageId: String(grp.messageId),
             text: enriched,
           }).catch(() => {});
         }
-      }
-
-      // 将本轮触发收到的原图按 message_id 归档至 state/media/（同步落盘防链接过期）
-      if (ownImages.length > 0 && event.message_id && config.mediaArchive?.enabled !== false) {
-        try {
-          archiveImagesForMessage({
-            messageId: String(event.message_id),
-            images: ownImages,
-            scope: event.message_type === 'group' ? 'group' : 'private',
-            groupId: event.message_type === 'group' ? event.group_id : null,
-            userId: event.user_id,
-            maxFiles: config.mediaArchive?.maxFiles ?? 300,
-            maxTotalMB: config.mediaArchive?.maxTotalMB ?? 200,
-          });
-        } catch (err) {
-          log('归档图片失败:', err?.message || err);
+        if (grp.images?.length > 0 && grp.messageId && config.mediaArchive?.enabled !== false) {
+          try {
+            archiveImagesForMessage({
+              messageId: String(grp.messageId),
+              images: grp.images,
+              scope: grp.event?.message_type === 'group' ? 'group' : 'private',
+              groupId: grp.event?.message_type === 'group' ? grp.event.group_id : null,
+              userId: grp.event?.user_id,
+              maxFiles: config.mediaArchive?.maxFiles ?? 300,
+              maxTotalMB: config.mediaArchive?.maxTotalMB ?? 200,
+            });
+          } catch (err) {
+            log('归档图片失败:', err?.message || err);
+          }
         }
       }
 
@@ -2895,34 +2981,36 @@ async function handleMessage(event) {
         }
       }
 
-      // 主回复发出后再异步补写图片图注进 state/memory.db（避免与主回复抢并发额度，优先使用 mediaArchive.captionModel 或刚成功的模型）
+      // 主回复发出后再按各自原始 message_id 异步补写图片图注进 state/memory.db
       if (
-        ownImages.length > 0 &&
-        event.message_id &&
         config.mediaArchive?.enabled !== false &&
         config.mediaArchive?.autoCaption !== false &&
         typeof llm.captionImages === 'function'
       ) {
-        const msgScope = event.message_type === 'group' ? 'group' : 'private';
-        const msgIdStr = String(event.message_id);
-        const origText = text;
         const capModel = String(config.mediaArchive?.captionModel || '').trim();
-        llm
-          .captionImages(ownImages, capModel)
-          .then(async (caption) => {
-            if (!caption) {
-              log(`图片图注未生成(msg_id=${msgIdStr})，请检查模型配额或配置 mediaArchive.captionModel`);
-              return;
-            }
-            const baseTextForCaption = videoTranscriptForDb
-              ? `${origText || '[视频]'} [视频字幕：${videoTranscriptForDb}]`
-              : origText;
-            const enriched = baseTextForCaption ? `${baseTextForCaption} [图片：${caption}]` : `[图片：${caption}]`;
-            const upd = await updateChatMessageTextInDb({ scope: msgScope, messageId: msgIdStr, text: enriched });
-            if (upd?.ok) log(`已自动补写图片图注(msg_id=${msgIdStr}): ${caption}`);
-            else log(`补写图片图注落盘失败(msg_id=${msgIdStr}):`, upd?.error || upd);
-          })
-          .catch((err) => log(`自动补写图片图注异常(msg_id=${msgIdStr}):`, err?.message || err));
+        for (const grp of compiled.archiveGroups || []) {
+          if (!grp.images?.length || !grp.messageId) continue;
+          const msgScope = grp.event?.message_type === 'group' ? 'group' : 'private';
+          const msgIdStr = String(grp.messageId);
+          const origText = grp.text || '';
+          const vidTr = grp.videoTranscript || '';
+          llm
+            .captionImages(grp.images, capModel)
+            .then(async (caption) => {
+              if (!caption) {
+                log(`图片图注未生成(msg_id=${msgIdStr})，请检查模型配额或配置 mediaArchive.captionModel`);
+                return;
+              }
+              const baseTextForCaption = vidTr
+                ? `${origText || '[视频]'} [视频字幕：${vidTr}]`
+                : origText;
+              const enriched = baseTextForCaption ? `${baseTextForCaption} [图片：${caption}]` : `[图片：${caption}]`;
+              const upd = await updateChatMessageTextInDb({ scope: msgScope, messageId: msgIdStr, text: enriched });
+              if (upd?.ok) log(`已自动补写图片图注(msg_id=${msgIdStr}): ${caption}`);
+              else log(`补写图片图注落盘失败(msg_id=${msgIdStr}):`, upd?.error || upd);
+            })
+            .catch((err) => log(`自动补写图片图注异常(msg_id=${msgIdStr}):`, err?.message || err));
+        }
       }
     } catch (err) {
       log(`处理消息失败 (${chatKey}):`, err?.message || err);
@@ -3176,10 +3264,11 @@ if (safetyGuard.config.enabled) {
     `风控护栏已启用: 单会话 ${fmtLimit(sc.maxSendPerMinute, '分')} ${fmtLimit(sc.maxSendPerHour, '时')} | 全局 ${fmtLimit(sc.globalMaxSendPerMinute, '分')} ${fmtLimit(sc.globalMaxSendPerHour, '时')} | 发包间距 ${gapDesc} | 唤醒限流 ${sc.wakeLimit?.enabled ? '开' : '关'} | 单条上限 ${sc.maxMessageChars}字`
   );
 }
-if (config.reply?.typingDelay !== false) {
+{
   const r = config.reply || {};
+  const ik = r.intake || {};
   log(
-    `回复节奏已启用: 首句随机 ${Number(r.firstReplyMinMs ?? 1500)}~${Number(r.firstReplyMaxMs ?? 3500)}ms | 后续气泡 ${Number(r.burstBaseMs ?? 1500)}ms+字数×${Number(r.burstPerCharMs ?? 400)}ms(+0~${Number(r.burstJitterMs ?? 600)}ms, 封顶${Number(r.burstMaxMs ?? 12000)}ms) | 插话打断 ${r.interruptibleTyping === true ? '开' : '关'} | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
+    `收件防抖与回复节奏: 合批 ${ik.enabled !== false ? `开(静默${Number(ik.debounceMs ?? 3000)}ms | 私聊封顶${Number(ik.privateMaxWaitMs ?? 0) > 0 ? `${ik.privateMaxWaitMs}ms` : '不限'} | 群聊封顶${Number(ik.groupMaxWaitMs ?? 8000)}ms | 单批上限${Number(ik.maxBatchMessages ?? 50)}条/${Number(ik.maxBatchImages ?? 4)}图 | 图片超时${Number(ik.imageTimeoutMs ?? 6000)}ms+3级原图补救)` : '关'} | 首条气泡 0ms 立发 | 拆分气泡间距 ${Number(r.burstGapMs ?? 300)}ms | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
   );
 }
 log(

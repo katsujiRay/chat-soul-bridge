@@ -1132,9 +1132,10 @@ function createAgyCliClient({
       const tempImgPaths = writeTempImages(normImgs);
       const extraTempPaths = [];
       const gifHintText = gifNotes.length > 0 ? `\n【动图分镜说明】\n${gifNotes.join('\n')}` : '';
+      const numberedImgPaths = tempImgPaths.map((p, idx) => `[图${idx + 1}]: ${p}`).join('\n');
       const imgHint =
         tempImgPaths.length > 0
-          ? `\n（对方发来了 ${tempImgPaths.length} 张图片，本地路径：${tempImgPaths.join(' , ')}，如需看图可用 read_file 查看后再回复）${gifHintText}`
+          ? `\n（本批附带 ${tempImgPaths.length} 张图片，与正文中的编号一一对应：\n${numberedImgPaths}\n如需看图请用 read_file 查看对应路径后再回复）${gifHintText}`
           : '';
 
       const activeTools = toolContext?.disableTools
