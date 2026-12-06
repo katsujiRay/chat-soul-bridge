@@ -100,9 +100,16 @@ export const DEFAULT_CONFIG = {
   },
   reply: {
     maxBurstParts: 4,
-    burstGapMs: 300,
     maxImageBytes: 5242880,
+    typingDelay: true,
     autoQuoteOnGroupJump: true,
+    burstBaseMs: 1500,
+    burstPerCharMs: 400,
+    burstMaxMs: 12000,
+    burstJitterMs: 600,
+    longGapProbability: 0,
+    longGapMinMs: 3000,
+    longGapMaxMs: 5500,
     intake: {
       enabled: true,
       debounceMs: 3000,

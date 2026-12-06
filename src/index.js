@@ -893,13 +893,28 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
   const chatKey =
     event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
   const botName = getPersona().name;
-  const burstGapMs = Math.max(0, Number(config.reply?.burstGapMs ?? 300));
+  const useTypingDelay = config.reply?.typingDelay !== false;
+  const burstBase = Math.max(0, Number(config.reply?.burstBaseMs ?? 1500));
+  const burstPerChar = Math.max(0, Number(config.reply?.burstPerCharMs ?? 400));
+  const burstMax = Math.max(burstBase, Number(config.reply?.burstMaxMs ?? 12000));
+  const burstJitter = Math.max(0, Number(config.reply?.burstJitterMs ?? 600));
+  const longGapProb = Math.max(0, Math.min(0.6, Number(config.reply?.longGapProbability ?? 0)));
+  const longGapMin = Math.max(1000, Number(config.reply?.longGapMinMs ?? 3000));
+  const longGapMax = Math.max(longGapMin, Number(config.reply?.longGapMaxMs ?? 5500));
   let lastMsgId = '';
 
   for (let i = 0; i < parts.length; i++) {
-    // 首条气泡 0ms 立即发出；拆成多条气泡时仅留极短固定防乱序间隔（burstGapMs=0 则完全无停顿）
-    if (i > 0 && burstGapMs > 0) {
-      await sleep(burstGapMs);
+    // 首条气泡 0ms 立即发出（收件防抖已自然缓冲，不叠首句等待）；后续拆分气泡按字数拟人打字停顿
+    if (i > 0 && useTypingDelay) {
+      const isLongGap = longGapProb > 0 && Math.random() < longGapProb;
+      const rawBurst =
+        burstBase + parts[i].length * burstPerChar + Math.floor(Math.random() * (burstJitter + 1));
+      const delay = isLongGap
+        ? longGapMin + Math.floor(Math.random() * Math.max(1, longGapMax - longGapMin))
+        : Math.min(burstMax, rawBurst);
+      if (delay > 0) {
+        await sleep(delay);
+      }
     }
 
     const payloadMsg = buildOneBotMessageWithFaces(parts[i], {
@@ -962,8 +977,8 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
     if (resolvedFile) {
       const read = readMemeBase64(memeDir, resolvedFile);
       if (read.ok) {
-        if (parts.length > 0 && burstGapMs > 0) {
-          await sleep(burstGapMs);
+        if (parts.length > 0 && useTypingDelay) {
+          await sleep(650);
         }
         const imgSegs = [{ type: 'image', data: { file: read.base64 } }];
         try {
@@ -3267,8 +3282,12 @@ if (safetyGuard.config.enabled) {
 {
   const r = config.reply || {};
   const ik = r.intake || {};
+  const burstDesc =
+    r.typingDelay !== false
+      ? `后续气泡 ${Number(r.burstBaseMs ?? 1500)}ms+字数×${Number(r.burstPerCharMs ?? 400)}ms(+0~${Number(r.burstJitterMs ?? 600)}ms, 封顶${Number(r.burstMaxMs ?? 12000)}ms)`
+      : '后续气泡无停顿';
   log(
-    `收件防抖与回复节奏: 合批 ${ik.enabled !== false ? `开(静默${Number(ik.debounceMs ?? 3000)}ms | 私聊封顶${Number(ik.privateMaxWaitMs ?? 0) > 0 ? `${ik.privateMaxWaitMs}ms` : '不限'} | 群聊封顶${Number(ik.groupMaxWaitMs ?? 8000)}ms | 单批上限${Number(ik.maxBatchMessages ?? 50)}条/${Number(ik.maxBatchImages ?? 4)}图 | 图片超时${Number(ik.imageTimeoutMs ?? 6000)}ms+3级原图补救)` : '关'} | 首条气泡 0ms 立发 | 拆分气泡间距 ${Number(r.burstGapMs ?? 300)}ms | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
+    `收件防抖与回复节奏: 合批 ${ik.enabled !== false ? `开(静默${Number(ik.debounceMs ?? 3000)}ms | 私聊封顶${Number(ik.privateMaxWaitMs ?? 0) > 0 ? `${ik.privateMaxWaitMs}ms` : '不限'} | 群聊封顶${Number(ik.groupMaxWaitMs ?? 8000)}ms | 单批上限${Number(ik.maxBatchMessages ?? 50)}条/${Number(ik.maxBatchImages ?? 4)}图 | 图片超时${Number(ik.imageTimeoutMs ?? 6000)}ms+3级原图补救)` : '关'} | 首条气泡 0ms 立发 | ${burstDesc} | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
   );
 }
 log(

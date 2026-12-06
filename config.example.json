@@ -144,11 +144,18 @@
   },
 
   "reply": {
-    "_comment": "【9. 收件防抖合批与回复节奏】maxBurstParts=长回复按换行拆分的最大聊天消息气泡条数(默认4,范围1~8); burstGapMs=多条气泡连发时的防乱序极短间隔毫秒(首条0ms立发,默认300,设为0则完全无停顿); maxImageBytes=单张收图下载大小上限字节数(默认5MB=5242880); autoQuoteOnGroupJump=群聊思考期间若有新消息插队自动给首条气泡带引用回复(默认true); intake=收件防抖合批状态机与图片3级补救解析管理(每收一条重置debounceMs,私聊privateMaxWaitMs=0不中途截断连发,群聊groupMaxWaitMs=8000防刷屏饿死)",
+    "_comment": "【9. 收件防抖合批与回复节奏】maxBurstParts=长回复按换行拆分的最大聊天消息气泡条数(默认4,范围1~8); maxImageBytes=单张收图下载大小上限字节数(默认5MB=5242880); typingDelay=开启后续拆分气泡按字数拟人打字停顿(首条气泡0ms立发,不再叠首句延迟); autoQuoteOnGroupJump=群聊思考期间若有新消息插队自动给首条气泡带引用回复(默认true); burstBaseMs+字数*burstPerCharMs(+0~burstJitterMs,封顶burstMaxMs)=后续每条气泡按字数停顿; longGapProbability=可选额外随机长停顿概率(默认0关闭); intake=收件防抖合批状态机与图片3级补救解析管理(每收一条重置debounceMs,私聊privateMaxWaitMs=0不中途截断连发,群聊groupMaxWaitMs=8000防刷屏饿死)",
     "maxBurstParts": 4,
-    "burstGapMs": 300,
     "maxImageBytes": 5242880,
+    "typingDelay": true,
     "autoQuoteOnGroupJump": true,
+    "burstBaseMs": 1500,
+    "burstPerCharMs": 400,
+    "burstMaxMs": 12000,
+    "burstJitterMs": 600,
+    "longGapProbability": 0,
+    "longGapMinMs": 3000,
+    "longGapMaxMs": 5500,
     "intake": {
       "enabled": true,
       "debounceMs": 3000,
