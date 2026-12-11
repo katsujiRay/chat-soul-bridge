@@ -2838,7 +2838,7 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
 
       const batchSummaryGuide =
         compiled.items.length > 1
-          ? '\n（以上为本轮一次性收齐的消息合集，已按时间排序；请通盘看完所有内容后，用 1~2 句自然凝练的整体总结性口语统一回应，抓核心接话，绝不要按条逐一拆开回复）'
+          ? '\n（以上为本轮一次性收齐的消息合集，已按时间排序；请通盘看完后按自己的风格自然统一回应，不要按条逐一拆开回复）'
           : '';
       let promptText = `${contextPrefix}\n${currentLine}${batchSummaryGuide}`;
       if (compiled.videoNotes?.length > 0) {
