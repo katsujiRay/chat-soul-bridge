@@ -2830,13 +2830,17 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       const currentLine =
         compiled.items.length > 1
           ? event.message_type === 'group'
-            ? `[当前合批消息 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})]\n${text || fallbackRecordText}`
-            : `[当前合批消息 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}]\n${text || fallbackRecordText}`
+            ? `[本轮消息合集 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})]\n${text || fallbackRecordText}`
+            : `[本轮消息合集 共${compiled.items.length}条 msg_id=${event.message_id || ''}][${speaker.label}]\n${text || fallbackRecordText}`
           : event.message_type === 'group'
             ? `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}(${event.user_id})] ${text || fallbackRecordText}`
             : `[当前消息 msg_id=${event.message_id || ''}][${speaker.label}] ${text || fallbackRecordText}`;
 
-      let promptText = `${contextPrefix}\n${currentLine}`;
+      const batchSummaryGuide =
+        compiled.items.length > 1
+          ? '\n（以上为本轮一次性收齐的消息合集，已按时间排序；请通盘看完所有内容后，用 1~2 句自然凝练的整体总结性口语统一回应，抓核心接话，绝不要按条逐一拆开回复）'
+          : '';
+      let promptText = `${contextPrefix}\n${currentLine}${batchSummaryGuide}`;
       if (compiled.videoNotes?.length > 0) {
         promptText += `\n${compiled.videoNotes.join('\n')}`;
       }
@@ -3317,7 +3321,7 @@ if (safetyGuard.config.enabled) {
       ? `后续气泡 ${Number(r.burstBaseMs ?? 1500)}ms+字数×${Number(r.burstPerCharMs ?? 400)}ms(+0~${Number(r.burstJitterMs ?? 600)}ms, 封顶${Number(r.burstMaxMs ?? 12000)}ms)`
       : '后续气泡无停顿';
   log(
-    `收件防抖与回复节奏: 合批 ${ik.enabled !== false ? `开(静默${Number(ik.debounceMs ?? 3000)}ms | 私聊封顶${Number(ik.privateMaxWaitMs ?? 0) > 0 ? `${ik.privateMaxWaitMs}ms` : '不限'} | 群聊封顶${Number(ik.groupMaxWaitMs ?? 8000)}ms | 单批上限${Number(ik.maxBatchMessages ?? 50)}条/${Number(ik.maxBatchImages ?? 4)}图 | 图片超时${Number(ik.imageTimeoutMs ?? 6000)}ms+3级原图补救)` : '关'} | 首条气泡 0ms 立发 | ${burstDesc} | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
+    `收件防抖与回复节奏: 合批 ${ik.enabled !== false ? `开(静默${Number(ik.debounceMs ?? 3000)}ms | 回后延时 私聊${Number(ik.privatePostReplyDelayMs ?? 4000)}ms/群聊${Number(ik.groupPostReplyDelayMs ?? 10000)}ms | 私聊封顶${Number(ik.privateMaxWaitMs ?? 0) > 0 ? `${ik.privateMaxWaitMs}ms` : '不限'} | 群聊封顶${Number(ik.groupMaxWaitMs ?? 10000)}ms | 单批上限${Number(ik.maxBatchMessages ?? 50)}条/${Number(ik.maxBatchImages ?? 4)}图 | 图片超时${Number(ik.imageTimeoutMs ?? 6000)}ms+3级原图补救)` : '关'} | 首条气泡 0ms 立发 | ${burstDesc} | 最多拆分 ${Number(r.maxBurstParts ?? 4)} 条`
   );
 }
 log(

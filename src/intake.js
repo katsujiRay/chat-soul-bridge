@@ -30,6 +30,7 @@ export const INTAKE_STATE = {
   IDLE: 'IDLE',
   COLLECTING: 'COLLECTING',
   PROCESSING: 'PROCESSING',
+  COOLDOWN: 'COOLDOWN',
 };
 
 function withTimeout(promise, ms) {
@@ -564,7 +565,12 @@ export function compileIntakeBatch(sortedItems, { maxBatchImages = 4, identifyIm
 }
 
 /**
- * 每会话 3 态收件防抖合批状态管理器（IDLE / COLLECTING / PROCESSING）
+ * 每会话 4 态收件合批状态管理器（IDLE / COLLECTING / PROCESSING / COOLDOWN）
+ *
+ * 完整周期：
+ *   IDLE -> COLLECTING（攒消息合集）-> PROCESSING（一次总结性整体回复）
+ *        -> COOLDOWN（回复完后再次开启延时窗口，继续把期间新消息攒成合集）
+ *        -> 有触发消息则汇总进入下一轮总结回复，无消息/无触发则安静回到 IDLE。
  */
 export function createChatIntakeManager({
   mediaManager,
@@ -582,7 +588,9 @@ export function createChatIntakeManager({
       enabled: raw.enabled !== false,
       debounceMs: Math.max(0, Number(raw.debounceMs ?? 3000)),
       privateMaxWaitMs: Math.max(0, Number(raw.privateMaxWaitMs ?? 0)),
-      groupMaxWaitMs: Math.max(0, Number(raw.groupMaxWaitMs ?? 8000)),
+      groupMaxWaitMs: Math.max(0, Number(raw.groupMaxWaitMs ?? 10000)),
+      privatePostReplyDelayMs: Math.max(0, Number(raw.privatePostReplyDelayMs ?? 4000)),
+      groupPostReplyDelayMs: Math.max(0, Number(raw.groupPostReplyDelayMs ?? 10000)),
       maxBatchMessages: Math.max(1, Math.min(200, Number(raw.maxBatchMessages ?? 50))),
       maxBatchImages: Math.max(1, Math.min(12, Number(raw.maxBatchImages ?? 4))),
       imageTimeoutMs: Math.max(1000, Number(raw.imageTimeoutMs ?? 6000)),
@@ -599,6 +607,7 @@ export function createChatIntakeManager({
         buffer: [],
         idleTimer: null,
         maxWaitTimer: null,
+        cooldownTimer: null,
         triggerUserId: '',
         isGroup: false,
       };
@@ -616,11 +625,16 @@ export function createChatIntakeManager({
       clearTimeout(st.maxWaitTimer);
       st.maxWaitTimer = null;
     }
+    if (st.cooldownTimer) {
+      clearTimeout(st.cooldownTimer);
+      st.cooldownTimer = null;
+    }
   }
 
-  function armIdleTimer(chatKey, st, cfg) {
+  function armIdleTimer(chatKey, st, cfg, customDelayMs = null) {
     if (st.idleTimer) clearTimeout(st.idleTimer);
-    if (cfg.debounceMs <= 0) {
+    const waitMs = customDelayMs != null ? Math.max(0, Number(customDelayMs)) : cfg.debounceMs;
+    if (waitMs <= 0) {
       st.idleTimer = null;
       void flush(chatKey);
       return;
@@ -628,7 +642,7 @@ export function createChatIntakeManager({
     st.idleTimer = setTimeout(() => {
       st.idleTimer = null;
       void flush(chatKey);
-    }, cfg.debounceMs);
+    }, waitMs);
   }
 
   function armMaxWaitTimer(chatKey, st, cfg) {
@@ -642,6 +656,66 @@ export function createChatIntakeManager({
     }
   }
 
+  function enterPostReplyCooldown(chatKey, st, cfg, wasGroup) {
+    const postDelay = wasGroup ? cfg.groupPostReplyDelayMs : cfg.privatePostReplyDelayMs;
+    if (!cfg.enabled || postDelay <= 0) {
+      if (st.buffer.length > 0 && st.buffer.some((it) => it.isTrigger)) {
+        st.status = INTAKE_STATE.COLLECTING;
+        const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
+        st.triggerUserId = String(firstTrigger?.userId || '');
+        st.isGroup = Boolean(firstTrigger?.isGroup);
+        if (st.buffer.length >= cfg.maxBatchMessages) {
+          void flush(chatKey);
+        } else {
+          armIdleTimer(chatKey, st, cfg);
+          armMaxWaitTimer(chatKey, st, cfg);
+        }
+      } else {
+        st.buffer = [];
+        st.status = INTAKE_STATE.IDLE;
+        sessions.delete(chatKey);
+      }
+      return;
+    }
+
+    // 回复完之后再次开启收件延时窗口（COOLDOWN）：期间到来的消息统一攒进合集，绝不提前抢跑逐条回复
+    st.status = INTAKE_STATE.COOLDOWN;
+    st.isGroup = Boolean(wasGroup);
+    if (st.buffer.length >= cfg.maxBatchMessages && st.buffer.some((it) => it.isTrigger)) {
+      void flush(chatKey);
+      return;
+    }
+    st.cooldownTimer = setTimeout(() => {
+      st.cooldownTimer = null;
+      if (st.status !== INTAKE_STATE.COOLDOWN) return;
+      const latestCfg = readIntakeCfg();
+      const hasTrigger = st.buffer.some((it) => it.isTrigger);
+      if (st.buffer.length === 0 || !hasTrigger) {
+        st.buffer = [];
+        st.status = INTAKE_STATE.IDLE;
+        sessions.delete(chatKey);
+        return;
+      }
+      const lastItem = st.buffer[st.buffer.length - 1];
+      const sinceLast = Date.now() - Number(lastItem?.receivedAt || 0);
+      if (
+        st.buffer.length >= latestCfg.maxBatchMessages ||
+        latestCfg.debounceMs <= 0 ||
+        sinceLast >= latestCfg.debounceMs
+      ) {
+        void flush(chatKey);
+        return;
+      }
+      // 延时窗口刚到期但对方 1~2 秒前还在打字 -> 补齐剩余静默时间再一次性汇总提交，避免半路截断
+      st.status = INTAKE_STATE.COLLECTING;
+      const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
+      st.triggerUserId = String(firstTrigger?.userId || '');
+      st.isGroup = Boolean(firstTrigger?.isGroup);
+      armIdleTimer(chatKey, st, latestCfg, latestCfg.debounceMs - sinceLast);
+      armMaxWaitTimer(chatKey, st, latestCfg);
+    }, postDelay);
+  }
+
   async function flush(chatKey) {
     const st = sessions.get(chatKey);
     if (!st || st.status === INTAKE_STATE.PROCESSING) return;
@@ -651,13 +725,22 @@ export function createChatIntakeManager({
       sessions.delete(chatKey);
       return;
     }
+    // 守卫：合集里必须至少包含 1 条真正触发唤醒的消息，纯群聊水话直接静默丢弃不浪费额度
+    if (!st.buffer.some((it) => it.isTrigger)) {
+      st.buffer = [];
+      st.status = INTAKE_STATE.IDLE;
+      sessions.delete(chatKey);
+      return;
+    }
 
     const cfg = readIntakeCfg();
-    // 原子切走本批数组：收口等图和模型思考期间新来的消息全部落进全新的 st.buffer
+    const wasGroup = Boolean(st.isGroup || st.buffer[0]?.isGroup);
+    // 原子切走本批数组：收口等图和模型思考/回复期间新来的消息全部落进全新的 st.buffer
     const batch = st.buffer;
     st.buffer = [];
     st.status = INTAKE_STATE.PROCESSING;
 
+    let didInvokeFlush = false;
     try {
       if (mediaManager) {
         await mediaManager.awaitBatch(batch, {
@@ -678,24 +761,21 @@ export function createChatIntakeManager({
         );
       }
       if (typeof onFlush === 'function') {
+        didInvokeFlush = true;
         await onFlush(chatKey, compiled);
       }
     } catch (err) {
       log(`[intake] 合批处理异常 (${chatKey}):`, err?.message || err);
     } finally {
       const latestCfg = readIntakeCfg();
-      if (st.buffer.length > 0) {
+      if (didInvokeFlush) {
+        enterPostReplyCooldown(chatKey, st, latestCfg, wasGroup);
+      } else if (st.buffer.length > 0 && st.buffer.some((it) => it.isTrigger)) {
         st.status = INTAKE_STATE.COLLECTING;
-        const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
-        st.triggerUserId = String(firstTrigger?.userId || '');
-        st.isGroup = Boolean(firstTrigger?.isGroup);
-        if (st.buffer.length >= latestCfg.maxBatchMessages) {
-          void flush(chatKey);
-        } else {
-          armIdleTimer(chatKey, st, latestCfg);
-          armMaxWaitTimer(chatKey, st, latestCfg);
-        }
+        armIdleTimer(chatKey, st, latestCfg);
+        armMaxWaitTimer(chatKey, st, latestCfg);
       } else {
+        st.buffer = [];
         st.status = INTAKE_STATE.IDLE;
         sessions.delete(chatKey);
       }
@@ -714,7 +794,16 @@ export function createChatIntakeManager({
     st.buffer.push(item);
 
     if (st.status === INTAKE_STATE.PROCESSING) {
-      // 上一批还在收口或思考，静默攒进下一批数组
+      // 上一批还在收口或思考/回复中，静默攒进下一批合集数组
+      return { queued: true, status: st.status, bufferedCount: st.buffer.length, seq: item.seq };
+    }
+
+    if (st.status === INTAKE_STATE.COOLDOWN) {
+      // 回复后延时窗口内：持续把新消息收入合集数组，只有触及单批安全上限且有触发时才提前提交
+      if (st.buffer.length >= cfg.maxBatchMessages && st.buffer.some((it) => it.isTrigger)) {
+        void flush(chatKey);
+        return { queued: true, status: INTAKE_STATE.PROCESSING, bufferedCount: 0, seq: item.seq };
+      }
       return { queued: true, status: st.status, bufferedCount: st.buffer.length, seq: item.seq };
     }
 
@@ -757,7 +846,12 @@ export function createChatIntakeManager({
 
   function hasActiveCollecting(chatKey) {
     const st = sessions.get(chatKey);
-    return Boolean(st && st.status === INTAKE_STATE.COLLECTING);
+    return Boolean(
+      st &&
+        (st.status === INTAKE_STATE.COLLECTING ||
+          st.status === INTAKE_STATE.COOLDOWN ||
+          st.status === INTAKE_STATE.PROCESSING)
+    );
   }
 
   function getStatus(chatKey) {
