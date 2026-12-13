@@ -638,10 +638,10 @@ export function buildCrossChatBridgeBlock({
              AND scope = 'group'
              AND group_id IN (${tNums.map(() => '?').join(',')})
              AND ts >= ? AND ts <= ?
-           ORDER BY ts DESC, id DESC
+           ORDER BY id DESC
            LIMIT 18`
         )
-        .all(...tNums, sinceTs, nowSec - 2)
+        .all(...tNums, sinceTs, nowSec + 120)
         .reverse();
       if (rows.length === 0) return '';
 
@@ -685,10 +685,10 @@ export function buildCrossChatBridgeBlock({
            AND scope = 'private'
            AND (who = ? OR is_self = 1)
            AND ts >= ? AND ts <= ?
-         ORDER BY ts DESC, id DESC
+         ORDER BY id DESC
          LIMIT 3`
       )
-      .all(ownerNum, privSince, nowSec - 2)
+      .all(ownerNum, privSince, nowSec + 120)
       .reverse();
     if (rows.length === 0) return '';
     const lines = rows.map((r) => {

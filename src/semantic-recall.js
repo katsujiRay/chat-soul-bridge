@@ -456,6 +456,7 @@ export async function searchSemanticVectors({
   ownerId = 0,
   trustedGroups = [],
   privateMemoryGroups = [],
+  hasCue = false,
   maxHits = 2,
   maxChars = 70,
   minAgeMinutes = 90,
@@ -488,15 +489,23 @@ export async function searchSemanticVectors({
   const includeDiary = autoRecallConfig?.includeDiary !== false && (isOwnerPrivate || isTrustedGroup);
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const todayDate = new Date();
+  const todayStr = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
   const sameChatCutoffTs = nowSec - Math.max(15, Number(minAgeMinutes) || 90) * 60;
-  const crossChatCutoffTs = nowSec - 5;
+  const crossChatCutoffTs = nowSec + 120;
 
   const scored = [];
   for (const r of rows) {
     let allowed = false;
     let isCross = false;
 
-    if (r.source === 'diary' || r.source === 'timeline') {
+    if (r.source === 'timeline') {
+      // 历史旧日期的时间线绝不再冒充“[今日大事]”乱入当天
+      if (includeDiary && String(r.day || '') === todayStr) {
+        allowed = true;
+        isCross = true;
+      }
+    } else if (r.source === 'diary') {
       if (includeDiary) {
         allowed = true;
         isCross = true;
@@ -527,13 +536,26 @@ export async function searchSemanticVectors({
 
     if (!allowed) continue;
 
-    const sim = dotProduct(qVec, r.f32);
-    if (sim < cfg.minScore) continue;
+    const ageHours = Math.max(0, (nowSec - Number(r.ts || 0)) / 3600);
+    // 分级时效门槛：无明确怀旧线索时，超过 3 天的陈年旧账需极高语义相似度(>=0.70)才放行，彻底防 12-02/12-03 乱入当天
+    const effectiveMinScore =
+      ageHours <= 24
+        ? cfg.minScore
+        : ageHours <= 72
+          ? Math.max(cfg.minScore, 0.6)
+          : hasCue
+            ? Math.max(cfg.minScore + 0.05, 0.61)
+            : Math.max(cfg.minScore + 0.14, 0.7);
 
-    // 主人本人发言、日记、今日时间线与跨聊新事实给温和加权
+    const sim = dotProduct(qVec, r.f32);
+    if (sim < effectiveMinScore) continue;
+
+    // 近期优先加权 + 主人本人发言/今日时间线温和加权
     const isOwnerMsg = ownerNum > 0 && r.who === ownerNum && !r.is_self;
+    const recencyBonus = ageHours <= 24 ? 0.04 : ageHours <= 72 ? 0.01 : -0.03;
     const bonus =
-      (r.source === 'diary' ? 0.03 : 0) +
+      recencyBonus +
+      (r.source === 'diary' ? 0.01 : 0) +
       (r.source === 'timeline' ? 0.04 : 0) +
       (isOwnerMsg ? 0.03 : 0) +
       (isCross ? 0.01 : 0);
@@ -559,6 +581,7 @@ export async function searchSemanticVectors({
       sim,
       rankScore: sim + bonus,
       ts: Number(r.ts || 0),
+      msgId: r.source === 'msg' ? Number(r.ref_id || 0) : 0,
       line: prefix,
       dedupKey: r.text.slice(0, 24),
     });

@@ -308,7 +308,7 @@ function buildScopeSpecs({ isOwnerPrivate, isTrustedGroup, isPrivateMemoryGroup,
 /**
  * 毫秒级自动联想召回：直读 state/memory.db（msg + diary_chunk），严格遵循 memoryPrivacy 三级隔离
  */
-export function buildAutoRecallBlock({
+function buildAutoRecallStructured({
   rawText = '',
   fallbackContextText = '',
   chatKey = '',
@@ -320,8 +320,9 @@ export function buildAutoRecallBlock({
   extraStopwords = [],
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
 } = {}) {
-  if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return '';
-  if (!fs.existsSync(memoryDbPath)) return '';
+  const emptyRes = { block: '', items: [] };
+  if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return emptyRes;
+  if (!fs.existsSync(memoryDbPath)) return emptyRes;
 
   const key = String(chatKey || '');
   const isGroup = key.startsWith('group:');
@@ -350,7 +351,7 @@ export function buildAutoRecallBlock({
     contextCrossOnlyTerms = fb.terms.filter((t) => !terms.includes(t)).slice(0, 2);
   }
 
-  if (!dailyIntent && terms.length === 0 && contextCrossOnlyTerms.length === 0) return '';
+  if (!dailyIntent && terms.length === 0 && contextCrossOnlyTerms.length === 0) return emptyRes;
 
   const maxHits = Math.max(1, Math.min(4, Number(autoRecallConfig?.maxHits ?? 2)));
   const maxChars = Math.max(40, Math.min(120, Number(autoRecallConfig?.maxCharsPerHit ?? 70)));
@@ -358,7 +359,7 @@ export function buildAutoRecallBlock({
   const includeDiary = autoRecallConfig?.includeDiary !== false && (isOwnerPrivate || isTrustedGroup);
   const nowSec = Math.floor(Date.now() / 1000);
   const sameChatCutoffTs = nowSec - minAgeMin * 60;
-  const crossChatCutoffTs = nowSec - 5; // 跨聊不屏蔽近期消息，刚在亲密群说过的事切私聊立刻能命中
+  const crossChatCutoffTs = nowSec + 120; // 跨聊允许±2分钟时钟容差，刚在亲密群说过的事切私聊立刻能命中
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const { sameChat, crossChat } = buildScopeSpecs({
@@ -391,6 +392,7 @@ export function buildAutoRecallBlock({
         score,
         isCross: Boolean(isCross),
         ts: Number(r.ts || 0),
+        msgId: Number(r.id || 0),
         line: `- [${formatMonthDayTime(r.ts)} ${sourceTag}] ${who}: ${extractCenteredSnippet(cleanBody, snippetTerms, maxChars)}`,
         dedupKey: cleanBody.slice(0, 24),
       });
@@ -415,7 +417,7 @@ export function buildAutoRecallBlock({
             ${ownerClause}
             AND (${scopeSpec.clauses.join(' OR ')})
             AND ${intentLike.sql}
-          ORDER BY m.ts DESC, m.id DESC
+          ORDER BY m.id DESC
           LIMIT 16
         `;
         const rows = db.prepare(sql).all(win.minTs || 0, maxTs, ...ownerParams, ...scopeSpec.params, ...intentLike.params);
@@ -451,7 +453,7 @@ export function buildAutoRecallBlock({
             AND m.ts <= ?
             AND m.who = ? AND m.is_self = 0
             AND (${crossChat.clauses.join(' OR ')})
-          ORDER BY m.ts DESC, m.id DESC
+          ORDER BY m.id DESC
           LIMIT 6
         `;
         const rows = db.prepare(sql).all(win.minTs || nowSec - 6 * 3600, crossChatCutoffTs, ownerNum, ...crossChat.params);
@@ -462,10 +464,11 @@ export function buildAutoRecallBlock({
       }
     }
 
-    // B. 常规实词关键词召回（同会话卡 minAgeMinutes；跨会话放开近期消息！）
+    // B. 常规实词关键词召回（同会话卡 minAgeMinutes；跨会话放开近期消息；无怀旧线索时限定近 3 天，防止 10 天前的无关旧消息串台）
     if (terms.length > 0) {
       const msgLike = buildLikeClauses('m.text', terms);
       if (msgLike) {
+        const minKeywordTs = hasCue ? 0 : nowSec - 72 * 3600;
         const runKeywordQuery = (scopeSpec, isCross) => {
           if (scopeSpec.clauses.length === 0) return;
           const cutoff = isCross ? crossChatCutoffTs : sameChatCutoffTs;
@@ -473,13 +476,14 @@ export function buildAutoRecallBlock({
             SELECT m.id, m.scope, m.group_id, m.who, m.who_name, m.is_self, m.text, m.ts
             FROM msg m
             WHERE m.kind = 'message'
+              AND m.ts >= ?
               AND m.ts <= ?
               AND (${scopeSpec.clauses.join(' OR ')})
               AND ${msgLike.sql}
-            ORDER BY m.ts DESC, m.id DESC
+            ORDER BY m.id DESC
             LIMIT 12
           `;
-          const rows = db.prepare(sql).all(cutoff, ...scopeSpec.params, ...msgLike.params);
+          const rows = db.prepare(sql).all(minKeywordTs, cutoff, ...scopeSpec.params, ...msgLike.params);
           for (const r of rows) {
             const cleanBody = String(r.text || '').replace(/\s+/g, ' ').trim();
             if (cleanBody.length < 6) continue;
@@ -487,7 +491,14 @@ export function buildAutoRecallBlock({
             if (matchCount === 0) continue;
             if (!hasCue && terms.length >= 2 && matchCount < 2 && cleanBody.length < 15) continue;
             const isOwnerMsg = ownerNum > 0 && Number(r.who) === ownerNum && !r.is_self;
-            const score = matchCount * 10 + (isOwnerMsg ? 6 : 0) + (isCross ? 4 : 0) + (cleanBody.length >= 16 ? 2 : 0);
+            const ageHours = Math.max(0, (nowSec - Number(r.ts || 0)) / 3600);
+            const recencyBonus = ageHours <= 24 ? 8 : ageHours <= 72 ? 3 : -4;
+            const score =
+              matchCount * 10 +
+              recencyBonus +
+              (isOwnerMsg ? 6 : 0) +
+              (isCross ? 4 : 0) +
+              (cleanBody.length >= 16 ? 2 : 0);
             pushRowHit(r, { score, snippetTerms: terms, isCross });
           }
         };
@@ -508,7 +519,7 @@ export function buildAutoRecallBlock({
             AND m.ts <= ?
             AND (${crossChat.clauses.join(' OR ')})
             AND ${ctxLike.sql}
-          ORDER BY m.ts DESC, m.id DESC
+          ORDER BY m.id DESC
           LIMIT 8
         `;
         const rows = db.prepare(sql).all(nowSec - 24 * 3600, crossChatCutoffTs, ...crossChat.params, ...ctxLike.params);
@@ -522,29 +533,38 @@ export function buildAutoRecallBlock({
       }
     }
 
-    // D. 历史日记召回（仅主人私聊与亲密小群，且有明确实词时）
+    // D. 历史日记召回（仅主人私聊与亲密小群；无怀旧线索时只查近 3 天日记，防止陈年日记乱入当天）
     if (includeDiary && terms.length > 0) {
       const diaryLike = buildLikeClauses('d.text', terms);
       if (diaryLike) {
         try {
+          const minDiaryDay = hasCue
+            ? '1970-01-01'
+            : new Date(Date.now() - 3 * 86400 * 1000).toISOString().slice(0, 10);
           const diarySql = `
             SELECT d.id, d.day, d.text
             FROM diary_chunk d
-            WHERE d.day <= ?
+            WHERE d.day >= ?
+              AND d.day <= ?
               AND ${diaryLike.sql}
             ORDER BY d.day DESC, d.id DESC
             LIMIT 6
           `;
-          const drows = db.prepare(diarySql).all(todayStr, ...diaryLike.params);
+          const drows = db.prepare(diarySql).all(minDiaryDay, todayStr, ...diaryLike.params);
           for (const d of drows) {
             const cleanBody = String(d.text || '').replace(/\s+/g, ' ').trim();
             if (cleanBody.length < 10) continue;
             const matchCount = terms.filter((t) => cleanBody.toLowerCase().includes(t.toLowerCase())).length;
             if (matchCount === 0) continue;
+            if (!hasCue && terms.length >= 2 && matchCount < 2) continue;
+            const dTs = new Date(`${d.day}T22:00:00`).getTime() / 1000 || 0;
+            const ageHours = Math.max(0, (nowSec - dTs) / 3600);
+            const recencyBonus = ageHours <= 36 ? 4 : ageHours <= 72 ? 1 : -4;
             hits.push({
-              score: matchCount * 12 + 3,
+              score: matchCount * 10 + recencyBonus + 2,
               isCross: false,
-              ts: new Date(`${d.day}T22:00:00`).getTime() / 1000 || 0,
+              ts: dTs,
+              msgId: 0,
               line: `- [${formatMonthDayTime(d.day)} 日记] ${extractCenteredSnippet(cleanBody, terms, maxChars)}`,
               dedupKey: cleanBody.slice(0, 24),
             });
@@ -553,29 +573,63 @@ export function buildAutoRecallBlock({
       }
     }
 
-    if (hits.length === 0) return '';
+    if (hits.length === 0) return emptyRes;
 
     const seen = new Set();
-    const picked = [];
+    const pickedItems = [];
     for (const h of hits.sort((a, b) => b.score - a.score || b.ts - a.ts)) {
       if (seen.has(h.dedupKey)) continue;
       seen.add(h.dedupKey);
-      picked.push(h.line);
-      if (picked.length >= maxHits) break;
+      pickedItems.push(h);
+      if (pickedItems.length >= maxHits) break;
     }
 
-    if (picked.length === 0) return '';
+    if (pickedItems.length === 0) return emptyRes;
+    // 严格按时间从早到晚重排（相近时间戳内优先按自增 msgId 升序，彻底杜绝机器与服务器时钟偏差导致的对话倒置）
+    pickedItems.sort(compareRecallChronological);
     const privacyNote = isPrivateMemoryGroup
       ? '（含私聊记忆仅供心里有数，严禁在群里外泄隐私）'
-      : '（跨聊与历史联想，注意对照时间先后，以较新进展为准）';
-    return `\n【脑海闪回${privacyNote}】\n${picked.join('\n')}`;
+      : '（跨聊与历史联想，已按时间从早到晚排列，以较新进展为准）';
+    return {
+      block: `\n【脑海闪回${privacyNote}】\n${pickedItems.map((it) => it.line).join('\n')}`,
+      items: pickedItems.map((it) => ({ ts: it.ts, msgId: it.msgId, line: it.line })),
+    };
   } catch {
-    return '';
+    return emptyRes;
   } finally {
     try {
       db?.close();
     } catch {}
   }
+}
+
+export function buildAutoRecallBlock(opts = {}) {
+  return buildAutoRecallStructured(opts).block;
+}
+
+function compareRecallChronological(a, b) {
+  const ta = Number(a?.ts || 0);
+  const tb = Number(b?.ts || 0);
+  const ida = Number(a?.msgId || 0);
+  const idb = Number(b?.msgId || 0);
+  // 同一记忆库消息在 120 秒窗口内优先信任数据库写入顺序 msgId，抗本机与聊天服务器时钟偏差
+  if (ida > 0 && idb > 0 && Math.abs(ta - tb) <= 120) {
+    return ida - idb;
+  }
+  return ta - tb || ida - idb;
+}
+
+function parseRecallLineTs(line) {
+  const m = String(line || '').match(/^- \[(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}))?/);
+  if (!m) return 0;
+  const now = new Date();
+  let year = now.getFullYear();
+  const mon = Number(m[1]);
+  const day = Number(m[2]);
+  const hh = m[3] ? Number(m[3]) : 22;
+  const mm = m[4] ? Number(m[4]) : 0;
+  if (mon > now.getMonth() + 2) year -= 1;
+  return Math.floor(new Date(year, mon - 1, day, hh, mm, 0).getTime() / 1000);
 }
 
 /**
@@ -594,18 +648,20 @@ export async function buildAutoRecallBlockAsync(opts = {}) {
   } = opts;
   if (!shouldRunAutoRecall(autoRecallConfig, sessionMode)) return '';
 
-  const kwBlock = buildAutoRecallBlock(opts);
+  const kwRes = buildAutoRecallStructured(opts);
+  const kwBlock = kwRes.block;
+  const kwItems = kwRes.items;
   const maxHits = Math.max(1, Math.min(4, Number(autoRecallConfig?.maxHits ?? 2)));
-  const kwLines = kwBlock ? kwBlock.split('\n').filter((l) => l.startsWith('- [')) : [];
 
   const semCfg = resolveSemanticConfig(autoRecallConfig);
-  if (!semCfg.enabled || kwLines.length >= maxHits) {
+  if (!semCfg.enabled || kwItems.length >= maxHits) {
     return kwBlock;
   }
 
-  const remain = maxHits - kwLines.length;
+  const remain = maxHits - kwItems.length;
   const maxChars = Math.max(40, Math.min(120, Number(autoRecallConfig?.maxCharsPerHit ?? 70)));
   const minAgeMinutes = Math.max(15, Number(autoRecallConfig?.minAgeMinutes ?? 90));
+  const hasCue = RECALL_CUE_RE.test(String(rawText || ''));
   const semHits = await searchSemanticVectors({
     queryText: rawText,
     chatKey,
@@ -613,6 +669,7 @@ export async function buildAutoRecallBlockAsync(opts = {}) {
     ownerId,
     trustedGroups,
     privateMemoryGroups,
+    hasCue,
     maxHits: remain + 2,
     maxChars,
     minAgeMinutes,
@@ -620,16 +677,27 @@ export async function buildAutoRecallBlockAsync(opts = {}) {
   });
   if (!semHits || semHits.length === 0) return kwBlock;
 
-  const existingBodySet = new Set(kwLines.map((l) => l.replace(/^- \[[^\]]+\]\s*/, '').slice(0, 20)));
-  const merged = [...kwLines];
+  const existingBodySet = new Set(kwItems.map((it) => it.line.replace(/^- \[[^\]]+\]\s*/, '').slice(0, 20)));
+  const mergedItems = kwItems.map((it, idx) => ({
+    ts: Number(it.ts || 0) || parseRecallLineTs(it.line),
+    msgId: Number(it.msgId || 0),
+    order: idx,
+    line: it.line,
+  }));
   for (const h of semHits) {
     const sig = h.line.replace(/^- \[[^\]]+\]\s*/, '').slice(0, 20);
     if (existingBodySet.has(sig)) continue;
     existingBodySet.add(sig);
-    merged.push(h.line);
-    if (merged.length >= maxHits) break;
+    mergedItems.push({
+      ts: Number(h.ts || 0) || parseRecallLineTs(h.line),
+      msgId: Number(h.msgId || 0),
+      order: mergedItems.length,
+      line: h.line,
+    });
+    if (mergedItems.length >= maxHits) break;
   }
-  if (merged.length === 0) return '';
+  if (mergedItems.length === 0) return '';
+  mergedItems.sort((a, b) => compareRecallChronological(a, b) || a.order - b.order);
 
   const key = String(chatKey || '');
   const isGroup = key.startsWith('group:');
@@ -639,8 +707,8 @@ export async function buildAutoRecallBlockAsync(opts = {}) {
   const isPrivateMemoryGroup = isGroup && !trustedSet.has(groupId) && privMemSet.has(groupId);
   const privacyNote = isPrivateMemoryGroup
     ? '（含私聊记忆仅供心里有数，严禁在群里外泄隐私）'
-    : '（跨聊与历史联想，注意对照时间先后，以较新进展为准）';
-  return `\n【脑海闪回${privacyNote}】\n${merged.join('\n')}`;
+    : '（跨聊与历史联想，已按时间从早到晚排列，以较新进展为准）';
+  return `\n【脑海闪回${privacyNote}】\n${mergedItems.map((it) => it.line).join('\n')}`;
 }
 
 /**
@@ -688,21 +756,22 @@ export function buildProactiveCrossChatCheckBlock({
         AND m.ts <= ?
         AND m.who = ? AND m.is_self = 0
         AND ${like.sql}
-      ORDER BY m.ts DESC, m.id DESC
+      ORDER BY m.id DESC
       LIMIT 4
     `;
-    const rows = db.prepare(sql).all(...tNums, sinceTs, nowSec - 5, ownerNum, ...like.params);
-    const lines = [];
+    const rows = db.prepare(sql).all(...tNums, sinceTs, nowSec + 120, ownerNum, ...like.params);
+    const picked = [];
     const seen = new Set();
     for (const r of rows) {
       const body = String(r.text || '').replace(/\s+/g, ' ').trim();
       if (body.length < 6 || seen.has(body.slice(0, 24))) continue;
       seen.add(body.slice(0, 24));
-      lines.push(`- [${formatMonthDayTime(r.ts)} 亲密群] ${String(r.who_name || '主人').slice(0, 10)}: ${extractCenteredSnippet(body, terms, maxChars)}`);
-      if (lines.length >= 2) break;
+      picked.push(`- [${formatMonthDayTime(r.ts)} 亲密群] ${String(r.who_name || '主人').slice(0, 10)}: ${extractCenteredSnippet(body, terms, maxChars)}`);
+      if (picked.length >= 2) break;
     }
-    if (lines.length === 0) return '';
-    return `\n【跨聊最新进展提醒（亲密群里在私聊之后已有新说明，切勿再追问已变更的旧约定）】\n${lines.join('\n')}`;
+    if (picked.length === 0) return '';
+    picked.reverse();
+    return `\n【跨聊最新进展提醒（亲密群里在私聊之后已有新说明，切勿再追问已变更的旧约定）】\n${picked.join('\n')}`;
   } catch {
     return '';
   } finally {

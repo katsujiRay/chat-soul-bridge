@@ -153,7 +153,7 @@ export function readRecentMemoryRows(
            FROM msg
            WHERE scope = 'group' AND group_id = ? AND kind = 'message' AND ts >= ? AND id > ?
              AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
-           ORDER BY ts DESC, id DESC
+           ORDER BY id DESC
            LIMIT ?`
         )
         .all(gid, minTs, minId, cap);
@@ -167,13 +167,13 @@ export function readRecentMemoryRows(
            FROM msg
            WHERE scope = 'private' AND (who = ? OR is_self = 1) AND kind = 'message' AND ts >= ? AND id > ?
              AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
-           ORDER BY ts DESC, id DESC
+           ORDER BY id DESC
            LIMIT ?`
         : `SELECT id, who, who_name, is_self, text, ts
            FROM msg
            WHERE scope = 'private' AND who = ? AND kind = 'message' AND ts >= ? AND id > ?
              AND text NOT IN ('[图片]', '[动画表情]', '[表情]')
-           ORDER BY ts DESC, id DESC
+           ORDER BY id DESC
            LIMIT ?`;
       rows = db.prepare(sql).all(uid, minTs, minId, cap);
     }
