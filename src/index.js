@@ -103,6 +103,8 @@ import {
   buildSummaryContext,
   ensureSummaryFile,
   getSummaryFilePath,
+  isGroupSummaryAllowed,
+  normalizeGroupIdList,
   noteMessageForSummary,
   warmupSummaries,
 } from './summary.js';
@@ -674,13 +676,19 @@ function filterBlocksForSessionMode(chatKey, { summaryBlock = '', todoBlock = ''
 function getActiveSummaryChatKeys() {
   const keys = [];
   if (config.ownerId) keys.push(`private:${config.ownerId}`);
-  const groupIds = new Set([
-    ...(config.allow?.groups || []),
-    ...(config.memoryPrivacy?.trustedGroups || []),
-    ...(config.memoryPrivacy?.privateMemoryGroups || []),
-  ]);
-  for (const gid of groupIds) {
-    if (gid) keys.push(`group:${gid}`);
+  const configuredGroups = normalizeGroupIdList(config.summary?.groups);
+  const candidateGroupIds =
+    configuredGroups.length > 0
+      ? configuredGroups
+      : normalizeGroupIdList([
+          ...(config.allow?.groups || []),
+          ...(config.memoryPrivacy?.trustedGroups || []),
+          ...(config.memoryPrivacy?.privateMemoryGroups || []),
+        ]);
+  for (const gid of candidateGroupIds) {
+    if (gid && isGroupSummaryAllowed(gid, config.summary)) {
+      keys.push(`group:${gid}`);
+    }
   }
   return keys;
 }
@@ -1803,6 +1811,7 @@ async function maybeSendProactive(chatKey, targetEvent) {
       const summaryCtx = buildSummaryContext({
         chatKey,
         ownerId: config.ownerId,
+        allowGroups: config.allow?.groups || [],
         trustedGroups: config.memoryPrivacy?.trustedGroups || [],
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
         summaryConfig: config.summary,
@@ -2613,6 +2622,7 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       const summaryCtx = buildSummaryContext({
         chatKey,
         ownerId: config.ownerId,
+        allowGroups: config.allow?.groups || [],
         trustedGroups: config.memoryPrivacy?.trustedGroups || [],
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
         summaryConfig: config.summary,
@@ -3330,8 +3340,16 @@ log(
 const semCfg = resolveSemanticConfig(config.autoRecall);
 const autoRecallOn = shouldRunAutoRecall(config.autoRecall, llm.sessionMode);
 const autoMemoryOn = shouldRunAutoMemory(config.autoMemory, llm.sessionMode);
+const summaryGroupsDesc = (() => {
+  const allow = normalizeGroupIdList(config.summary?.groups);
+  const excl = normalizeGroupIdList(config.summary?.excludeGroups);
+  const scope = allow.length > 0 ? `指定群[${allow.join(',')}]` : '全部允许群';
+  const exclPart = excl.length > 0 ? `/排除[${excl.join(',')}]` : '';
+  const minG = Math.max(1, Math.min(30, Number(config.summary?.minGroupMessages ?? 5)));
+  return `${scope}${exclPart}/群门槛≥${minG}条`;
+})();
 log(
-  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${autoRecallOn ? `开(${config.autoRecall?.mode || 'http_only'} | 语义向量:${semCfg.enabled ? `${semCfg.model} -> ${getVectorsDbPath()}` : '未配Key跳过'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 自动记小本本 ${autoMemoryOn ? `开(${config.autoMemory?.mode || 'http_only'})` : `关(${config.autoMemory?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
+  `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(${summaryGroupsDesc}/每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${autoRecallOn ? `开(${config.autoRecall?.mode || 'http_only'} | 语义向量:${semCfg.enabled ? `${semCfg.model} -> ${getVectorsDbPath()}` : '未配Key跳过'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 自动记小本本 ${autoMemoryOn ? `开(${config.autoMemory?.mode || 'http_only'})` : `关(${config.autoMemory?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`
 );
 log(`本地短期上下文库已就绪: ${getContextDbPath()}`);
 log(`本地人物印象库已就绪: ${getImpressionsDbPath()}`);

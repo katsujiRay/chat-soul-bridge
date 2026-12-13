@@ -248,8 +248,13 @@
   },
 
   "summary": {
-    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db，后台异步按会话滚动生成详尽脉络摘要（上限480字，0ms 不阻塞回复），按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；有新鲜摘要时自动瘦身至 slimContextTurns(默认8轮) + 群原话 slimGroupRecentMessages(默认10条，严格大于触发阈值防摘要滞后黑洞)，摘要滞后时代码层自动放宽原话窗口；长连接模型(persistent)自动跳过未变摘要防堆积",
+    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db，后台异步按会话滚动生成详尽脉络摘要（上限480字，0ms 不阻塞回复），按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；支持 groups(总结群白名单，留空则沿用全部允许群) / excludeGroups(排除群) + minGroupMessages(默认5条，未达门槛跳过小模型、跨聊时 0ms 原话直通兜底)；有新鲜摘要时自动瘦身至 slimContextTurns(默认8轮) + 群原话 slimGroupRecentMessages(默认10条)",
     "enabled": true,
+    "groups": [],
+    "excludeGroups": [],
+    "minGroupMessages": 5,
+    "activityWindowHours": 24,
+    "lowActivityRawFallback": true,
     "triggerEveryMessages": 6,
     "minIntervalMs": 60000,
     "maxSourceMessages": 45,

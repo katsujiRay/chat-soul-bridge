@@ -30,6 +30,32 @@ export function getSummaryFilePath() {
   return DEFAULT_SUMMARY_PATH;
 }
 
+export function normalizeGroupIdList(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((x) => String(x ?? '').trim()).filter((s) => /^\d+$/.test(s)))];
+}
+
+export function isGroupSummaryAllowed(groupId, summaryConfig = {}) {
+  const gid = String(groupId ?? '').trim();
+  if (!gid) return false;
+  const excludeList = normalizeGroupIdList(summaryConfig?.excludeGroups);
+  if (excludeList.includes(gid)) return false;
+  const allowList = normalizeGroupIdList(summaryConfig?.groups);
+  if (allowList.length > 0) {
+    return allowList.includes(gid);
+  }
+  return true;
+}
+
+export function isChatSummaryAllowed(chatKey, summaryConfig = {}) {
+  const key = String(chatKey || '').trim();
+  if (!key) return false;
+  if (key.startsWith('group:')) {
+    return isGroupSummaryAllowed(key.slice('group:'.length), summaryConfig);
+  }
+  return true;
+}
+
 export function ensureSummaryFile(filePath = DEFAULT_SUMMARY_PATH) {
   const existed = fs.existsSync(filePath);
   if (!existed) {
@@ -227,15 +253,25 @@ export async function refreshChatSummary({
   if (!key || !helperClient?.quickText) {
     return { ok: false, updated: false, reason: 'no_helper' };
   }
+  if (!isChatSummaryAllowed(key, summaryConfig)) {
+    return { ok: true, updated: false, reason: 'group_not_allowed' };
+  }
   if (inFlight.has(key)) {
     return { ok: false, updated: false, reason: 'in_flight' };
   }
 
+  const isGroup = key.startsWith('group:');
   const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
   const maxAgeHours = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 24));
+  const activityWindowHours = Math.max(
+    1,
+    Number(summaryConfig?.activityWindowHours ?? maxAgeHours)
+  );
   const maxSource = Math.max(10, Math.min(80, Number(summaryConfig?.maxSourceMessages ?? 45)));
   const maxChars = Math.max(120, Math.min(800, Number(summaryConfig?.maxSummaryChars ?? 480)));
-  const minMessagesToInit = Math.max(3, Math.min(10, Math.min(Number(summaryConfig?.triggerEveryMessages ?? 6), 5)));
+  const minGroupMessages = Math.max(1, Math.min(30, Number(summaryConfig?.minGroupMessages ?? 5)));
+  const minPrivateMessages = Math.max(3, Math.min(10, Math.min(Number(summaryConfig?.triggerEveryMessages ?? 6), 5)));
+  const minRequiredMessages = isGroup ? minGroupMessages : minPrivateMessages;
   const todayKey = getLogicalDayKey(new Date(), resetHour);
   const dayStartSec = getLogicalDayStartSec(new Date(), resetHour);
 
@@ -246,7 +282,7 @@ export async function refreshChatSummary({
   const rows = readRecentMemoryRows(key, {
     limit: maxSource,
     sinceId: 0,
-    maxAgeHours,
+    maxAgeHours: isGroup ? activityWindowHours : maxAgeHours,
     minTsSec: dayStartSec,
     ownerId,
     memoryDbPath,
@@ -259,7 +295,7 @@ export async function refreshChatSummary({
   if (!force && existing && latestRowId <= existingLastId) {
     return { ok: true, updated: false, reason: 'no_new_rows' };
   }
-  if (!existing && !force && rows.length < minMessagesToInit) {
+  if (!force && rows.length < minRequiredMessages) {
     return { ok: true, updated: false, reason: 'too_few_rows' };
   }
 
@@ -336,6 +372,7 @@ export function noteMessageForSummary({
   if (isProactive) return; // 单方面主动冒泡不推动摘要刷新，防止陈年旧话题自我循环续命
   const key = String(chatKey || '');
   if (!key || inFlight.has(key)) return;
+  if (!isChatSummaryAllowed(key, summaryConfig)) return;
 
   const count = (pendingCounts.get(key) || 0) + 1;
   pendingCounts.set(key, count);
@@ -380,7 +417,9 @@ export async function warmupSummaries({
   log = () => {},
 } = {}) {
   if (summaryConfig?.enabled === false || !helperClient?.quickText) return;
-  const uniqueKeys = [...new Set((chatKeys || []).map((k) => String(k || '').trim()).filter(Boolean))];
+  const uniqueKeys = [...new Set((chatKeys || []).map((k) => String(k || '').trim()).filter(Boolean))].filter((k) =>
+    isChatSummaryAllowed(k, summaryConfig)
+  );
   const minIntervalMs = Math.max(15000, Number(summaryConfig?.minIntervalMs ?? 120000));
 
   const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
@@ -448,12 +487,30 @@ function formatSummaryCutoff(rec) {
   return s ? `，截至 ${s}` : '';
 }
 
+function formatLowActivityRawDigest(rows, { maxPerMsg = 48, maxTotalChars = 220 } = {}) {
+  const parts = [];
+  let total = 0;
+  for (const r of rows) {
+    const shortTs = formatShortTs(r.ts);
+    const hhmm = shortTs ? shortTs.slice(-5) : '';
+    const who = r.is_self ? '我' : String(r.who_name || r.who || '群友').slice(0, 10);
+    const body = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, maxPerMsg);
+    if (!body) continue;
+    const seg = `${hhmm ? `${hhmm} ` : ''}${who}: ${body}`;
+    if (total + seg.length > maxTotalChars && parts.length > 0) break;
+    parts.push(seg);
+    total += seg.length + 2;
+  }
+  return parts.join('；');
+}
+
 /**
  * 0ms 读取本地缓存摘要并按 memoryPrivacy 三级隔离拼装当轮注入块，同时返回是否可瘦身原始上下文条数
  */
 export function buildSummaryContext({
   chatKey,
   ownerId = 0,
+  allowGroups = [],
   trustedGroups = [],
   privateMemoryGroups = [],
   summaryConfig = {},
@@ -475,27 +532,59 @@ export function buildSummaryContext({
 
   const resetHour = Math.max(0, Math.min(23, Number(summaryConfig?.dailyResetHour ?? 5)));
   const todayKey = getLogicalDayKey(new Date(), resetHour);
+  const dayStartSec = getLogicalDayStartSec(new Date(), resetHour);
   const store = loadSummaries(summaryFilePath, { resetHour });
-  const maxAgeMs = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 24)) * 3600 * 1000;
+  const maxAgeHours = Math.max(4, Number(summaryConfig?.maxSummaryAgeHours ?? 24));
+  const activityWindowHours = Math.max(1, Number(summaryConfig?.activityWindowHours ?? maxAgeHours));
+  const minGroupMessages = Math.max(1, Math.min(30, Number(summaryConfig?.minGroupMessages ?? 5)));
+  const allowLowActivityRaw = summaryConfig?.lowActivityRawFallback !== false;
+  const maxAgeMs = maxAgeHours * 3600 * 1000;
   const now = Date.now();
   const isFresh = (rec) =>
     Boolean(rec && typeof rec.text === 'string' && rec.text.trim()) &&
     (!rec.day || rec.day === todayKey) &&
     now - Number(rec.updatedAt || 0) <= maxAgeMs;
 
-  const ownRec = isFresh(store[key]) ? store[key] : null;
+  const isGroup = key.startsWith('group:');
+  const curGid = isGroup ? key.slice('group:'.length) : '';
+  const ownAllowed = !isGroup || isGroupSummaryAllowed(curGid, summaryConfig);
+  const ownRec = ownAllowed && isFresh(store[key]) ? store[key] : null;
   const lines = [];
 
   const ownerKey = ownerId ? `private:${ownerId}` : '';
   const isOwnerPrivate = Boolean(ownerKey) && key === ownerKey;
   const trustedSet = new Set((trustedGroups || []).map(String));
   const privMemSet = new Set((privateMemoryGroups || []).map(String));
-  const isGroup = key.startsWith('group:');
-  const curGid = isGroup ? key.slice('group:'.length) : '';
   const isTrustedGroup = isGroup && trustedSet.has(curGid);
   const isPrivateMemoryGroup = isGroup && !isTrustedGroup && privMemSet.has(curGid);
   const includeCross = summaryConfig?.includeCrossChatSummary !== false;
   const maxCrossGroups = Math.max(0, Math.min(4, Number(summaryConfig?.maxCrossChatGroups ?? 2)));
+
+  const buildLowActivityEntry = (gid, priority) => {
+    if (!allowLowActivityRaw) return null;
+    const rows = readRecentMemoryRows(`group:${gid}`, {
+      limit: Math.max(5, minGroupMessages),
+      sinceId: 0,
+      maxAgeHours: activityWindowHours,
+      minTsSec: dayStartSec,
+      ownerId,
+      memoryDbPath,
+    });
+    if (rows.length === 0) return null;
+    const cap = Math.max(1, minGroupMessages - 1);
+    const tail = rows.slice(-cap);
+    const digest = formatLowActivityRawDigest(tail);
+    if (!digest) return null;
+    const lastTs = Number(tail[tail.length - 1]?.ts || 0);
+    return {
+      gid,
+      priority,
+      updatedAt: lastTs * 1000,
+      isRawFallback: true,
+      rowCount: rows.length,
+      rec: { text: digest, lastMsgTs: lastTs, updatedAt: lastTs * 1000 },
+    };
+  };
 
   if (ownRec) {
     const label = isGroup ? '本群近期脉络' : isOwnerPrivate ? '私聊近期脉络' : '近期对话脉络';
@@ -504,33 +593,70 @@ export function buildSummaryContext({
 
   if (includeCross) {
     if (isOwnerPrivate && maxCrossGroups > 0) {
-      const groupEntries = Object.entries(store)
-        .filter(([k, rec]) => k.startsWith('group:') && isFresh(rec))
-        .map(([k, rec]) => {
-          const gid = k.slice('group:'.length);
-          const priority = trustedSet.has(gid) ? 2 : privMemSet.has(gid) ? 1 : 0;
-          return { gid, rec, priority };
-        })
-        .filter((e) => e.priority > 0 || now - Number(e.rec.updatedAt || 0) <= 24 * 3600 * 1000)
-        .sort((a, b) => b.priority - a.priority || Number(b.rec.updatedAt || 0) - Number(a.rec.updatedAt || 0))
+      const configuredGroups = normalizeGroupIdList(summaryConfig?.groups);
+      const candidateGids = new Set([
+        ...configuredGroups,
+        ...normalizeGroupIdList(trustedGroups),
+        ...normalizeGroupIdList(privateMemoryGroups),
+        ...normalizeGroupIdList(allowGroups),
+        ...Object.keys(store)
+          .filter((k) => k.startsWith('group:') && isFresh(store[k]))
+          .map((k) => k.slice('group:'.length)),
+      ]);
+
+      const groupEntries = [];
+      for (const gid of candidateGids) {
+        if (!isGroupSummaryAllowed(gid, summaryConfig)) continue;
+        const priority = trustedSet.has(gid) ? 2 : privMemSet.has(gid) ? 1 : 0;
+        const rec = store[`group:${gid}`];
+        if (isFresh(rec)) {
+          if (priority > 0 || now - Number(rec.updatedAt || 0) <= 24 * 3600 * 1000) {
+            groupEntries.push({ gid, rec, priority, updatedAt: Number(rec.updatedAt || 0), isRawFallback: false });
+          }
+        } else {
+          const rawEntry = buildLowActivityEntry(gid, priority);
+          if (rawEntry) groupEntries.push(rawEntry);
+        }
+      }
+
+      const pickedGroups = groupEntries
+        .sort((a, b) => b.priority - a.priority || b.updatedAt - a.updatedAt)
         .slice(0, maxCrossGroups);
 
-      for (const e of groupEntries) {
+      for (const e of pickedGroups) {
         const tag = e.priority === 2 ? `亲密群 ${e.gid}` : `群 ${e.gid}`;
-        lines.push(`- [${tag} 近期动态${formatSummaryCutoff(e.rec)}] ${e.rec.text}`);
+        if (e.isRawFallback) {
+          lines.push(`- [${tag} 近期原话（共${e.rowCount}条，未达总结门槛直带${formatSummaryCutoff(e.rec)}）] ${e.rec.text}`);
+        } else {
+          lines.push(`- [${tag} 近期动态${formatSummaryCutoff(e.rec)}] ${e.rec.text}`);
+        }
       }
     } else if (isTrustedGroup) {
       if (ownerKey && isFresh(store[ownerKey])) {
         lines.push(`- [与主人私聊近期脉络${formatSummaryCutoff(store[ownerKey])}] ${store[ownerKey].text}`);
       }
       if (maxCrossGroups > 0) {
-        const otherTrusted = Object.entries(store)
-          .filter(([k, rec]) => k.startsWith('group:') && k !== key && trustedSet.has(k.slice('group:'.length)) && isFresh(rec))
-          .sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0))
-          .slice(0, Math.max(1, maxCrossGroups - 1));
-        for (const [k, rec] of otherTrusted) {
-          lines.push(`- [亲密群 ${k.slice('group:'.length)} 近期动态${formatSummaryCutoff(rec)}] ${rec.text}`);
+        const otherEntries = [];
+        for (const gid of normalizeGroupIdList(trustedGroups)) {
+          const k = `group:${gid}`;
+          if (k === key || !isGroupSummaryAllowed(gid, summaryConfig)) continue;
+          if (isFresh(store[k])) {
+            otherEntries.push({ gid, rec: store[k], updatedAt: Number(store[k].updatedAt || 0), isRawFallback: false });
+          } else {
+            const rawEntry = buildLowActivityEntry(gid, 2);
+            if (rawEntry) otherEntries.push(rawEntry);
+          }
         }
+        otherEntries
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, Math.max(1, maxCrossGroups - 1))
+          .forEach((e) => {
+            if (e.isRawFallback) {
+              lines.push(`- [亲密群 ${e.gid} 近期原话（共${e.rowCount}条，未达总结门槛直带${formatSummaryCutoff(e.rec)}）] ${e.rec.text}`);
+            } else {
+              lines.push(`- [亲密群 ${e.gid} 近期动态${formatSummaryCutoff(e.rec)}] ${e.rec.text}`);
+            }
+          });
       }
     } else if (isPrivateMemoryGroup) {
       if (ownerKey && isFresh(store[ownerKey])) {
