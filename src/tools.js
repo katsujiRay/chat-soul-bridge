@@ -24,6 +24,7 @@ import { generateImage } from './image-gen.js';
 import {
   clearUserImpression,
   findUserImpressionByQuery,
+  readImpressionsForTool,
   resolveImpressionScope,
   updateUserImpression,
 } from './impressions.js';
@@ -53,6 +54,7 @@ import {
   upsertSlangEntry,
 } from './slang.js';
 import { addTodo, completeTodo, listTodos } from './todos.js';
+import { readSummariesForTool } from './summary.js';
 
 /** 粗略剥离 HTML 标签与常见实体，用于网页搜索摘要和正文提取 */
 function stripHtml(html) {
@@ -489,6 +491,25 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     },
     {
       type: 'function',
+      name: 'chat_summary_read',
+      description:
+        '查阅本地今日聊天总结文件（state/summaries.json）。不活跃超 2 小时的群聊（含亲密群）会自动从每轮上下文中撤出正文、仅留 1 行归档路标，但最新总结仍保留在文件里；当对方提起某个安静一段时间的群，或你想快速了解今天各群/私聊的归档总结时调用本工具（严格遵循隐私分区，结果会标明活跃状态与截至时间）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          group_id: {
+            type: 'string',
+            description: '可选：指定要查阅的群号；留空则返回当前场景有权查阅的所有今日总结列表。',
+          },
+          scope: {
+            type: 'string',
+            description: '可选："all"（默认）、"group"（仅群聊）或 "private"（仅私聊）。',
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
       name: 'get_recent_messages',
       description: '读取当前群聊或私聊最近收到的聊天记录（含 message_id、发送者、账号、内容），用于了解刚才大家聊了什么或找到要引用的消息。',
       parameters: {
@@ -848,6 +869,29 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     },
     {
       type: 'function',
+      name: 'chat_impression_read',
+      description:
+        '查阅人物完整印象档案与最近演变日志（state/impressions.db，严格按当前群/私聊隐私分区隔离）。触发时机：当本轮输入的 [相关人物印象] 末尾提示「含截断，详调 chat_impression_read」，或你需要确认某人的完整偏好、外号、雷区、关系定位及过往印象变化时调用；留空参数则查阅当前对话人完整档案及本分区熟人目录。',
+      parameters: {
+        type: 'object',
+        properties: {
+          user_id: {
+            type: 'string',
+            description: '可选：目标人物的账号（可从消息前缀获取）。',
+          },
+          query: {
+            type: 'string',
+            description: '可选：目标人物的昵称、曾用名或简称（例如 "小明"、"阿橘"）。',
+          },
+          log_limit: {
+            type: 'integer',
+            description: '可选：附带最近几条印象演变日志，默认 5，最多 10。',
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
       name: 'chat_impression_update',
       description:
         '动态增删改熟人与人物印象档案（按 账号存入 state/impressions.db，免改配置即刻热生效，外部群自动隔离不串群）。发现对方明显性格、喜好、外号或主人交代“XX是我朋友/熟人”时调用；传 clear=true 可动态移除熟人关系与印象。平时水聊别频繁调。',
@@ -860,7 +904,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           impression: {
             type: 'string',
-            description: '新增/更新时填写：精炼的一句话总印象（建议 15~60 字，最多 100 字）。',
+            description: '新增/更新时填写：精炼的总印象（日常请控制在 80~150 字以内，240 字仅为防腰斩的防呆红线而非目标，严禁凑字数写人物传记）。',
           },
           relation: {
             type: 'string',
@@ -873,7 +917,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           reason: {
             type: 'string',
-            description: '可选：这次更新或移除的原因（记入演变日志，便于日后 chat_recall 翻查）。',
+            description: '可选：这次更新或移除的原因（记入演变日志，便于日后 chat_impression_read / chat_recall 翻查）。',
           },
           clear: {
             type: 'boolean',
@@ -1081,10 +1125,12 @@ export function createToolExecutor({
   log,
   ownerId = null,
   botId = null,
+  allowGroups = [],
   trustedGroups = [],
   privateMemoryGroups = [],
   denyGroups = [],
   denyPrivate = [],
+  summaryConfig = {},
   memeDir = path.resolve(process.cwd(), 'tools', 'meme'),
   diaryDir = path.resolve(process.cwd(), 'tools', 'Diary'),
   imageGenConfig = { enabled: false },
@@ -1219,6 +1265,19 @@ export function createToolExecutor({
           } catch {}
 
           return recallRes;
+        }
+
+        case 'chat_summary_read': {
+          return readSummariesForTool({
+            chatKey,
+            groupId: args.group_id || '',
+            scope: args.scope || 'all',
+            ownerId,
+            allowGroups,
+            trustedGroups,
+            privateMemoryGroups,
+            summaryConfig,
+          });
         }
 
         case 'get_recent_messages': {
@@ -1671,6 +1730,17 @@ export function createToolExecutor({
             return { ok: false, error: '当前是外部群聊或非主人私聊，为保护隐私不翻看个人日记' };
           }
           return { entries: readDiary(args.limit || 5, diaryDir) };
+        }
+
+        case 'chat_impression_read': {
+          const impScope = resolveImpressionScope(event, { ownerId, trustedGroups, privateMemoryGroups });
+          return readImpressionsForTool({
+            userId: args.user_id || '',
+            query: args.query || '',
+            fallbackUserId: String(event?.user_id || ''),
+            readScopes: impScope.readScopes,
+            logLimit: Number(args.log_limit || 5),
+          });
         }
 
         case 'chat_impression_update': {

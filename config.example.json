@@ -248,13 +248,19 @@
   },
 
   "summary": {
-    "_comment": "【11.5 免费小模型详尽滚动摘要（src/summary.js，落盘 state/summaries.json）】直读 state/memory.db，后台异步按会话滚动生成详尽脉络摘要（上限480字，0ms 不阻塞回复），按 memoryPrivacy 三级隔离拼装私聊↔亲密小群互通摘要；支持 groups(总结群白名单，留空则沿用全部允许群) / excludeGroups(排除群) + minGroupMessages(默认5条，未达门槛跳过小模型、跨聊时 0ms 原话直通兜底)；有新鲜摘要时自动瘦身至 slimContextTurns(默认8轮) + 群原话 slimGroupRecentMessages(默认10条)",
+    "_comment": "【11.5 免费小模型滚动摘要（src/summary.js，落盘 state/summaries.json）】三级静默梯度+按真人发言时间(lastHumanMsgTs)判活跃：停聊 idleFlushMs(默认3分钟)收尾补齐至最新一条，极短内容(≤2条且<50字)原话直存0调用；超 inactiveSummaryMinutes(默认60分)跳过预热补算；超 inactiveInjectMinutes(默认120分，亲密群与普通群统一)撤出每轮正文注入仅留1行归档路标，聊到时调 chat_summary_read 按需查档；writtenAt 滞后超 maxSummaryLagMinutes(默认15分)拒注旧稿",
     "enabled": true,
     "groups": [],
     "excludeGroups": [],
-    "minGroupMessages": 5,
-    "activityWindowHours": 24,
-    "lowActivityRawFallback": true,
+    "minGroupMessages": 1,
+    "idleFlushMs": 180000,
+    "inactiveSummaryMinutes": 60,
+    "inactiveInjectMinutes": 120,
+    "maxSummaryLagMinutes": 15,
+    "maxReviveRawMessages": 6,
+    "maxReviveRawLines": 4,
+    "shortRawMaxMessages": 2,
+    "shortRawMaxChars": 50,
     "triggerEveryMessages": 6,
     "minIntervalMs": 60000,
     "maxSourceMessages": 45,
@@ -430,10 +436,11 @@
   },
 
   "impressions": {
-    "_comment": "【17. 人物印象库（state/impressions.db，按 账号建档与按群隔离）】enabled=总开关; injectMaxUsers=每轮最多自动注入几人的极简印象(默认2,超大水群可改1防注意力漂移); maxCharsPerUser=每人印象最多注入字数(默认60)",
+    "_comment": "【17. 人物印象库（state/impressions.db，按 账号建档与按群隔离）】enabled=总开关; injectMaxUsers=每轮最多自动注入几人的极简印象(默认2); maxCharsPerUser=单人印象最多注入字数(默认120,自然断句); maxTotalChars=整条印象块总预算上限(默认220,含截断提示尾巴,超长时可按需调 chat_impression_read 查完整档案)",
     "enabled": true,
     "injectMaxUsers": 2,
-    "maxCharsPerUser": 60
+    "maxCharsPerUser": 120,
+    "maxTotalChars": 220
   },
 
   "slang": {

@@ -285,10 +285,12 @@ const executeTool = createToolExecutor({
   log,
   ownerId: config.ownerId,
   botId: config.snowluma?.botId,
+  allowGroups: config.allow?.groups || [],
   trustedGroups: config.memoryPrivacy?.trustedGroups || [],
   privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
   denyGroups: config.deny?.groups || [],
   denyPrivate: config.deny?.private || [],
+  summaryConfig: config.summary,
   memeDir,
   diaryDir,
   imageGenConfig,
@@ -2746,7 +2748,8 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
           text,
           readScopes: impScope.readScopes,
           maxUsers: config.impressions?.injectMaxUsers ?? 2,
-          maxCharsPerUser: config.impressions?.maxCharsPerUser ?? 60,
+          maxCharsPerUser: config.impressions?.maxCharsPerUser ?? 120,
+          maxTotalChars: config.impressions?.maxTotalChars ?? 220,
         });
         if (impLine) {
           contextPrefix += `\n${impLine}`;
@@ -3345,8 +3348,10 @@ const summaryGroupsDesc = (() => {
   const excl = normalizeGroupIdList(config.summary?.excludeGroups);
   const scope = allow.length > 0 ? `指定群[${allow.join(',')}]` : '全部允许群';
   const exclPart = excl.length > 0 ? `/排除[${excl.join(',')}]` : '';
-  const minG = Math.max(1, Math.min(30, Number(config.summary?.minGroupMessages ?? 5)));
-  return `${scope}${exclPart}/群门槛≥${minG}条`;
+  const flushSec = Math.round(Math.max(0, Number(config.summary?.idleFlushMs ?? 180000)) / 1000);
+  const inactSum = Math.max(5, Number(config.summary?.inactiveSummaryMinutes ?? 60));
+  const inactInj = Math.max(5, Number(config.summary?.inactiveInjectMinutes ?? 120));
+  return `${scope}${exclPart}/收尾${flushSec}s/跳总结${inactSum}m/撤注入${inactInj}m`;
 })();
 log(
   `共用小模型与滚动摘要: ${helperLlm.label} | 摘要 ${config.summary?.enabled !== false ? `开(${summaryGroupsDesc}/每${Number(config.summary?.triggerEveryMessages ?? 6)}条/上限${Number(config.summary?.maxSummaryChars ?? 480)}字/瘦身至${Number(config.summary?.slimContextTurns ?? 8)}轮+${Number(config.summary?.slimGroupRecentMessages ?? 10)}条群原话)` : '关'} | 今日共享时间线 ${config.timeline?.enabled !== false ? `开(无缝接话:${shouldRunCrossChatBridge(config.timeline, llm.sessionMode) ? `开/${config.timeline?.bridgeWindowMinutes ?? 45}分` : '关'} | 落盘 ${getTimelineFilePath()})` : '关'} | 会话形态 ${llm.sessionMode} | 自动联想 ${autoRecallOn ? `开(${config.autoRecall?.mode || 'http_only'} | 语义向量:${semCfg.enabled ? `${semCfg.model} -> ${getVectorsDbPath()}` : '未配Key跳过'})` : `关(${config.autoRecall?.mode || 'http_only'})`} | 自动记小本本 ${autoMemoryOn ? `开(${config.autoMemory?.mode || 'http_only'})` : `关(${config.autoMemory?.mode || 'http_only'})`} | 落盘 ${getSummaryFilePath()}`

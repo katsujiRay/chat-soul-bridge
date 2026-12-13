@@ -31,6 +31,59 @@ export function getImpressionsDbPath() {
   return DB_PATH;
 }
 
+const INVISIBLE_CONTROL_RE = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g;
+
+/** 清洗昵称中的不可见双向控制符（RLI/LRI/PDI/零宽等），入库即净 */
+export function sanitizeNickname(raw, maxLen = 40) {
+  return String(raw ?? '')
+    .replace(INVISIBLE_CONTROL_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/** 自然断句截断：优先在句号/分号/逗号处收尾，不劈碎半个词 */
+export function truncateSmart(raw, maxLen) {
+  const clean = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  const cap = Math.max(8, Number(maxLen) || 60);
+  if (clean.length <= cap) {
+    return { text: clean, truncated: false };
+  }
+  const sliceLen = Math.max(4, cap - 1);
+  const cut = clean.slice(0, sliceLen);
+  const minPos = Math.floor(sliceLen * 0.55);
+  let best = -1;
+  for (const ch of ['。', '！', '？', '；', ';', '，', ',', '、', ' ']) {
+    const idx = cut.lastIndexOf(ch);
+    if (idx >= minPos && idx > best) best = idx;
+  }
+  const base = (best >= minPos ? cut.slice(0, best) : cut).replace(/[，,;；、。\s]+$/, '').trim() || cut.trim();
+  return { text: `${base}…`, truncated: true };
+}
+
+/** 一次性清洗库中历史遗留的含不可见控制符的昵称与曾用名 */
+export function cleanupStoredNicknames() {
+  const db = getDb();
+  const rows = db.prepare('SELECT user_id, scope_key, nickname, aliases FROM user_profiles').all();
+  let updated = 0;
+  for (const r of rows) {
+    const cleanNick = sanitizeNickname(r.nickname || '', 40);
+    const oldAliases = safeParseArray(r.aliases);
+    const cleanAliases = [...new Set(oldAliases.map((a) => sanitizeNickname(a, 40)).filter((a) => a && a !== cleanNick))].slice(-8);
+    const nextAliasesJson = JSON.stringify(cleanAliases);
+    if (cleanNick !== (r.nickname || '') || nextAliasesJson !== (r.aliases || '[]')) {
+      db.prepare('UPDATE user_profiles SET nickname = ?, aliases = ? WHERE user_id = ? AND scope_key = ?').run(
+        cleanNick,
+        nextAliasesJson,
+        r.user_id,
+        r.scope_key
+      );
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
 function getDb() {
   if (dbInstance) return dbInstance;
   fs.mkdirSync(STATE_DIR, { recursive: true });
@@ -125,6 +178,7 @@ export function seedImpressionsFromConfig(config) {
   let seeded = 0;
 
   for (const s of seeds) {
+    const cleanSeedName = sanitizeNickname(s.name, 40);
     const existing = db
       .prepare('SELECT nickname, aliases, relation, impression FROM user_profiles WHERE user_id = ? AND scope_key = ?')
       .get(s.userId, 'private');
@@ -133,25 +187,27 @@ export function seedImpressionsFromConfig(config) {
         `INSERT INTO user_profiles
            (user_id, scope_key, nickname, aliases, relation, tags, impression, interact_count, first_seen_at, last_seen_at, updated_at)
          VALUES (?, 'private', ?, '[]', ?, '[]', ?, 0, ?, ?, ?)`
-      ).run(s.userId, s.name || s.userId, s.relation.slice(0, 24), s.note.slice(0, 120), now, now, now);
+      ).run(s.userId, cleanSeedName || s.userId, s.relation.slice(0, 24), truncateSmart(s.note, 240).text, now, now, now);
       seeded += 1;
     } else {
-      const aliases = safeParseArray(existing.aliases);
-      if (s.name && s.name !== existing.nickname && !aliases.includes(s.name)) {
-        aliases.push(s.name);
+      const aliases = safeParseArray(existing.aliases).map((a) => sanitizeNickname(a, 40)).filter(Boolean);
+      const cleanExistingNick = sanitizeNickname(existing.nickname || '', 40);
+      if (cleanSeedName && cleanSeedName !== cleanExistingNick && !aliases.includes(cleanSeedName)) {
+        aliases.push(cleanSeedName);
       }
       const nextRel = existing.relation || s.relation.slice(0, 24);
-      const nextImp = existing.impression || s.note.slice(0, 120);
+      const nextImp = existing.impression || truncateSmart(s.note, 240).text;
       if (
+        cleanExistingNick !== (existing.nickname || '') ||
         nextRel !== existing.relation ||
         nextImp !== existing.impression ||
         JSON.stringify(aliases) !== (existing.aliases || '[]')
       ) {
         db.prepare(
           `UPDATE user_profiles
-           SET aliases = ?, relation = ?, impression = ?, updated_at = ?
+           SET nickname = ?, aliases = ?, relation = ?, impression = ?, updated_at = ?
            WHERE user_id = ? AND scope_key = ?`
-        ).run(JSON.stringify(aliases.slice(-8)), nextRel, nextImp, now, s.userId, 'private');
+        ).run(cleanExistingNick || cleanSeedName || s.userId, JSON.stringify([...new Set(aliases)].slice(-8)), nextRel, nextImp, now, s.userId, 'private');
         seeded += 1;
       }
     }
@@ -251,7 +307,7 @@ export function touchUserInteraction({ userId, nickname = '', scopeKey = 'privat
 
   const db = getDb();
   const now = Date.now();
-  const cleanNick = String(nickname || '').trim().slice(0, 40);
+  const cleanNick = sanitizeNickname(nickname, 40);
 
   const row = db
     .prepare('SELECT nickname, aliases, interact_count FROM user_profiles WHERE user_id = ? AND scope_key = ?')
@@ -266,8 +322,8 @@ export function touchUserInteraction({ userId, nickname = '', scopeKey = 'privat
     return;
   }
 
-  let aliases = safeParseArray(row.aliases);
-  const prevNick = String(row.nickname || '').trim();
+  let aliases = safeParseArray(row.aliases).map((a) => sanitizeNickname(a, 40)).filter(Boolean);
+  const prevNick = sanitizeNickname(row.nickname || '', 40);
   const nextNick = cleanNick || prevNick;
   if (cleanNick && prevNick && cleanNick !== prevNick && !aliases.includes(prevNick)) {
     aliases.push(prevNick);
@@ -297,12 +353,13 @@ export function updateUserImpression({
   const uid = String(userId || '').trim();
   if (!uid) return { ok: false, error: 'user_id 不能为空' };
 
-  const cleanImp = String(impression || '').trim().slice(0, 100);
-  const cleanRel = String(relation || '').trim().slice(0, 20);
-  const cleanNick = String(nickname || '').trim().slice(0, 40);
+  // 240 字为防腰斩的防呆红线（非目标长度），自然断句收尾
+  const cleanImp = truncateSmart(impression, 240).text;
+  const cleanRel = sanitizeNickname(relation, 20);
+  const cleanNick = sanitizeNickname(nickname, 40);
   const cleanReason = String(reason || '').trim().slice(0, 120);
   const cleanTags = (Array.isArray(tags) ? tags : String(tags || '').split(/[,，、|]+/))
-    .map((t) => String(t || '').trim().slice(0, 12))
+    .map((t) => sanitizeNickname(t, 12))
     .filter(Boolean)
     .slice(0, 6);
 
@@ -322,13 +379,14 @@ export function updateUserImpression({
     .prepare('SELECT * FROM user_profiles WHERE user_id = ? AND scope_key = ?')
     .get(uid, scopeKey);
 
-  const nextNick = cleanNick || row?.nickname || '';
+  const prevNick = sanitizeNickname(row?.nickname || '', 40);
+  const nextNick = cleanNick || prevNick;
   const nextRel = cleanRel || row?.relation || '';
   const nextImp = cleanImp || row?.impression || '';
   const nextTags = cleanTags.length > 0 ? [...new Set(cleanTags)] : safeParseArray(row?.tags);
-  let aliases = safeParseArray(row?.aliases);
-  if (cleanNick && row?.nickname && cleanNick !== row.nickname && !aliases.includes(row.nickname)) {
-    aliases.push(row.nickname);
+  let aliases = safeParseArray(row?.aliases).map((a) => sanitizeNickname(a, 40)).filter(Boolean);
+  if (cleanNick && prevNick && cleanNick !== prevNick && !aliases.includes(prevNick)) {
+    aliases.push(prevNick);
     if (aliases.length > 8) aliases = aliases.slice(-8);
   }
 
@@ -515,6 +573,101 @@ export function findUserImpressionByQuery({ query = '', fallbackUserId = '', rea
 }
 
 /**
+ * 供独立工具 chat_impression_read 查阅完整人物印象档案与演变日志（严格遵守 readScopes 隔离）
+ */
+export function readImpressionsForTool({
+  userId = '',
+  query = '',
+  fallbackUserId = '',
+  readScopes = ['private'],
+  logLimit = 5,
+  listLimit = 12,
+} = {}) {
+  const scopes = (readScopes || []).filter(Boolean);
+  if (scopes.length === 0) {
+    return { ok: false, error: '当前会话无权读取人物印象库' };
+  }
+
+  const uid = String(userId || '').trim();
+  const q = String(query || '').trim();
+  if (uid || q) {
+    const detail = uid
+      ? getUserImpressionDetail({ userId: uid, readScopes: scopes, logLimit })
+      : findUserImpressionByQuery({ query: q, fallbackUserId: '', readScopes: scopes, logLimit });
+    if (!detail) {
+      return { ok: true, found: false, note: `在当前可见分区中未找到“${uid || q}”的人物印象档案` };
+    }
+    return {
+      ok: true,
+      found: true,
+      profile: {
+        ...detail,
+        nickname: sanitizeNickname(detail.nickname, 40) || detail.user_id,
+        aliases: (detail.aliases || []).map((a) => sanitizeNickname(a, 40)).filter(Boolean),
+      },
+    };
+  }
+
+  // 未指定具体对象时：返回当前对话人完整档案 + 当前分区有印象的熟人索引列表
+  const currentProfile = fallbackUserId
+    ? getUserImpressionDetail({ userId: fallbackUserId, readScopes: scopes, logLimit })
+    : null;
+  const db = getDb();
+  const cap = Math.max(1, Math.min(20, Number(listLimit) || 12));
+  let rows;
+  if (scopes.includes('*')) {
+    rows = db
+      .prepare(
+        `SELECT user_id, scope_key, nickname, relation, impression, interact_count
+         FROM user_profiles
+         WHERE impression != '' OR relation != '' OR tags != '[]'
+         ORDER BY CASE WHEN scope_key = 'private' THEN 0 ELSE 1 END, interact_count DESC, updated_at DESC
+         LIMIT ?`
+      )
+      .all(cap * 2);
+  } else {
+    const placeholders = scopes.map(() => '?').join(', ');
+    rows = db
+      .prepare(
+        `SELECT user_id, scope_key, nickname, relation, impression, interact_count
+         FROM user_profiles
+         WHERE scope_key IN (${placeholders}) AND (impression != '' OR relation != '' OR tags != '[]')
+         ORDER BY interact_count DESC, updated_at DESC
+         LIMIT ?`
+      )
+      .all(...scopes, cap * 2);
+  }
+
+  const seenUids = new Set();
+  const directory = [];
+  for (const r of rows) {
+    if (seenUids.has(r.user_id)) continue;
+    seenUids.add(r.user_id);
+    directory.push({
+      user_id: r.user_id,
+      nickname: sanitizeNickname(r.nickname, 40) || r.user_id,
+      relation: r.relation || '',
+      interact_count: Number(r.interact_count || 0),
+      impression_length: String(r.impression || '').length,
+      preview: truncateSmart(r.impression || '', 40).text,
+    });
+    if (directory.length >= cap) break;
+  }
+
+  return {
+    ok: true,
+    found: Boolean(currentProfile || directory.length > 0),
+    current_speaker_profile: currentProfile
+      ? {
+          ...currentProfile,
+          nickname: sanitizeNickname(currentProfile.nickname, 40) || currentProfile.user_id,
+        }
+      : null,
+    directory,
+  };
+}
+
+/**
  * 1ms 精准捞取本轮相关人物的极简印象行（大群 O(1) 硬封顶，最多 1~2 人，无印象纯路人 0 字注入）
  *
  * 优先级：
@@ -531,7 +684,8 @@ export function findRelevantImpressions({
   text = '',
   readScopes = ['private'],
   maxUsers = 2,
-  maxCharsPerUser = 60,
+  maxCharsPerUser = 120,
+  maxTotalChars = 220,
 }) {
   const cap = Math.max(0, Math.min(4, Number(maxUsers) || 0));
   if (cap === 0) return '';
@@ -631,23 +785,58 @@ export function findRelevantImpressions({
 
   if (selected.length === 0) return '';
 
-  const maxLen = Math.max(20, Math.min(120, Number(maxCharsPerUser) || 60));
-  const parts = selected.map((p) => {
+  const PREFIX = '[相关人物印象：';
+  const SUFFIX = ']';
+  const SEP = ' | ';
+  const TRUNC_TAIL = '（含截断，详调 chat_impression_read）';
+  const perUserMax = Math.max(30, Math.min(180, Number(maxCharsPerUser) || 120));
+  const totalBudget = Math.max(90, Math.min(360, Number(maxTotalChars) || 220));
+
+  const entries = selected.map((p) => {
+    const cleanNick = sanitizeNickname(p.nickname || '', 24) || p.user_id;
     const headBits = [];
     if (p.relation) headBits.push(p.relation);
     if (p.interact_count >= 3) headBits.push(`聊过${p.interact_count}次`);
-    const head = headBits.length ? `${p.nickname || p.user_id}(${headBits.join('·')})` : p.nickname || p.user_id;
-
+    const head = headBits.length ? `${cleanNick}(${headBits.join('·')})` : cleanNick;
     const bodyBits = [];
-    if (p.impression) bodyBits.push(p.impression);
-    if (p.tags && p.tags.length > 0 && bodyBits.join('').length < maxLen - 10) {
-      bodyBits.push(`标签:${p.tags.slice(0, 4).join('/')}`);
-    }
-    const body = bodyBits.length
-      ? bodyBits.join('；').slice(0, maxLen)
-      : '认识的熟人/群友（细节可用 chat_recall 翻看往事）';
-    return `${head}：${body}`;
+    if (p.impression) bodyBits.push(String(p.impression).replace(/\s+/g, ' ').trim());
+    if (p.tags && p.tags.length > 0) bodyBits.push(`标签:${p.tags.slice(0, 4).join('/')}`);
+    const fullBody = bodyBits.length ? bodyBits.join('；') : '认识的熟人/群友';
+    return { head, fullBody };
   });
 
-  return `[相关人物印象：${parts.join(' | ')}]`;
+  // 1) 先试不带尾巴的完整渲染：若未超单人上限且总长 ≤ totalBudget，直接零截断输出
+  const unclippedParts = entries.map((e) => `${e.head}：${e.fullBody}`);
+  const anyExceedsPerUser = entries.some((e) => e.fullBody.length > perUserMax);
+  const fullLine = `${PREFIX}${unclippedParts.join(SEP)}${SUFFIX}`;
+  if (!anyExceedsPerUser && fullLine.length <= totalBudget) {
+    return fullLine;
+  }
+
+  // 2) 需要截断：把短尾巴 TRUNC_TAIL 的字数提前从 totalBudget 扣除，确保整行总长严格 ≤ totalBudget
+  const sepTotal = SEP.length * Math.max(0, entries.length - 1);
+  const availableForParts = Math.max(24, totalBudget - PREFIX.length - SUFFIX.length - TRUNC_TAIL.length - sepTotal);
+  const headTotal = entries.reduce((sum, e) => sum + e.head.length + 1, 0);
+  const totalBodyBudget = Math.max(entries.length * 10, availableForParts - headTotal);
+
+  const builtParts = [];
+  let remainingBodyBudget = totalBodyBudget;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const leftCount = entries.length - i;
+    const share = Math.max(10, Math.floor(remainingBodyBudget / leftCount));
+    const capForThis = Math.min(perUserMax, share);
+    const { text: bodyText } = truncateSmart(e.fullBody, capForThis);
+    builtParts.push(`${e.head}：${bodyText}`);
+    remainingBodyBudget = Math.max(0, remainingBodyBudget - bodyText.length);
+  }
+
+  let out = `${PREFIX}${builtParts.join(SEP)}${TRUNC_TAIL}${SUFFIX}`;
+  // 极端长昵称兜底：硬保总长 ≤ totalBudget
+  if (out.length > totalBudget) {
+    const maxContentLen = Math.max(12, totalBudget - PREFIX.length - SUFFIX.length - TRUNC_TAIL.length);
+    const trimmedContent = truncateSmart(builtParts.join(SEP), maxContentLen).text;
+    out = `${PREFIX}${trimmedContent}${TRUNC_TAIL}${SUFFIX}`;
+  }
+  return out;
 }
