@@ -612,6 +612,7 @@ function notifySummaryOnMessage(chatKey, { isProactive = false, isOwnerSender = 
       summaryConfig: config.summary,
       botName,
       ownerId: config.ownerId,
+      ownerTitle: config.identity?.ownerTitle || '主人',
       isProactive,
       log,
     });
@@ -707,6 +708,7 @@ function triggerBackgroundSummaryWarmup() {
       summaryConfig: config.summary,
       botName,
       ownerId: config.ownerId,
+      ownerTitle: config.identity?.ownerTitle || '主人',
       log,
     });
   }

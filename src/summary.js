@@ -307,12 +307,33 @@ function cleanSummaryOutput(raw, maxChars = 480) {
   return s;
 }
 
-function formatCompactRawDigest(rows, { botName = '我', maxPerMsg = 48, maxTotalChars = 220 } = {}) {
+const INVISIBLE_CONTROL_RE = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g;
+
+function cleanSpeakerName(raw, fallback = '对方') {
+  const s = String(raw ?? '')
+    .replace(INVISIBLE_CONTROL_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (s || fallback).slice(0, 16);
+}
+
+function resolveTranscriptSpeaker(row, { botName = '机器人', ownerId = 0, ownerTitle = '主人' } = {}) {
+  if (row?.is_self) return cleanSpeakerName(botName, '机器人');
+  if (ownerId && String(row?.who || '') === String(ownerId)) {
+    return cleanSpeakerName(ownerTitle, '主人');
+  }
+  return cleanSpeakerName(row?.who_name || row?.who, '对方');
+}
+
+function formatCompactRawDigest(
+  rows,
+  { botName = '机器人', ownerId = 0, ownerTitle = '主人', maxPerMsg = 48, maxTotalChars = 220 } = {}
+) {
   const parts = [];
   let total = 0;
   for (const r of rows) {
     const hhmm = formatHHMM(r.ts);
-    const who = r.is_self ? botName : String(r.who_name || r.who || '群友').slice(0, 10);
+    const who = resolveTranscriptSpeaker(r, { botName, ownerId, ownerTitle }).slice(0, 10);
     const body = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, maxPerMsg);
     if (!body) continue;
     const seg = `${hhmm ? `${hhmm} ` : ''}${who}: ${body}`;
@@ -334,8 +355,9 @@ export async function refreshChatSummary({
   helperClient,
   preferredModel = '',
   summaryConfig = {},
-  botName = '我',
+  botName = '机器人',
   ownerId = 0,
+  ownerTitle = '主人',
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   summaryFilePath = DEFAULT_SUMMARY_PATH,
   log = () => {},
@@ -422,12 +444,14 @@ export async function refreshChatSummary({
     let text = '';
     let mode = 'llm';
     if (isUltraShort) {
-      text = formatCompactRawDigest(rows, { botName, maxPerMsg: 60, maxTotalChars: 180 });
+      text = formatCompactRawDigest(rows, { botName, ownerId, ownerTitle, maxPerMsg: 60, maxTotalChars: 180 });
       mode = 'raw_short';
     } else {
+      const cleanBot = cleanSpeakerName(botName, '机器人');
+      const cleanOwner = cleanSpeakerName(ownerTitle, '主人');
       const transcript = rows
         .map((r) => {
-          const who = r.is_self ? botName : String(r.who_name || r.who || '对方').slice(0, 16);
+          const who = resolveTranscriptSpeaker(r, { botName: cleanBot, ownerId, ownerTitle: cleanOwner });
           const body = String(r.text || '').replace(/\s+/g, ' ').slice(0, 120);
           return `${formatShortTs(r.ts)} ${who}: ${body}`;
         })
@@ -436,11 +460,12 @@ export async function refreshChatSummary({
       const targetCap = Math.max(140, maxChars - 40);
       const sceneLabel = isGroup ? '群聊' : '私聊';
       const prompt =
-        `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，从零重写一份紧凑新鲜的中文脉络摘要，供角色「${botName}」精准接上当下正在聊的话题。\n` +
+        `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，用纯第三人称客观视角从零重写一份紧凑新鲜的中文脉络摘要，供角色「${cleanBot}」精准接上当下正在聊的话题。\n` +
         `要求：\n` +
-        `1. 总字数严格控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
-        `2. 重点写【后半段最新正在聊的话题、最新结论、关键细节与明确约定/安排】，以及刚玩过的梗/外号原词；较早已经结束的闲聊一笔带过或直接略去；\n` +
-        `3. 严格忠于下面原文，不得脑补或编造未出现的信息。\n\n` +
+        `1. 必须写明具体主语和对象：每一件事都要清楚写出是谁说的、问谁的、谁做的（直接使用记录里的人名，如「${cleanOwner}」「${cleanBot}」或具体群友昵称），严禁使用第一/第二人称“我”“你”，严禁直接照抄寒暄原句（如“早啊”“哈”）导致主语混淆；\n` +
+        `2. 总字数严格控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
+        `3. 重点写【后半段最新正在聊的话题、最终确认的结论、关键细节与明确约定/安排】；若前面有口误、记混或已被纠正的误会，必须明确写出纠正后的真实结论，切勿把已作废的误会当成现状；\n` +
+        `4. 严格忠于下面原文，不得脑补或编造未出现的信息。\n\n` +
         `【近期对话记录（按时间从早到晚，共 ${rows.length} 条）】\n${transcript}`;
 
       const raw = await helperClient.quickText(prompt, {
@@ -496,8 +521,9 @@ export function noteMessageForSummary({
   helperClient,
   preferredModel = '',
   summaryConfig = {},
-  botName = '我',
+  botName = '机器人',
   ownerId = 0,
+  ownerTitle = '主人',
   isProactive = false,
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   summaryFilePath = DEFAULT_SUMMARY_PATH,
@@ -533,6 +559,7 @@ export function noteMessageForSummary({
         summaryConfig,
         botName,
         ownerId,
+        ownerTitle,
         memoryDbPath,
         summaryFilePath,
         log,
@@ -554,6 +581,7 @@ export function noteMessageForSummary({
     summaryConfig,
     botName,
     ownerId,
+    ownerTitle,
     memoryDbPath,
     summaryFilePath,
     log,
@@ -569,8 +597,9 @@ export async function warmupSummaries({
   helperClient,
   preferredModel = '',
   summaryConfig = {},
-  botName = '我',
+  botName = '机器人',
   ownerId = 0,
+  ownerTitle = '主人',
   memoryDbPath = DEFAULT_MEMORY_DB_PATH,
   summaryFilePath = DEFAULT_SUMMARY_PATH,
   log = () => {},
@@ -594,6 +623,7 @@ export async function warmupSummaries({
       summaryConfig,
       botName,
       ownerId,
+      ownerTitle,
       memoryDbPath,
       summaryFilePath,
       log,
@@ -657,6 +687,8 @@ function formatSummaryCutoff(rec) {
 export function buildSummaryContext({
   chatKey,
   ownerId = 0,
+  ownerTitle = '主人',
+  botName = '我',
   allowGroups = [],
   trustedGroups = [],
   privateMemoryGroups = [],
@@ -757,7 +789,7 @@ export function buildSummaryContext({
         }
         if (newRows.length > 0) {
           const tail = newRows.slice(-maxReviveRawLines);
-          const digest = formatCompactRawDigest(tail, { maxPerMsg: 48, maxTotalChars: 220 });
+          const digest = formatCompactRawDigest(tail, { botName, ownerId, ownerTitle, maxPerMsg: 48, maxTotalChars: 220 });
           if (digest) {
             return {
               state: 'reviving_raw',
@@ -804,7 +836,7 @@ export function buildSummaryContext({
       }
       if (rows.length > 0) {
         const tail = rows.slice(-maxReviveRawLines);
-        const digest = formatCompactRawDigest(tail, { maxPerMsg: 48, maxTotalChars: 220 });
+        const digest = formatCompactRawDigest(tail, { botName, ownerId, ownerTitle, maxPerMsg: 48, maxTotalChars: 220 });
         if (digest) {
           return {
             state: 'reviving_raw',
@@ -974,6 +1006,8 @@ export function readSummariesForTool({
   groupId = '',
   scope = 'all',
   ownerId = 0,
+  ownerTitle = '主人',
+  botName = '机器人',
   allowGroups = [],
   trustedGroups = [],
   privateMemoryGroups = [],
@@ -1095,7 +1129,7 @@ export function readSummariesForTool({
           inactiveMinutes: lastTs > 0 ? Math.max(0, Math.round((nowSec - lastTs) / 60)) : 0,
           lastHumanMsgTime: formatShortTs(lastTs),
           sourceCount: rows.length,
-          summary: formatCompactRawDigest(rows.slice(-4), { maxPerMsg: 60, maxTotalChars: 240 }),
+          summary: formatCompactRawDigest(rows.slice(-4), { botName, ownerId, ownerTitle, maxPerMsg: 60, maxTotalChars: 240 }),
           note: '该群今日尚未生成正式摘要，以上为今日最近原话节选',
         });
       }
