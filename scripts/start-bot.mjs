@@ -11,10 +11,11 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CODE_ROOT, parseBotCliArgs } from '../src/runtime.js';
+import { CODE_ROOT, loadLayeredEnv, parseBotCliArgs } from '../src/runtime.js';
+import { ensureSnowLumaReady } from '../src/snowluma-ensure.js';
 
 const cliArgs = process.argv.slice(2);
-const { dataDir, botName } = parseBotCliArgs(cliArgs);
+const { dataDir, botName, snowlumaDir } = parseBotCliArgs(cliArgs);
 const targetDir = dataDir ? path.resolve(dataDir) : CODE_ROOT;
 const isSubBot = path.resolve(targetDir).toLowerCase() !== path.resolve(CODE_ROOT).toLowerCase();
 
@@ -41,6 +42,19 @@ const initRes = spawnSync(process.execPath, initArgs, {
 });
 if ((initRes.status ?? 1) !== 0) {
   process.exit(initRes.status ?? 1);
+}
+
+// 1.5 若配置了 SNOWLUMA_DIR / installDir，自动确保 SnowLuma 配置完整、化解端口冲突并在未启动时后台拉起
+loadLayeredEnv(CODE_ROOT, targetDir);
+try {
+  await ensureSnowLumaReady({
+    snowlumaDir,
+    botConfigPath: configPath,
+    autoLaunch: !cliArgs.includes('--no-snowluma-launch'),
+    log: console.log,
+  });
+} catch (err) {
+  console.warn('[snowluma-ensure] 预检异常（已跳过，继续启动桥接）:', err?.message || err);
 }
 
 // 2. 启动主程序（由 src/bootstrap.js 自动完成分层 .env 加载：根目录兜底 + Bot 目录 .env 覆盖）

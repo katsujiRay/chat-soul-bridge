@@ -7,7 +7,11 @@
     "httpUrl": "http://127.0.0.1:3000",
     "accessToken": "your_http_access_token",
     "botId": 1000000000,
-    "_comment_fields": "wsUrl=正向WebSocket地址; httpUrl=HTTP接口地址; accessToken=HTTP鉴权令牌; botId=机器人自身账号(必填,用于过滤自发消息与识别@)"
+    "installDir": "",
+    "autoEnsure": true,
+    "autoLaunch": true,
+    "launchWaitSeconds": 15,
+    "_comment_fields": "wsUrl=正向WebSocket地址; httpUrl=HTTP接口地址; accessToken=HTTP鉴权令牌; botId=机器人自身账号(必填); installDir=可选SnowLuma安装目录(留空则读.env的SNOWLUMA_DIR); autoEnsure=启动前自动检测端口冲突并同步onebot配置; autoLaunch=未启动时自动后台拉起SnowLuma并等待挂载"
   },
 
   "llm": {
