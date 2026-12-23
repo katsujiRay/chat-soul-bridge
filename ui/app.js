@@ -161,6 +161,8 @@ const state = {
   summariesData: null,
   timelineData: null,
   timelineEditingIdx: null,
+  probeSeq: 0,
+  lastProbeAt: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -315,6 +317,49 @@ async function loadBots() {
   renderBotDropdown();
 }
 
+async function runAutoProbe({ silent = true } = {}) {
+  const pill = $('probeStatus');
+  const btn = $('probeBtn');
+  if (!pill || !state.currentBotId) return;
+  const seq = ++state.probeSeq;
+  const botId = state.currentBotId;
+  if (!silent || pill.classList.contains('status-idle')) {
+    pill.className = 'status-pill status-idle';
+    pill.textContent = 'SnowLuma 探测中...';
+  }
+  btn?.classList.add('spinning');
+  try {
+    const res = await api(`/api/probe?bot=${encodeURIComponent(botId)}`, {
+      method: 'POST',
+      body: {
+        httpUrl: state.config?.snowluma?.httpUrl || '',
+        accessToken: state.config?.snowluma?.accessToken || '',
+      },
+    });
+    if (seq !== state.probeSeq) return;
+    state.lastProbeAt = Date.now();
+    if (res.online) {
+      pill.className = 'status-pill status-ok';
+      pill.textContent = `在线 · ${res.nickname || res.userId}`;
+      pill.title = `SnowLuma 在线：${res.httpUrl} (${res.userId})`;
+    } else {
+      pill.className = 'status-pill status-off';
+      pill.textContent = 'SnowLuma 未连接';
+      pill.title = `未能连接：${res.httpUrl || '未配置 httpUrl'}`;
+    }
+  } catch (err) {
+    if (seq !== state.probeSeq) return;
+    pill.className = 'status-pill status-off';
+    pill.textContent = 'SnowLuma 探测失败';
+    pill.title = err.message || '探测异常';
+    if (!silent) showToast(err.message, 'err');
+  } finally {
+    if (seq === state.probeSeq) {
+      btn?.classList.remove('spinning');
+    }
+  }
+}
+
 async function loadConfigForCurrentBot() {
   const data = await api(`/api/config?bot=${encodeURIComponent(state.currentBotId)}`);
   state.config = data.config || {};
@@ -326,8 +371,10 @@ async function loadConfigForCurrentBot() {
   $('pathHint').textContent = state.configPath;
   $('pathHint').title = state.configPath;
   $('probeStatus').className = 'status-pill status-idle';
-  $('probeStatus').textContent = '未探测';
+  $('probeStatus').textContent = 'SnowLuma 探测中...';
   updateDirtyIndicator();
+  // 自动异步探测当前实例的 SnowLuma 在线状态
+  runAutoProbe({ silent: true });
 }
 
 async function loadEnv(scope) {
@@ -2089,6 +2136,7 @@ async function saveCurrent() {
     updateDirtyIndicator();
     renderContent();
     showToast('已保存 config.json（保留全部注释并已备份 .bak-ui）');
+    runAutoProbe({ silent: true });
   } catch (err) {
     showToast(`保存失败: ${err.message}`, 'err');
   }
@@ -2197,31 +2245,18 @@ async function init() {
     showToast('已恢复到磁盘上的最新内容');
   });
 
-  $('probeBtn').addEventListener('click', async () => {
-    const pill = $('probeStatus');
-    pill.className = 'status-pill status-idle';
-    pill.textContent = '探测中...';
-    try {
-      const res = await api(`/api/probe?bot=${encodeURIComponent(state.currentBotId)}`, {
-        method: 'POST',
-        body: {
-          httpUrl: state.config?.snowluma?.httpUrl || '',
-          accessToken: state.config?.snowluma?.accessToken || '',
-        },
-      });
-      if (res.online) {
-        pill.className = 'status-pill status-ok';
-        pill.textContent = `在线 · ${res.nickname || res.userId}`;
-        pill.title = `${res.httpUrl} (${res.userId})`;
-      } else {
-        pill.className = 'status-pill status-off';
-        pill.textContent = '未连接';
-        pill.title = res.httpUrl;
-      }
-    } catch (err) {
-      pill.className = 'status-pill status-off';
-      pill.textContent = '探测失败';
-      showToast(err.message, 'err');
+  $('probeBtn').addEventListener('click', () => runAutoProbe({ silent: false }));
+
+  // 每 30 秒静默自动巡检一次 SnowLuma 在线状态（仅在页面可见时触发）
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && state.currentBotId) {
+      runAutoProbe({ silent: true });
+    }
+  }, 30_000);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.currentBotId && Date.now() - state.lastProbeAt > 15_000) {
+      runAutoProbe({ silent: true });
     }
   });
 
