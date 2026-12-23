@@ -350,3 +350,59 @@ export function applyEnvUpdates(existingRaw, items = []) {
   const out = nextLines.join(eol).replace(/(?:\r?\n)+$/, '');
   return out ? `${out}${eol}` : '';
 }
+
+/** 安全解析 Bot 目录下的日记目录（防路径穿越） */
+export function resolveBotDiaryDir(botDir, botConfig = {}) {
+  const rel = String(botConfig?.paths?.diaryDir || 'tools/Diary').trim() || 'tools/Diary';
+  const base = path.resolve(botDir);
+  const full = path.resolve(base, rel);
+  if (full !== base && !full.startsWith(base + path.sep)) {
+    return path.join(base, 'tools', 'Diary');
+  }
+  return full;
+}
+
+export function listDiaryDays(diaryDir) {
+  if (!fs.existsSync(diaryDir)) return [];
+  const files = fs
+    .readdirSync(diaryDir)
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/i.test(f))
+    .sort()
+    .reverse();
+  return files.map((fileName) => {
+    const day = fileName.slice(0, 10);
+    const fp = path.join(diaryDir, fileName);
+    let content = '';
+    let mtimeMs = 0;
+    try {
+      content = fs.readFileSync(fp, 'utf8');
+      mtimeMs = fs.statSync(fp).mtimeMs;
+    } catch {}
+    const preview = content
+      .replace(/^#.*$/gm, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    return { day, fileName, length: content.length, preview, mtimeMs };
+  });
+}
+
+export function getAffectionTierLabel(score) {
+  const s = Number(score || 0);
+  if (s >= 90) return '灵魂羁绊';
+  if (s >= 78) return '亲密依赖';
+  if (s >= 65) return '非常信任';
+  if (s >= 50) return '熟悉友好';
+  if (s >= 35) return '略显生疏';
+  return '戒备冷淡';
+}
+
+export function getMoodTierLabel(value) {
+  const v = Number(value || 0);
+  if (v >= 50) return '超开心';
+  if (v >= 15) return '心情不错';
+  if (v > -15) return '平静';
+  if (v > -45) return '有点低落';
+  return '很难过';
+}
+

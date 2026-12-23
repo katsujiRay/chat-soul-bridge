@@ -7,49 +7,13 @@ if (tokenFromUrl) {
 }
 const UI_TOKEN = sessionStorage.getItem('soul_ui_token') || '';
 
-const PLACEHOLDER_VIEWS = {
-  'view:emotion': {
-    icon: '💖',
-    title: '心情 / 好感度',
-    desc: '后续将在此展示当前 Bot 的即时心情值、对主人的好感度等级与最近情绪变化轨迹。',
-    source: 'state/emotion.json',
-    slotId: 'emotion-panel',
-  },
-  'view:diary': {
-    icon: '📔',
-    title: '小本本 · 日记',
-    desc: '后续将在此按日期浏览和编辑每日自动/手动生成的角色日记。',
-    source: 'tools/Diary/*.md',
-    slotId: 'diary-panel',
-  },
-  'view:todos': {
-    icon: '📌',
-    title: '小本本 · 待办',
-    desc: '后续将在此查看、添加、勾选完成或清理动态待办小纸条与定时提醒。',
-    source: 'state/todos.json',
-    slotId: 'todos-panel',
-  },
-  'view:long-memory': {
-    icon: '🗂️',
-    title: '小本本 · 长期小本本',
-    desc: '后续将在此查看与维护 Bot 长期记住的主人偏好、习惯与重要事实。',
-    source: 'state/memory.md',
-    slotId: 'long-memory-panel',
-  },
-  'view:summaries': {
-    icon: '📝',
-    title: '总结',
-    desc: '后续将在此查看今日各群与私聊的滚动总结、活跃/归档状态及手动刷新入口。',
-    source: 'state/summaries.json',
-    slotId: 'summaries-panel',
-  },
-  'view:timeline': {
-    icon: '🗓️',
-    title: '时间线',
-    desc: '后续将在此展示今日共享大事记时间轴与跨聊最新进展节点。',
-    source: 'state/today-timeline.json',
-    slotId: 'timeline-panel',
-  },
+const DATA_VIEW_META = {
+  'view:emotion': { searchPlaceholder: '当前页为心情/好感度视图...' },
+  'view:diary': { searchPlaceholder: '按日期或摘要关键词筛选日记...' },
+  'view:todos': { searchPlaceholder: '筛选待办内容或到期时间...' },
+  'view:long-memory': { searchPlaceholder: '按标题或正文筛选长期小本本...' },
+  'view:summaries': { searchPlaceholder: '按会话号或摘要正文筛选总结...' },
+  'view:timeline': { searchPlaceholder: '按时间、来源或事件筛选时间线...' },
 };
 
 const TAB_SECTIONS = {
@@ -179,6 +143,24 @@ const state = {
   envRawText: '',
   envDirty: false,
   revealedSecrets: new Set(),
+  // 6 个数据视图缓存状态
+  viewLoading: false,
+  viewError: '',
+  emotionData: null,
+  diaryList: [],
+  diaryDir: '',
+  diarySelectedDay: '',
+  diaryContent: '',
+  diaryDraft: '',
+  diaryEditing: false,
+  diaryExisted: false,
+  todosData: null,
+  todoEditingId: null,
+  memoryData: null,
+  memoryEditingKey: null,
+  summariesData: null,
+  timelineData: null,
+  timelineEditingIdx: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -237,14 +219,24 @@ function isConfigDirty() {
   return JSON.stringify(state.config) !== state.originalConfigStr;
 }
 
-function isPlaceholderTab(tab = state.currentTab) {
-  return Boolean(PLACEHOLDER_VIEWS[tab]);
+function isDataViewTab(tab = state.currentTab) {
+  return Boolean(DATA_VIEW_META[tab]);
+}
+
+function updateSearchPlaceholder() {
+  const input = $('searchInput');
+  if (!input) return;
+  if (isDataViewTab()) {
+    input.placeholder = DATA_VIEW_META[state.currentTab].searchPlaceholder;
+  } else {
+    input.placeholder = '搜索任意配置项（如：延时、总结、端口、闪回、印象、model）...';
+  }
 }
 
 function updateDirtyIndicator() {
-  const inPlaceholder = isPlaceholderTab();
-  $('saveBtn').classList.toggle('hidden', inPlaceholder);
-  if (inPlaceholder) {
+  const inDataView = isDataViewTab();
+  $('saveBtn').classList.toggle('hidden', inDataView);
+  if (inDataView) {
     $('dirtyBadge').classList.add('hidden');
     $('discardBtn').classList.add('hidden');
     return;
@@ -295,11 +287,18 @@ function renderBotDropdown() {
         return;
       }
       state.currentBotId = b.id;
+      state.diarySelectedDay = '';
+      state.diaryEditing = false;
+      state.todoEditingId = null;
+      state.memoryEditingKey = null;
+      state.timelineEditingIdx = null;
       renderBotDropdown();
       await loadConfigForCurrentBot();
       if (state.currentTab === 'env') {
         const target = state.bots.find((x) => x.id === state.currentBotId);
         await loadEnv(target && !target.isRoot ? state.currentBotId : 'root');
+      } else if (isDataViewTab()) {
+        await loadDataView(state.currentTab);
       }
       renderContent();
     });
@@ -913,38 +912,1114 @@ function renderSearchResults(query) {
   return frag;
 }
 
-function renderPlaceholderTab(tabKey) {
-  const meta = PLACEHOLDER_VIEWS[tabKey];
-  const current = state.bots.find((b) => b.id === state.currentBotId);
-  const botLabel = current?.botName || current?.id || '当前实例';
-  const card = document.createElement('section');
-  card.className = 'placeholder-card';
-  card.innerHTML = `
-    <div class="placeholder-head">
-      <div class="placeholder-title">${meta.icon} ${escapeHtml(meta.title)}</div>
-      <span class="placeholder-badge">占位模块 · 待接入</span>
+function formatLocalDay(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatLocalHm(msOrDate = new Date()) {
+  const d = msOrDate instanceof Date ? msOrDate : new Date(Number(msOrDate) || Date.now());
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatLocalDateTime(ms) {
+  const n = Number(ms || 0);
+  if (!n) return '';
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${formatLocalDay(d)} ${formatLocalHm(d)}`;
+}
+
+function formatWeekdayZh(dayStr) {
+  const m = String(dayStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()] || '';
+}
+
+function renderSafeMarkdown(mdText) {
+  const lines = String(mdText || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+  };
+  const inline = (s) =>
+    escapeHtml(s)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) {
+      closeList();
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      closeList();
+      out.push(`<h3>${inline(line.slice(4))}</h3>`);
+    } else if (line.startsWith('## ')) {
+      closeList();
+      out.push(`<h2>${inline(line.slice(3))}</h2>`);
+    } else if (line.startsWith('# ')) {
+      closeList();
+      out.push(`<h1>${inline(line.slice(2))}</h1>`);
+    } else if (line.startsWith('> ')) {
+      closeList();
+      out.push(`<blockquote>${inline(line.slice(2))}</blockquote>`);
+    } else if (/^[-*]\s+/.test(line)) {
+      if (!inList) {
+        out.push('<ul>');
+        inList = true;
+      }
+      out.push(`<li>${inline(line.replace(/^[-*]\s+/, ''))}</li>`);
+    } else {
+      closeList();
+      out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  closeList();
+  return out.join('\n') || '<p style="color:var(--text-muted)">（这篇日记目前是空的）</p>';
+}
+
+function getCurrentBotName() {
+  const cur = state.bots.find((b) => b.id === state.currentBotId);
+  return cur?.botName || (cur?.isRoot ? '根目录默认实例' : cur?.id || '当前实例');
+}
+
+async function loadDiaryDay(day, { edit = false } = {}) {
+  state.diarySelectedDay = day;
+  state.diaryEditing = edit;
+  const res = await api(`/api/diary?bot=${encodeURIComponent(state.currentBotId)}&day=${encodeURIComponent(day)}`);
+  state.diaryExisted = Boolean(res.existed);
+  state.diaryContent = res.content || '';
+  if (!res.existed && edit) {
+    const wk = formatWeekdayZh(day);
+    state.diaryDraft = `# ${day}${wk ? ` ${wk}` : ''}\n\n`;
+  } else {
+    state.diaryDraft = state.diaryContent;
+  }
+}
+
+async function loadDataView(tabKey) {
+  state.viewLoading = true;
+  state.viewError = '';
+  const botQ = `bot=${encodeURIComponent(state.currentBotId)}`;
+  try {
+    if (tabKey === 'view:emotion') {
+      state.emotionData = await api(`/api/emotion?${botQ}`);
+    } else if (tabKey === 'view:diary') {
+      const listRes = await api(`/api/diaries?${botQ}`);
+      state.diaryDir = listRes.diaryDir || '';
+      state.diaryList = listRes.days || [];
+      const validSelected = state.diarySelectedDay && state.diaryList.some((d) => d.day === state.diarySelectedDay);
+      const pickDay = validSelected ? state.diarySelectedDay : state.diaryList[0]?.day || '';
+      if (pickDay) {
+        await loadDiaryDay(pickDay, { edit: false });
+      } else {
+        state.diarySelectedDay = '';
+        state.diaryContent = '';
+        state.diaryDraft = '';
+        state.diaryExisted = false;
+        state.diaryEditing = false;
+      }
+    } else if (tabKey === 'view:todos') {
+      state.todosData = await api(`/api/todos?${botQ}`);
+    } else if (tabKey === 'view:long-memory') {
+      state.memoryData = await api(`/api/memory?${botQ}`);
+    } else if (tabKey === 'view:summaries') {
+      state.summariesData = await api(`/api/summaries?${botQ}`);
+    } else if (tabKey === 'view:timeline') {
+      state.timelineData = await api(`/api/timeline?${botQ}`);
+    }
+  } catch (err) {
+    state.viewError = err.message || String(err);
+  } finally {
+    state.viewLoading = false;
+  }
+}
+
+async function refreshCurrentDataView() {
+  await loadDataView(state.currentTab);
+  renderContent();
+}
+
+function renderEmotionView() {
+  const frag = document.createDocumentFragment();
+  const payload = state.emotionData || {};
+  const data = payload.data || {};
+  const aff = data.affection || { score: 50, history: [] };
+  const mood = data.mood || { value: 0, reason: '', history: [] };
+  const affScore = Math.max(0, Math.min(100, Number(aff.score ?? 50)));
+  const moodVal = Math.max(-100, Math.min(100, Number(mood.value ?? 0)));
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">💖 心情 / 好感度 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub">
+        <span>数据源：<code>${escapeHtml(payload.filePath || 'state/emotion.json')}</code></span>
+        ${payload.existed === false ? '<span class="pill pill-warn">尚未生成，调整后将自动创建</span>' : ''}
+      </div>
     </div>
-    <div class="placeholder-desc">${escapeHtml(meta.desc)}</div>
-    <div class="placeholder-slot" id="${escapeHtml(meta.slotId)}" data-slot="${escapeHtml(meta.slotId)}" data-bot="${escapeHtml(state.currentBotId)}">
-      <div class="placeholder-slot-icon">${meta.icon}</div>
-      <div>「${escapeHtml(botLabel)}」的 ${escapeHtml(meta.title)} 面板占位区</div>
-      <div class="placeholder-slot-meta">数据源：${escapeHtml(meta.source)}</div>
+    <div class="view-actions">
+      <button id="refreshEmotionBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
     </div>
   `;
-  return card;
+  header.querySelector('#refreshEmotionBtn').addEventListener('click', refreshCurrentDataView);
+  frag.appendChild(header);
+
+  // 顶部双指标卡片
+  const topGrid = document.createElement('div');
+  topGrid.className = 'data-grid-2';
+
+  // 好感度卡
+  const affCard = document.createElement('section');
+  affCard.className = 'stat-card';
+  affCard.innerHTML = `
+    <div class="stat-top">
+      <div>
+        <div class="mini-label">对主人的好感度</div>
+        <div class="stat-value-row">
+          <span class="stat-big">${escapeHtml(String(affScore))}</span>
+          <span class="stat-max">/ 100</span>
+        </div>
+      </div>
+      <span class="pill pill-pink">${escapeHtml(payload.affectionTier || '普通')}</span>
+    </div>
+    <div class="meter-track"><div class="meter-fill-affection" style="width:${affScore}%"></div></div>
+    <div class="view-sub">
+      <span class="pill">今日互动增益：${escapeHtml(String(aff.dailyGain ?? 0))}</span>
+      <span class="pill">今日被动计数：${escapeHtml(String(aff.passiveCount ?? 0))}</span>
+    </div>
+    <div class="stat-adjust-form">
+      <div class="mini-label">手动微调好感度</div>
+      <div class="stat-adjust-row">
+        <input id="affRange" type="range" min="0" max="100" step="1" value="${affScore}" />
+        <input id="affNum" type="number" class="num-input" min="0" max="100" step="0.5" value="${affScore}" />
+      </div>
+      <div class="stat-adjust-row">
+        <input id="affReason" type="text" class="text-input" placeholder="变动备注（如：通过面板手动调整）" />
+        <button id="saveAffBtn" type="button" class="btn btn-primary btn-sm">应用</button>
+      </div>
+    </div>
+  `;
+  const affRange = affCard.querySelector('#affRange');
+  const affNum = affCard.querySelector('#affNum');
+  affRange.addEventListener('input', () => { affNum.value = affRange.value; });
+  affNum.addEventListener('input', () => {
+    const n = Number(affNum.value);
+    if (Number.isFinite(n)) affRange.value = String(Math.max(0, Math.min(100, n)));
+  });
+  affCard.querySelector('#saveAffBtn').addEventListener('click', async () => {
+    try {
+      const nextScore = Number(affNum.value);
+      const reason = affCard.querySelector('#affReason').value.trim();
+      state.emotionData = await api(`/api/emotion?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { affectionScore: nextScore, affectionReason: reason || undefined },
+      });
+      renderContent();
+      showToast(`好感度已更新为 ${state.emotionData.data?.affection?.score}`);
+    } catch (err) {
+      showToast(`更新好感度失败: ${err.message}`, 'err');
+    }
+  });
+  topGrid.appendChild(affCard);
+
+  // 心情卡
+  const moodCard = document.createElement('section');
+  moodCard.className = 'stat-card';
+  const moodPct = Math.abs(moodVal) / 2;
+  const moodLeft = moodVal >= 0 ? 50 : 50 - moodPct;
+  const moodSign = moodVal > 0 ? `+${moodVal}` : String(moodVal);
+  const moodPillCls = moodVal >= 20 ? 'pill-ok' : moodVal <= -20 ? 'pill-danger' : 'pill-accent';
+  moodCard.innerHTML = `
+    <div class="stat-top">
+      <div>
+        <div class="mini-label">当前即时心情</div>
+        <div class="stat-value-row">
+          <span class="stat-big">${escapeHtml(moodSign)}</span>
+          <span class="stat-max">-100 ~ +100</span>
+        </div>
+      </div>
+      <span class="pill ${moodPillCls}">${escapeHtml(payload.moodTier || '平静')}</span>
+    </div>
+    <div class="meter-bipolar">
+      <div class="meter-center-tick"></div>
+      <div class="meter-bipolar-fill ${moodVal >= 0 ? 'pos' : 'neg'}" style="left:${moodLeft}%;width:${moodPct}%"></div>
+    </div>
+    <div class="stat-quote">
+      <div>${escapeHtml(mood.reason || '暂无心情备注')}</div>
+      ${mood.updatedAt ? `<div class="history-time" style="margin-top:4px">更新于 ${escapeHtml(formatLocalDateTime(mood.updatedAt))}</div>` : ''}
+    </div>
+    <div class="stat-adjust-form">
+      <div class="mini-label">手动微调心情</div>
+      <div class="stat-adjust-row">
+        <input id="moodRange" type="range" min="-100" max="100" step="1" value="${moodVal}" />
+        <input id="moodNum" type="number" class="num-input" min="-100" max="100" step="1" value="${moodVal}" />
+      </div>
+      <div class="stat-adjust-row">
+        <input id="moodReason" type="text" class="text-input" placeholder="心情原因（可选）" value="${escapeHtml(mood.reason || '')}" />
+        <button id="saveMoodBtn" type="button" class="btn btn-primary btn-sm">应用</button>
+      </div>
+    </div>
+  `;
+  const moodRange = moodCard.querySelector('#moodRange');
+  const moodNum = moodCard.querySelector('#moodNum');
+  moodRange.addEventListener('input', () => { moodNum.value = moodRange.value; });
+  moodNum.addEventListener('input', () => {
+    const n = Number(moodNum.value);
+    if (Number.isFinite(n)) moodRange.value = String(Math.max(-100, Math.min(100, n)));
+  });
+  moodCard.querySelector('#saveMoodBtn').addEventListener('click', async () => {
+    try {
+      const nextMood = Number(moodNum.value);
+      const reason = moodCard.querySelector('#moodReason').value.trim();
+      state.emotionData = await api(`/api/emotion?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { moodValue: nextMood, moodReason: reason },
+      });
+      renderContent();
+      showToast(`心情值已更新为 ${state.emotionData.data?.mood?.value}`);
+    } catch (err) {
+      showToast(`更新心情失败: ${err.message}`, 'err');
+    }
+  });
+  topGrid.appendChild(moodCard);
+  frag.appendChild(topGrid);
+
+  // 底部双历史轨迹
+  const histGrid = document.createElement('div');
+  histGrid.className = 'data-grid-2';
+
+  const makeHistoryCard = (title, rows, isAffection) => {
+    const card = document.createElement('section');
+    card.className = 'section-card';
+    card.innerHTML = `<div class="section-header"><div class="section-title">${title} <span class="pill">${rows.length} 条</span></div></div>`;
+    const list = document.createElement('div');
+    list.className = 'history-list';
+    if (!rows.length) {
+      list.innerHTML = '<div class="empty-state">暂无变动记录</div>';
+    } else {
+      [...rows].reverse().forEach((item) => {
+        const d = Number(item.delta || 0);
+        const deltaStr = d > 0 ? `+${d}` : String(d);
+        const deltaCls = d > 0 ? 'pill-ok' : d < 0 ? 'pill-danger' : '';
+        const val = isAffection ? item.score : item.value;
+        const row = document.createElement('div');
+        row.className = 'history-item';
+        row.innerHTML = `
+          <div class="history-left">
+            <div class="history-reason">${escapeHtml(item.reason || '日常波动')}</div>
+            <div class="history-time">${escapeHtml(item.time || '')}${item.type ? ` · ${escapeHtml(item.type)}` : ''}</div>
+          </div>
+          <div class="history-right">
+            <span class="pill ${deltaCls}">${escapeHtml(deltaStr)}</span>
+            ${val !== undefined ? `<span class="pill">→ ${escapeHtml(String(val))}</span>` : ''}
+          </div>
+        `;
+        list.appendChild(row);
+      });
+    }
+    card.appendChild(list);
+    return card;
+  };
+
+  histGrid.appendChild(makeHistoryCard('💗 好感度变化轨迹', Array.isArray(aff.history) ? aff.history : [], true));
+  histGrid.appendChild(makeHistoryCard('🌤️ 心情波动轨迹', Array.isArray(mood.history) ? mood.history : [], false));
+  frag.appendChild(histGrid);
+  return frag;
+}
+
+async function saveCurrentDiary() {
+  if (!state.diarySelectedDay) return;
+  try {
+    const res = await api(`/api/diary?bot=${encodeURIComponent(state.currentBotId)}`, {
+      method: 'POST',
+      body: { day: state.diarySelectedDay, content: state.diaryDraft },
+    });
+    state.diaryList = res.days || state.diaryList;
+    state.diaryContent = state.diaryDraft;
+    state.diaryExisted = true;
+    state.diaryEditing = false;
+    renderContent();
+    showToast(`已保存 ${state.diarySelectedDay} 的日记（自动留 .bak-ui 备份）`);
+  } catch (err) {
+    showToast(`保存日记失败: ${err.message}`, 'err');
+  }
+}
+
+function renderDiaryView() {
+  const frag = document.createDocumentFragment();
+  const q = state.searchQuery.trim().toLowerCase();
+  const filteredDays = q
+    ? state.diaryList.filter((d) => `${d.day} ${d.preview}`.toLowerCase().includes(q))
+    : state.diaryList;
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">📔 小本本 · 日记 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>共 ${state.diaryList.length} 篇</span><span>目录：<code>${escapeHtml(state.diaryDir || 'tools/Diary')}</code></span></div>
+    </div>
+    <div class="view-actions">
+      <input id="diaryCustomDate" type="date" class="text-input" style="width:150px;padding:5px 8px" value="${escapeHtml(state.diarySelectedDay || formatLocalDay())}" />
+      <button id="openCustomDayBtn" class="btn btn-ghost btn-sm" type="button">打开/新建该日</button>
+      <button id="newTodayDiaryBtn" class="btn btn-primary btn-sm" type="button">＋ 新建今日日记</button>
+      <button id="refreshDiaryBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+    </div>
+  `;
+  header.querySelector('#refreshDiaryBtn').addEventListener('click', refreshCurrentDataView);
+  header.querySelector('#newTodayDiaryBtn').addEventListener('click', async () => {
+    const today = formatLocalDay();
+    await loadDiaryDay(today, { edit: true });
+    renderContent();
+  });
+  header.querySelector('#openCustomDayBtn').addEventListener('click', async () => {
+    const day = header.querySelector('#diaryCustomDate').value.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      showToast('请选择有效日期', 'err');
+      return;
+    }
+    await loadDiaryDay(day, { edit: !state.diaryList.some((d) => d.day === day) });
+    renderContent();
+  });
+  frag.appendChild(header);
+
+  const layout = document.createElement('div');
+  layout.className = 'diary-layout';
+
+  // 左栏日期列表
+  const sideCard = document.createElement('aside');
+  sideCard.className = 'diary-sidebar-card';
+  sideCard.innerHTML = `<div class="section-header"><div class="section-title">📅 日期归档 <span class="pill">${filteredDays.length}</span></div></div>`;
+  const dayList = document.createElement('div');
+  dayList.className = 'diary-day-list';
+  if (!filteredDays.length) {
+    dayList.innerHTML = `<div class="empty-state">${q ? '没有匹配的日记' : '还没有写过日记，点上方「新建今日日记」吧'}</div>`;
+  } else {
+    for (const d of filteredDays) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `diary-day-item${d.day === state.diarySelectedDay ? ' active' : ''}`;
+      btn.innerHTML = `
+        <div class="diary-day-date">
+          <span>${escapeHtml(d.day)}</span>
+          <span class="field-code">${escapeHtml(formatWeekdayZh(d.day))}</span>
+        </div>
+        <div class="diary-day-preview">${escapeHtml(d.preview || '（空白日记）')}</div>
+      `;
+      btn.addEventListener('click', async () => {
+        await loadDiaryDay(d.day, { edit: false });
+        renderContent();
+      });
+      dayList.appendChild(btn);
+    }
+  }
+  sideCard.appendChild(dayList);
+  layout.appendChild(sideCard);
+
+  // 右栏正文 / 编辑器
+  const mainCard = document.createElement('section');
+  mainCard.className = 'diary-main-card';
+  if (!state.diarySelectedDay) {
+    mainCard.innerHTML = `
+      <div class="empty-state" style="margin:auto">
+        <div class="empty-state-icon">📔</div>
+        <div>请从左侧选择一篇日记，或点击右上角「新建今日日记」开始记录</div>
+      </div>
+    `;
+  } else {
+    const wk = formatWeekdayZh(state.diarySelectedDay);
+    const head = document.createElement('div');
+    head.className = 'section-header';
+    head.innerHTML = `
+      <div>
+        <div class="section-title">
+          ${escapeHtml(state.diarySelectedDay)} ${wk ? `<span class="pill">${escapeHtml(wk)}</span>` : ''}
+          ${!state.diaryExisted ? '<span class="pill pill-warn">未保存新日记</span>' : ''}
+        </div>
+      </div>
+      <div class="view-actions">
+        ${
+          state.diaryEditing
+            ? `<button id="cancelDiaryEditBtn" class="btn btn-ghost btn-sm" type="button">取消</button>
+               <button id="saveDiaryBtn" class="btn btn-primary btn-sm" type="button">💾 保存日记 (Ctrl+S)</button>`
+            : `<button id="editDiaryBtn" class="btn btn-primary btn-sm" type="button">✏️ 编辑</button>`
+        }
+        ${state.diaryExisted ? '<button id="delDiaryBtn" class="btn btn-danger btn-sm" type="button">🗑️ 删除</button>' : ''}
+      </div>
+    `;
+    head.querySelector('#editDiaryBtn')?.addEventListener('click', () => {
+      state.diaryDraft = state.diaryContent;
+      state.diaryEditing = true;
+      renderContent();
+    });
+    head.querySelector('#cancelDiaryEditBtn')?.addEventListener('click', () => {
+      state.diaryDraft = state.diaryContent;
+      state.diaryEditing = false;
+      renderContent();
+    });
+    head.querySelector('#saveDiaryBtn')?.addEventListener('click', saveCurrentDiary);
+    head.querySelector('#delDiaryBtn')?.addEventListener('click', async () => {
+      if (!confirm(`确定删除 ${state.diarySelectedDay} 的日记吗？（磁盘会保留 .bak-ui 备份）`)) return;
+      try {
+        const res = await api(`/api/diary?bot=${encodeURIComponent(state.currentBotId)}`, {
+          method: 'POST',
+          body: { day: state.diarySelectedDay, delete: true },
+        });
+        state.diaryList = res.days || [];
+        const nextDay = state.diaryList[0]?.day || '';
+        if (nextDay) {
+          await loadDiaryDay(nextDay, { edit: false });
+        } else {
+          state.diarySelectedDay = '';
+          state.diaryContent = '';
+          state.diaryDraft = '';
+          state.diaryExisted = false;
+          state.diaryEditing = false;
+        }
+        renderContent();
+        showToast('已删除日记');
+      } catch (err) {
+        showToast(`删除失败: ${err.message}`, 'err');
+      }
+    });
+    mainCard.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'diary-body';
+    if (state.diaryEditing) {
+      const ta = document.createElement('textarea');
+      ta.className = 'diary-editor';
+      ta.value = state.diaryDraft;
+      ta.placeholder = '支持 Markdown 标题（# / ##）、引用（>）与列表（-）...';
+      ta.addEventListener('input', () => {
+        state.diaryDraft = ta.value;
+      });
+      body.appendChild(ta);
+    } else {
+      const md = document.createElement('div');
+      md.className = 'diary-markdown';
+      md.innerHTML = renderSafeMarkdown(state.diaryContent);
+      body.appendChild(md);
+    }
+    mainCard.appendChild(body);
+  }
+  layout.appendChild(mainCard);
+  frag.appendChild(layout);
+  return frag;
+}
+
+function renderTodosView() {
+  const frag = document.createDocumentFragment();
+  const payload = state.todosData || { items: [] };
+  const allItems = Array.isArray(payload.items) ? payload.items : [];
+  const q = state.searchQuery.trim().toLowerCase();
+  const items = (q ? allItems.filter((it) => `${it.content} ${it.dueAt || ''}`.toLowerCase().includes(q)) : [...allItems]).sort(
+    (a, b) => (Number(a.dueAtMs || 9e15) - Number(b.dueAtMs || 9e15)) || (Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0))
+  );
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">📌 小本本 · 待办 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>共 ${allItems.length} 条未完成</span><span>数据源：<code>${escapeHtml(payload.filePath || 'state/todos.json')}</code></span></div>
+    </div>
+    <div class="view-actions">
+      <button id="refreshTodosBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+    </div>
+  `;
+  header.querySelector('#refreshTodosBtn').addEventListener('click', refreshCurrentDataView);
+  frag.appendChild(header);
+
+  const card = document.createElement('section');
+  card.className = 'section-card';
+
+  const addBar = document.createElement('div');
+  addBar.className = 'quick-add-bar';
+  addBar.innerHTML = `
+    <input id="newTodoContent" class="text-input grow" placeholder="输入新的待办事项（如：明早提醒喝水、买猫粮）..." />
+    <input id="newTodoDue" class="text-input due-input" placeholder="可选到期时间：+30m / 明天 09:00" />
+    <button id="addTodoBtn" class="btn btn-primary btn-sm" type="button">＋ 添加待办</button>
+  `;
+  const submitAdd = async () => {
+    const content = addBar.querySelector('#newTodoContent').value.trim();
+    const dueAt = addBar.querySelector('#newTodoDue').value.trim();
+    if (!content) {
+      showToast('请填写待办内容', 'err');
+      return;
+    }
+    try {
+      state.todosData = await api(`/api/todos?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { action: 'add', content, dueAt },
+      });
+      renderContent();
+      showToast('已添加待办小纸条');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  };
+  addBar.querySelector('#addTodoBtn').addEventListener('click', submitAdd);
+  addBar.querySelector('#newTodoContent').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitAdd();
+  });
+  addBar.querySelector('#newTodoDue').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitAdd();
+  });
+  card.appendChild(addBar);
+
+  const list = document.createElement('div');
+  list.className = 'todo-list';
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✨</div><div>${q ? '没有匹配的待办事项' : '当前没有待办小纸条，轻松惬意~'}</div></div>`;
+  } else {
+    const now = Date.now();
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'todo-item';
+      const isEditing = state.todoEditingId === it.id;
+      if (isEditing) {
+        row.innerHTML = `
+          <div class="todo-main" style="flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center">
+            <input class="text-input edit-todo-content" style="flex:1;min-width:200px" value="${escapeHtml(it.content)}" />
+            <input class="text-input edit-todo-due" style="width:210px" placeholder="到期时间（留空清除）" value="${escapeHtml(it.dueAt || '')}" />
+          </div>
+          <div class="todo-actions">
+            <button class="btn btn-primary btn-sm save-todo-btn" type="button">保存</button>
+            <button class="btn btn-ghost btn-sm cancel-todo-btn" type="button">取消</button>
+          </div>
+        `;
+        row.querySelector('.cancel-todo-btn').addEventListener('click', () => {
+          state.todoEditingId = null;
+          renderContent();
+        });
+        row.querySelector('.save-todo-btn').addEventListener('click', async () => {
+          const content = row.querySelector('.edit-todo-content').value.trim();
+          const dueAt = row.querySelector('.edit-todo-due').value.trim();
+          try {
+            state.todosData = await api(`/api/todos?bot=${encodeURIComponent(state.currentBotId)}`, {
+              method: 'POST',
+              body: { action: 'update', id: it.id, content, dueAt },
+            });
+            state.todoEditingId = null;
+            renderContent();
+            showToast('待办已更新');
+          } catch (err) {
+            showToast(err.message, 'err');
+          }
+        });
+      } else {
+        const overdue = Number(it.dueAtMs || 0) > 0 && Number(it.dueAtMs) < now;
+        const duePill = it.dueAt
+          ? `<span class="pill ${overdue ? 'pill-danger' : 'pill-accent'}">${overdue ? '⏰ 已逾期 · ' : '⏰ '}${escapeHtml(it.dueAt)}</span>`
+          : '<span class="pill">无固定期限</span>';
+        row.innerHTML = `
+          <div class="todo-main">
+            <div class="todo-content">${escapeHtml(it.content)}</div>
+            <div class="todo-meta">
+              ${duePill}
+              <span>#${escapeHtml(String(it.id))}</span>
+              ${it.createdAt ? `<span>创建于 ${escapeHtml(it.createdAt)}</span>` : ''}
+            </div>
+          </div>
+          <div class="todo-actions">
+            <button class="btn btn-ghost btn-sm edit-todo-btn" type="button">编辑</button>
+            <button class="btn btn-primary btn-sm done-todo-btn" type="button">✓ 完成</button>
+          </div>
+        `;
+        row.querySelector('.edit-todo-btn').addEventListener('click', () => {
+          state.todoEditingId = it.id;
+          renderContent();
+        });
+        row.querySelector('.done-todo-btn').addEventListener('click', async () => {
+          try {
+            state.todosData = await api(`/api/todos?bot=${encodeURIComponent(state.currentBotId)}`, {
+              method: 'POST',
+              body: { action: 'delete', id: it.id },
+            });
+            renderContent();
+            showToast(`已完成待办：${it.content}`);
+          } catch (err) {
+            showToast(err.message, 'err');
+          }
+        });
+      }
+      list.appendChild(row);
+    }
+  }
+  card.appendChild(list);
+  frag.appendChild(card);
+  return frag;
+}
+
+function renderLongMemoryView() {
+  const frag = document.createDocumentFragment();
+  const payload = state.memoryData || { items: [] };
+  const allItems = Array.isArray(payload.items) ? payload.items : [];
+  const q = state.searchQuery.trim().toLowerCase();
+  const items = q
+    ? allItems.filter((it) => `${it.key} ${it.value}`.toLowerCase().includes(q))
+    : allItems;
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">🗂️ 小本本 · 长期小本本 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>共 ${allItems.length} 条长期记忆</span><span>数据源：<code>${escapeHtml(payload.filePath || 'state/memory.json')}</code></span></div>
+    </div>
+    <div class="view-actions">
+      <button id="refreshMemBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+    </div>
+  `;
+  header.querySelector('#refreshMemBtn').addEventListener('click', refreshCurrentDataView);
+  frag.appendChild(header);
+
+  const card = document.createElement('section');
+  card.className = 'section-card';
+
+  const addBar = document.createElement('div');
+  addBar.className = 'quick-add-bar';
+  addBar.innerHTML = `
+    <input id="newMemKey" class="text-input" style="width:210px" placeholder="标题 / 关键词（如：口味偏好）" />
+    <input id="newMemVal" class="text-input grow" placeholder="长期记住的内容..." />
+    <button id="addMemBtn" class="btn btn-primary btn-sm" type="button">＋ 新增记忆</button>
+  `;
+  const submitMem = async () => {
+    const key = addBar.querySelector('#newMemKey').value.trim();
+    const value = addBar.querySelector('#newMemVal').value.trim();
+    if (!key || !value) {
+      showToast('标题和内容都不能为空', 'err');
+      return;
+    }
+    try {
+      state.memoryData = await api(`/api/memory?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { action: 'upsert', key, value },
+      });
+      renderContent();
+      showToast(`已写入长期记忆「${key}」`);
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  };
+  addBar.querySelector('#addMemBtn').addEventListener('click', submitMem);
+  addBar.querySelector('#newMemVal').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitMem();
+  });
+  card.appendChild(addBar);
+
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.innerHTML = `<div class="empty-state-icon">🗂️</div><div>${q ? '没有匹配的长期记忆' : '小本本里还没有记东西，可在上方手动添加'}</div>`;
+    card.appendChild(empty);
+  } else {
+    const grid = document.createElement('div');
+    grid.className = 'memory-grid';
+    for (const it of items) {
+      const mCard = document.createElement('article');
+      mCard.className = 'memory-card';
+      const isEditing = state.memoryEditingKey === it.key;
+      if (isEditing) {
+        mCard.innerHTML = `
+          <input class="text-input edit-mem-key" value="${escapeHtml(it.key)}" placeholder="记忆标题" />
+          <textarea class="textarea-input edit-mem-val" rows="4" placeholder="记忆正文">${escapeHtml(it.value)}</textarea>
+          <div class="memory-foot">
+            <span>正在编辑</span>
+            <div class="view-actions">
+              <button class="btn btn-ghost btn-sm cancel-mem-btn" type="button">取消</button>
+              <button class="btn btn-primary btn-sm save-mem-btn" type="button">💾 保存</button>
+            </div>
+          </div>
+        `;
+        mCard.querySelector('.cancel-mem-btn').addEventListener('click', () => {
+          state.memoryEditingKey = null;
+          renderContent();
+        });
+        mCard.querySelector('.save-mem-btn').addEventListener('click', async () => {
+          const nextKey = mCard.querySelector('.edit-mem-key').value.trim();
+          const nextVal = mCard.querySelector('.edit-mem-val').value.trim();
+          try {
+            state.memoryData = await api(`/api/memory?bot=${encodeURIComponent(state.currentBotId)}`, {
+              method: 'POST',
+              body: { action: 'upsert', oldKey: it.key, key: nextKey, value: nextVal },
+            });
+            state.memoryEditingKey = null;
+            renderContent();
+            showToast(`已更新记忆「${nextKey}」`);
+          } catch (err) {
+            showToast(err.message, 'err');
+          }
+        });
+      } else {
+        mCard.innerHTML = `
+          <div class="memory-card-head">
+            <div class="memory-key">${escapeHtml(it.key)}</div>
+          </div>
+          <div class="memory-val">${escapeHtml(it.value)}</div>
+          <div class="memory-foot">
+            <span>${it.updatedAt ? `更新于 ${escapeHtml(it.updatedAt)}` : '长期保存'}</span>
+            <div class="view-actions">
+              <button class="btn btn-ghost btn-sm edit-mem-btn" type="button">编辑</button>
+              <button class="btn btn-danger btn-sm del-mem-btn" type="button">删除</button>
+            </div>
+          </div>
+        `;
+        mCard.querySelector('.edit-mem-btn').addEventListener('click', () => {
+          state.memoryEditingKey = it.key;
+          renderContent();
+        });
+        mCard.querySelector('.del-mem-btn').addEventListener('click', async () => {
+          if (!confirm(`确定删除长期记忆「${it.key}」吗？`)) return;
+          try {
+            state.memoryData = await api(`/api/memory?bot=${encodeURIComponent(state.currentBotId)}`, {
+              method: 'POST',
+              body: { action: 'delete', key: it.key },
+            });
+            renderContent();
+            showToast(`已删除记忆「${it.key}」`);
+          } catch (err) {
+            showToast(err.message, 'err');
+          }
+        });
+      }
+      grid.appendChild(mCard);
+    }
+    card.appendChild(grid);
+  }
+  frag.appendChild(card);
+  return frag;
+}
+
+function renderSummariesView() {
+  const frag = document.createDocumentFragment();
+  const payload = state.summariesData || { meta: {}, items: [] };
+  const allItems = Array.isArray(payload.items) ? payload.items : [];
+  const q = state.searchQuery.trim().toLowerCase();
+  const items = q
+    ? allItems.filter((it) => `${it.label} ${it.chatKey} ${it.text}`.toLowerCase().includes(q))
+    : allItems;
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">📝 滚动聊天总结 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub">
+        <span class="pill">逻辑日：${escapeHtml(payload.meta?.day || '暂无')}</span>
+        <span>共 ${allItems.length} 个会话摘要</span>
+        <span>数据源：<code>${escapeHtml(payload.filePath || 'state/summaries.json')}</code></span>
+      </div>
+    </div>
+    <div class="view-actions">
+      <button id="refreshSumBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      ${allItems.length ? '<button id="clearAllSumBtn" class="btn btn-danger btn-sm" type="button">🧹 清空全部摘要</button>' : ''}
+    </div>
+  `;
+  header.querySelector('#refreshSumBtn').addEventListener('click', refreshCurrentDataView);
+  header.querySelector('#clearAllSumBtn')?.addEventListener('click', async () => {
+    if (!confirm('确定清空当前 Bot 今日所有会话的滚动摘要吗？（磁盘会保留 .bak-ui 备份）')) return;
+    try {
+      await api(`/api/summaries?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { action: 'clear_all' },
+      });
+      await refreshCurrentDataView();
+      showToast('已清空全部滚动摘要');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+  frag.appendChild(header);
+
+  if (!items.length) {
+    const emptyCard = document.createElement('section');
+    emptyCard.className = 'section-card';
+    emptyCard.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📝</div><div>${q ? '没有匹配的会话摘要' : '今日还没有生成滚动聊天总结'}</div></div>`;
+    frag.appendChild(emptyCard);
+    return frag;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'summary-list';
+  for (const it of items) {
+    const sCard = document.createElement('section');
+    sCard.className = 'summary-card';
+    const statusPill = it.active
+      ? '<span class="pill pill-ok">🟢 活跃注入中</span>'
+      : `<span class="pill pill-warn">📦 静默归档（${escapeHtml(String(it.inactiveMinutes))} 分钟）</span>`;
+    sCard.innerHTML = `
+      <div class="summary-card-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="section-title" style="font-size:14.5px">${it.isGroup ? '👥' : '💬'} ${escapeHtml(it.label)}</span>
+          ${it.isTrusted ? '<span class="pill pill-pink">亲密群互通</span>' : ''}
+          ${statusPill}
+        </div>
+        <div class="view-sub">
+          <span class="pill">来源 ${escapeHtml(String(it.sourceCount))} 条</span>
+          <span class="pill">模式 ${escapeHtml(it.mode || 'llm')}</span>
+          ${it.writtenAt ? `<span class="field-code">写于 ${escapeHtml(formatLocalDateTime(it.writtenAt))}</span>` : ''}
+        </div>
+      </div>
+      <div class="summary-card-body">
+        <textarea class="summary-textarea">${escapeHtml(it.text)}</textarea>
+        <div class="summary-foot">
+          <span class="field-code sum-char-count">${it.text.length} 字 · ${escapeHtml(it.chatKey)}</span>
+          <div class="view-actions">
+            <button class="btn btn-danger btn-sm del-sum-btn" type="button">🗑️ 删除该条</button>
+            <button class="btn btn-primary btn-sm save-sum-btn" type="button">💾 保存修改</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const ta = sCard.querySelector('.summary-textarea');
+    const countEl = sCard.querySelector('.sum-char-count');
+    ta.addEventListener('input', () => {
+      countEl.textContent = `${ta.value.length} 字 · ${it.chatKey}`;
+    });
+    sCard.querySelector('.save-sum-btn').addEventListener('click', async () => {
+      const nextText = ta.value.trim();
+      if (!nextText) {
+        showToast('摘要正文不能为空', 'err');
+        return;
+      }
+      try {
+        await api(`/api/summaries?bot=${encodeURIComponent(state.currentBotId)}`, {
+          method: 'POST',
+          body: { action: 'update', chatKey: it.chatKey, text: nextText },
+        });
+        await refreshCurrentDataView();
+        showToast(`已保存 ${it.label} 的摘要`);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+    sCard.querySelector('.del-sum-btn').addEventListener('click', async () => {
+      if (!confirm(`确定删除「${it.label}」的摘要吗？`)) return;
+      try {
+        await api(`/api/summaries?bot=${encodeURIComponent(state.currentBotId)}`, {
+          method: 'POST',
+          body: { action: 'delete', chatKey: it.chatKey },
+        });
+        await refreshCurrentDataView();
+        showToast(`已删除 ${it.label} 的摘要`);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+    list.appendChild(sCard);
+  }
+  frag.appendChild(list);
+  return frag;
+}
+
+function renderTimelineView() {
+  const frag = document.createDocumentFragment();
+  const payload = state.timelineData || { data: { day: '', items: [] } };
+  const tl = payload.data || { day: '', items: [] };
+  const allItems = Array.isArray(tl.items) ? tl.items : [];
+  const q = state.searchQuery.trim().toLowerCase();
+
+  const saveTimelineItems = async (nextItems, okMsg) => {
+    try {
+      state.timelineData = await api(`/api/timeline?bot=${encodeURIComponent(state.currentBotId)}`, {
+        method: 'POST',
+        body: { items: nextItems },
+      });
+      state.timelineEditingIdx = null;
+      renderContent();
+      showToast(okMsg);
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  };
+
+  const header = document.createElement('section');
+  header.className = 'view-header-card';
+  header.innerHTML = `
+    <div class="view-header-left">
+      <div class="view-title">🗓️ 今日共享大事记时间线 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub">
+        <span class="pill">日期：${escapeHtml(tl.day || formatLocalDay())}</span>
+        <span>共 ${allItems.length} 个节点</span>
+        ${tl.updatedAt ? `<span>更新于 ${escapeHtml(formatLocalDateTime(tl.updatedAt))}</span>` : ''}
+      </div>
+    </div>
+    <div class="view-actions">
+      <button id="refreshTlBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      ${allItems.length ? '<button id="clearTlBtn" class="btn btn-danger btn-sm" type="button">🧹 清空今日时间线</button>' : ''}
+    </div>
+  `;
+  header.querySelector('#refreshTlBtn').addEventListener('click', refreshCurrentDataView);
+  header.querySelector('#clearTlBtn')?.addEventListener('click', async () => {
+    if (!confirm('确定清空今日时间线的所有节点吗？（磁盘会保留 .bak-ui 备份）')) return;
+    await saveTimelineItems([], '已清空今日时间线');
+  });
+  frag.appendChild(header);
+
+  const card = document.createElement('section');
+  card.className = 'section-card';
+
+  const addBar = document.createElement('div');
+  addBar.className = 'quick-add-bar';
+  addBar.innerHTML = `
+    <input id="newTlTime" class="text-input" style="width:92px;font-family:ui-monospace,Consolas,monospace" value="${escapeHtml(formatLocalHm())}" placeholder="HH:MM" />
+    <select id="newTlSource" class="select-input" style="width:110px">
+      <option value="私聊">私聊</option>
+      <option value="亲密群">亲密群</option>
+      <option value="群聊">群聊</option>
+      <option value="日常">日常</option>
+    </select>
+    <input id="newTlText" class="text-input grow" placeholder="补充一条今日大事记节点..." />
+    <button id="addTlBtn" class="btn btn-primary btn-sm" type="button">＋ 添加节点</button>
+  `;
+  const submitNode = async () => {
+    const time = addBar.querySelector('#newTlTime').value.trim() || formatLocalHm();
+    const source = addBar.querySelector('#newTlSource').value.trim() || '私聊';
+    const text = addBar.querySelector('#newTlText').value.trim();
+    if (!text) {
+      showToast('请输入事件描述', 'err');
+      return;
+    }
+    await saveTimelineItems([...allItems, { time, source, text }], '已添加时间线节点');
+  };
+  addBar.querySelector('#addTlBtn').addEventListener('click', submitNode);
+  addBar.querySelector('#newTlText').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitNode();
+  });
+  card.appendChild(addBar);
+
+  const indexed = allItems
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => !q || `${item.time} ${item.source} ${item.text}`.toLowerCase().includes(q));
+
+  if (!indexed.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.innerHTML = `<div class="empty-state-icon">🗓️</div><div>${q ? '没有匹配的时间线节点' : '今日还没有时间线记录'}</div>`;
+    card.appendChild(empty);
+  } else {
+    const rail = document.createElement('div');
+    rail.className = 'timeline-rail';
+    for (const { item, idx } of indexed) {
+      const node = document.createElement('div');
+      node.className = 'timeline-node';
+      if (state.timelineEditingIdx === idx) {
+        node.innerHTML = `
+          <div class="timeline-node-main" style="flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center">
+            <input class="text-input edit-tl-time" style="width:86px" value="${escapeHtml(item.time || '')}" />
+            <input class="text-input edit-tl-source" style="width:96px" value="${escapeHtml(item.source || '')}" />
+            <input class="text-input edit-tl-text" style="flex:1;min-width:200px" value="${escapeHtml(item.text || '')}" />
+          </div>
+          <div class="timeline-actions">
+            <button class="btn btn-primary btn-sm save-tl-btn" type="button">保存</button>
+            <button class="btn btn-ghost btn-sm cancel-tl-btn" type="button">取消</button>
+          </div>
+        `;
+        node.querySelector('.cancel-tl-btn').addEventListener('click', () => {
+          state.timelineEditingIdx = null;
+          renderContent();
+        });
+        node.querySelector('.save-tl-btn').addEventListener('click', async () => {
+          const next = [...allItems];
+          next[idx] = {
+            time: node.querySelector('.edit-tl-time').value.trim() || '--:--',
+            source: node.querySelector('.edit-tl-source').value.trim() || '私聊',
+            text: node.querySelector('.edit-tl-text').value.trim(),
+          };
+          await saveTimelineItems(next, '时间线节点已更新');
+        });
+      } else {
+        const srcCls = item.source === '亲密群' ? 'pill-pink' : item.source === '私聊' ? 'pill-accent' : '';
+        node.innerHTML = `
+          <div class="timeline-node-main">
+            <div class="timeline-node-head">
+              <span class="timeline-time">${escapeHtml(item.time || '--:--')}</span>
+              <span class="pill ${srcCls}">${escapeHtml(item.source || '私聊')}</span>
+            </div>
+            <div class="timeline-text">${escapeHtml(item.text || '')}</div>
+          </div>
+          <div class="timeline-actions">
+            ${idx > 0 ? '<button class="btn btn-ghost btn-sm move-up-btn" type="button" title="上移">↑</button>' : ''}
+            ${idx < allItems.length - 1 ? '<button class="btn btn-ghost btn-sm move-down-btn" type="button" title="下移">↓</button>' : ''}
+            <button class="btn btn-ghost btn-sm edit-tl-btn" type="button">编辑</button>
+            <button class="btn btn-danger btn-sm del-tl-btn" type="button">删除</button>
+          </div>
+        `;
+        node.querySelector('.move-up-btn')?.addEventListener('click', async () => {
+          const next = [...allItems];
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          await saveTimelineItems(next, '已调整节点顺序');
+        });
+        node.querySelector('.move-down-btn')?.addEventListener('click', async () => {
+          const next = [...allItems];
+          [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+          await saveTimelineItems(next, '已调整节点顺序');
+        });
+        node.querySelector('.edit-tl-btn').addEventListener('click', () => {
+          state.timelineEditingIdx = idx;
+          renderContent();
+        });
+        node.querySelector('.del-tl-btn').addEventListener('click', async () => {
+          const next = allItems.filter((_, i) => i !== idx);
+          await saveTimelineItems(next, '已删除该时间线节点');
+        });
+      }
+      rail.appendChild(node);
+    }
+    card.appendChild(rail);
+  }
+  frag.appendChild(card);
+  return frag;
+}
+
+function renderDataView(tabKey) {
+  if (state.viewLoading) {
+    const box = document.createElement('div');
+    box.className = 'loading-box';
+    box.textContent = '正在读取数据...';
+    return box;
+  }
+  if (state.viewError) {
+    const box = document.createElement('div');
+    box.className = 'loading-box';
+    box.style.color = 'var(--danger)';
+    box.textContent = `加载失败：${state.viewError}`;
+    return box;
+  }
+  if (tabKey === 'view:emotion') return renderEmotionView();
+  if (tabKey === 'view:diary') return renderDiaryView();
+  if (tabKey === 'view:todos') return renderTodosView();
+  if (tabKey === 'view:long-memory') return renderLongMemoryView();
+  if (tabKey === 'view:summaries') return renderSummariesView();
+  if (tabKey === 'view:timeline') return renderTimelineView();
+  return document.createDocumentFragment();
 }
 
 function renderContent() {
   const area = $('contentArea');
   area.innerHTML = '';
 
-  if (state.searchQuery.trim() && !isPlaceholderTab() && state.currentTab !== 'env' && state.currentTab !== 'raw') {
-    area.appendChild(renderSearchResults(state.searchQuery));
+  if (isDataViewTab()) {
+    area.appendChild(renderDataView(state.currentTab));
     return;
   }
 
-  if (isPlaceholderTab()) {
-    area.appendChild(renderPlaceholderTab(state.currentTab));
+  if (state.searchQuery.trim() && state.currentTab !== 'env' && state.currentTab !== 'raw') {
+    area.appendChild(renderSearchResults(state.searchQuery));
     return;
   }
 
@@ -1072,12 +2147,20 @@ async function init() {
       $('navList').querySelectorAll('.nav-item').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       state.currentTab = nextTab;
+      state.todoEditingId = null;
+      state.memoryEditingKey = null;
+      state.timelineEditingIdx = null;
+      updateSearchPlaceholder();
+      updateDirtyIndicator();
       if (nextTab === 'env') {
         await loadEnv(state.envScope || 'root');
       } else if (nextTab === 'raw' && !state.rawDirty) {
         state.rawJsonText = JSON.stringify(state.config, null, 2);
+      } else if (isDataViewTab(nextTab)) {
+        state.viewLoading = true;
+        renderContent();
+        await loadDataView(nextTab);
       }
-      updateDirtyIndicator();
       renderContent();
     });
   });
@@ -1085,11 +2168,12 @@ async function init() {
   $('searchInput').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     $('clearSearchBtn').classList.toggle('hidden', !state.searchQuery);
-    if (isPlaceholderTab() || state.currentTab === 'env' || state.currentTab === 'raw') {
+    if (state.currentTab === 'env' || state.currentTab === 'raw') {
       state.currentTab = 'connect';
       const settingsGrp = $('navList').querySelector('[data-group="settings"]');
       settingsGrp?.classList.add('open');
       $('navList').querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'connect'));
+      updateSearchPlaceholder();
       updateDirtyIndicator();
     }
     renderContent();
@@ -1144,13 +2228,18 @@ async function init() {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (!isPlaceholderTab()) saveCurrent();
+      if (state.currentTab === 'view:diary' && state.diaryEditing) {
+        saveCurrentDiary();
+      } else if (!isDataViewTab()) {
+        saveCurrent();
+      }
     }
   });
 
   try {
     await loadBots();
     await loadConfigForCurrentBot();
+    updateSearchPlaceholder();
     renderContent();
   } catch (err) {
     $('contentArea').innerHTML = `<div class="loading-box" style="color:var(--danger)">加载失败：${escapeHtml(err.message)}</div>`;

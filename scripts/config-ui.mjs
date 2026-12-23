@@ -18,14 +18,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyEnvUpdates,
+  getAffectionTierLabel,
+  getMoodTierLabel,
   isPlainObject,
   listBotTargets,
+  listDiaryDays,
   mergeConfigPreservingComments,
   parseEnvEntries,
+  resolveBotDiaryDir,
   writeTextAtomicWithBackup,
 } from '../src/config-ui-core.js';
+import { formatNow } from '../src/memory.js';
 import { CODE_ROOT } from '../src/runtime.js';
 import { findFreePort, probeOneBotLogin } from '../src/snowluma-ensure.js';
+import { parseDueAt } from '../src/todos.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const DEFAULT_UI_DIR = path.join(CODE_ROOT, 'ui');
@@ -333,6 +339,484 @@ export async function startConfigUiServer({
           userId: probe.userId,
           nickname: probe.nickname,
         });
+        return;
+      }
+
+      // === 1. 心情 / 好感度 (state/emotion.json) ===
+      if (req.method === 'GET' && pathname === '/api/emotion') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const fp = path.join(target.dir, 'state', 'emotion.json');
+        let data = { affection: { score: 50, history: [] }, mood: { value: 0, reason: '', history: [] } };
+        let existed = false;
+        if (fs.existsSync(fp)) {
+          existed = true;
+          try {
+            data = JSON.parse(fs.readFileSync(fp, 'utf8'));
+          } catch {}
+        }
+        const affScore = Number(data?.affection?.score ?? 50);
+        const moodVal = Number(data?.mood?.value ?? 0);
+        sendJson(res, 200, {
+          ok: true,
+          existed,
+          filePath: fp,
+          affectionTier: getAffectionTierLabel(affScore),
+          moodTier: getMoodTierLabel(moodVal),
+          data,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/emotion') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const fp = path.join(target.dir, 'state', 'emotion.json');
+        let cur = { affection: { score: 50, history: [] }, mood: { value: 0, reason: '', history: [] } };
+        if (fs.existsSync(fp)) {
+          try {
+            cur = JSON.parse(fs.readFileSync(fp, 'utf8'));
+          } catch {}
+        }
+        cur.affection = isPlainObject(cur.affection) ? cur.affection : { score: 50, history: [] };
+        cur.mood = isPlainObject(cur.mood) ? cur.mood : { value: 0, reason: '', history: [] };
+        cur.affection.history = Array.isArray(cur.affection.history) ? cur.affection.history : [];
+        cur.mood.history = Array.isArray(cur.mood.history) ? cur.mood.history : [];
+
+        const nowLabel = formatNow();
+        if (body.affectionScore !== undefined && Number.isFinite(Number(body.affectionScore))) {
+          const nextScore = Math.max(0, Math.min(100, Math.round(Number(body.affectionScore) * 100) / 100));
+          const delta = Math.round((nextScore - Number(cur.affection.score || 0)) * 100) / 100;
+          cur.affection.score = nextScore;
+          if (delta !== 0) {
+            cur.affection.history.push({
+              time: nowLabel,
+              delta,
+              score: nextScore,
+              type: 'ui',
+              reason: String(body.affectionReason || '通过可视化面板手动调整').trim().slice(0, 120),
+            });
+            cur.affection.history = cur.affection.history.slice(-40);
+          }
+        }
+        if (body.moodValue !== undefined && Number.isFinite(Number(body.moodValue))) {
+          const nextMood = Math.max(-100, Math.min(100, Math.round(Number(body.moodValue))));
+          const delta = nextMood - Number(cur.mood.value || 0);
+          const reason = String(body.moodReason ?? cur.mood.reason ?? '').trim().slice(0, 120);
+          cur.mood.value = nextMood;
+          cur.mood.reason = reason;
+          cur.mood.updatedAt = Date.now();
+          if (delta !== 0 || body.moodReason !== undefined) {
+            cur.mood.history.push({
+              time: nowLabel,
+              delta,
+              value: nextMood,
+              reason: reason || '通过可视化面板手动调整',
+            });
+            cur.mood.history = cur.mood.history.slice(-40);
+          }
+        }
+        writeTextAtomicWithBackup(fp, `${JSON.stringify(cur, null, 2)}\n`);
+        sendJson(res, 200, {
+          ok: true,
+          filePath: fp,
+          affectionTier: getAffectionTierLabel(cur.affection.score),
+          moodTier: getMoodTierLabel(cur.mood.value),
+          data: cur,
+        });
+        return;
+      }
+
+      // === 2. 日记 (tools/Diary/YYYY-MM-DD.md) ===
+      if (req.method === 'GET' && pathname === '/api/diaries') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        let botCfg = {};
+        try {
+          botCfg = JSON.parse(fs.readFileSync(path.join(target.dir, 'config.json'), 'utf8'));
+        } catch {}
+        const diaryDir = resolveBotDiaryDir(target.dir, botCfg);
+        const days = listDiaryDays(diaryDir);
+        sendJson(res, 200, { ok: true, diaryDir, days });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/diary') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const day = String(reqUrl.searchParams.get('day') || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          sendJson(res, 400, { ok: false, error: '日期格式须为 YYYY-MM-DD' });
+          return;
+        }
+        let botCfg = {};
+        try {
+          botCfg = JSON.parse(fs.readFileSync(path.join(target.dir, 'config.json'), 'utf8'));
+        } catch {}
+        const diaryDir = resolveBotDiaryDir(target.dir, botCfg);
+        const fp = path.join(diaryDir, `${day}.md`);
+        const existed = fs.existsSync(fp);
+        const content = existed ? fs.readFileSync(fp, 'utf8') : '';
+        sendJson(res, 200, { ok: true, day, existed, filePath: fp, content });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/diary') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const day = String(body.day || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          sendJson(res, 400, { ok: false, error: '日期格式须为 YYYY-MM-DD' });
+          return;
+        }
+        let botCfg = {};
+        try {
+          botCfg = JSON.parse(fs.readFileSync(path.join(target.dir, 'config.json'), 'utf8'));
+        } catch {}
+        const diaryDir = resolveBotDiaryDir(target.dir, botCfg);
+        const fp = path.join(diaryDir, `${day}.md`);
+        if (body.delete === true) {
+          if (fs.existsSync(fp)) {
+            writeTextAtomicWithBackup(fp, fs.readFileSync(fp, 'utf8'));
+            fs.unlinkSync(fp);
+          }
+          sendJson(res, 200, { ok: true, deleted: true, day, days: listDiaryDays(diaryDir) });
+          return;
+        }
+        const content = String(body.content ?? '');
+        writeTextAtomicWithBackup(fp, content.endsWith('\n') ? content : `${content}\n`);
+        sendJson(res, 200, { ok: true, day, filePath: fp, days: listDiaryDays(diaryDir) });
+        return;
+      }
+
+      // === 3. 待办 (state/todos.json) ===
+      if (req.method === 'GET' && pathname === '/api/todos') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const fp = path.join(target.dir, 'state', 'todos.json');
+        let items = [];
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (Array.isArray(parsed)) items = parsed;
+          } catch {}
+        }
+        sendJson(res, 200, { ok: true, filePath: fp, items });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/todos') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const fp = path.join(target.dir, 'state', 'todos.json');
+        let items = [];
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (Array.isArray(parsed)) items = parsed;
+          } catch {}
+        }
+
+        const action = String(body.action || 'replace');
+        if (action === 'add') {
+          const content = String(body.content || '').trim().slice(0, 120);
+          if (!content) {
+            sendJson(res, 400, { ok: false, error: '待办内容不能为空' });
+            return;
+          }
+          const nowMs = Date.now();
+          let duePart = {};
+          if (String(body.dueAt || '').trim()) {
+            const parsed = parseDueAt(body.dueAt, nowMs);
+            if (!parsed) {
+              sendJson(res, 400, { ok: false, error: `无法识别到期时间 "${body.dueAt}"，示例：+30m / 明天 09:00 / 2026-12-24 10:00` });
+              return;
+            }
+            duePart = { dueAt: parsed.dueAtLabel, dueAtMs: parsed.dueAtMs };
+          }
+          const nextId = items.reduce((m, it) => Math.max(m, Number(it?.id || 0)), 0) + 1;
+          items.push({
+            id: nextId,
+            content,
+            ...duePart,
+            createdAt: formatNow(new Date(nowMs)),
+            createdAtMs: nowMs,
+            staleAskedAt: 0,
+          });
+        } else if (action === 'delete') {
+          const id = Number(body.id || 0);
+          items = items.filter((it) => Number(it?.id) !== id);
+        } else if (action === 'update') {
+          const id = Number(body.id || 0);
+          const idx = items.findIndex((it) => Number(it?.id) === id);
+          if (idx < 0) {
+            sendJson(res, 404, { ok: false, error: '找不到该待办条目' });
+            return;
+          }
+          const content = String(body.content || '').trim().slice(0, 120);
+          if (!content) {
+            sendJson(res, 400, { ok: false, error: '待办内容不能为空' });
+            return;
+          }
+          const nextItem = { ...items[idx], content };
+          if (body.dueAt !== undefined) {
+            const rawDue = String(body.dueAt || '').trim();
+            if (!rawDue) {
+              delete nextItem.dueAt;
+              delete nextItem.dueAtMs;
+            } else {
+              const parsed = parseDueAt(rawDue, Date.now());
+              if (!parsed) {
+                sendJson(res, 400, { ok: false, error: `无法识别到期时间 "${rawDue}"` });
+                return;
+              }
+              nextItem.dueAt = parsed.dueAtLabel;
+              nextItem.dueAtMs = parsed.dueAtMs;
+            }
+          }
+          items[idx] = nextItem;
+        } else if (Array.isArray(body.items)) {
+          items = body.items;
+        }
+
+        writeTextAtomicWithBackup(fp, `${JSON.stringify(items, null, 2)}\n`);
+        sendJson(res, 200, { ok: true, filePath: fp, items });
+        return;
+      }
+
+      // === 4. 长期小本本 (state/memory.json) ===
+      if (req.method === 'GET' && pathname === '/api/memory') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const fp = path.join(target.dir, 'state', 'memory.json');
+        let store = {};
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) store = parsed;
+          } catch {}
+        }
+        const items = Object.entries(store).map(([key, v]) => ({
+          key,
+          value: typeof v === 'string' ? v : String(v?.value ?? ''),
+          updatedAt: typeof v === 'object' && v ? String(v.updatedAt || '') : '',
+        }));
+        sendJson(res, 200, { ok: true, filePath: fp, items });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const fp = path.join(target.dir, 'state', 'memory.json');
+        let store = {};
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) store = parsed;
+          } catch {}
+        }
+        const action = String(body.action || 'upsert');
+        if (action === 'delete') {
+          const key = String(body.key || '').trim();
+          delete store[key];
+        } else {
+          const key = String(body.key || '').trim();
+          const oldKey = String(body.oldKey || '').trim();
+          const value = String(body.value || '').trim();
+          if (!key || !value) {
+            sendJson(res, 400, { ok: false, error: '标题和内容均不能为空' });
+            return;
+          }
+          if (oldKey && oldKey !== key) {
+            delete store[oldKey];
+          }
+          store[key] = { value, updatedAt: formatNow() };
+        }
+        writeTextAtomicWithBackup(fp, `${JSON.stringify(store, null, 2)}\n`);
+        const items = Object.entries(store).map(([key, v]) => ({
+          key,
+          value: typeof v === 'string' ? v : String(v?.value ?? ''),
+          updatedAt: typeof v === 'object' && v ? String(v.updatedAt || '') : '',
+        }));
+        sendJson(res, 200, { ok: true, filePath: fp, items });
+        return;
+      }
+
+      // === 5. 总结 (state/summaries.json) ===
+      if (req.method === 'GET' && pathname === '/api/summaries') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const fp = path.join(target.dir, 'state', 'summaries.json');
+        let botCfg = {};
+        try {
+          botCfg = JSON.parse(fs.readFileSync(path.join(target.dir, 'config.json'), 'utf8'));
+        } catch {}
+        let store = {};
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) store = parsed;
+          } catch {}
+        }
+        const trustedSet = new Set((botCfg?.memoryPrivacy?.trustedGroups || []).map(String));
+        const inactiveMs = Math.max(5, Number(botCfg?.summary?.inactiveInjectMinutes ?? 120)) * 60 * 1000;
+        const now = Date.now();
+        const items = Object.entries(store)
+          .filter(([k]) => k.startsWith('group:') || k.startsWith('private:'))
+          .map(([chatKey, rec]) => {
+            const isGroup = chatKey.startsWith('group:');
+            const gid = isGroup ? chatKey.slice('group:'.length) : '';
+            const humanTs = Number(rec?.lastHumanMsgTs || rec?.lastMsgTs || 0);
+            const humanMs = humanTs > 0 ? humanTs * 1000 : Number(rec?.writtenAt || rec?.updatedAt || 0);
+            const inactiveMin = humanMs > 0 ? Math.max(0, Math.round((now - humanMs) / 60000)) : 0;
+            const active = !isGroup || (humanMs > 0 && now - humanMs <= inactiveMs);
+            return {
+              chatKey,
+              isGroup,
+              isTrusted: isGroup && trustedSet.has(gid),
+              label: isGroup ? (trustedSet.has(gid) ? `亲密群 ${gid}` : `群 ${gid}`) : `私聊 ${chatKey.slice('private:'.length)}`,
+              active,
+              inactiveMinutes: inactiveMin,
+              day: String(rec?.day || store?._meta?.day || ''),
+              mode: String(rec?.mode || 'llm'),
+              sourceCount: Number(rec?.sourceCount || 0),
+              lastHumanMsgTs: humanTs,
+              writtenAt: Number(rec?.writtenAt || rec?.updatedAt || 0),
+              text: String(rec?.text || ''),
+            };
+          })
+          .sort((a, b) => Number(b.active) - Number(a.active) || b.lastHumanMsgTs - a.lastHumanMsgTs);
+        sendJson(res, 200, { ok: true, filePath: fp, meta: store._meta || {}, items });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/summaries') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const fp = path.join(target.dir, 'state', 'summaries.json');
+        let store = {};
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) store = parsed;
+          } catch {}
+        }
+        const action = String(body.action || 'update');
+        if (action === 'clear_all') {
+          store = { _meta: { day: store?._meta?.day || '', resetAt: Date.now() } };
+        } else if (action === 'delete') {
+          const chatKey = String(body.chatKey || '').trim();
+          delete store[chatKey];
+        } else {
+          const chatKey = String(body.chatKey || '').trim();
+          const text = String(body.text || '').trim();
+          if (!chatKey || !text) {
+            sendJson(res, 400, { ok: false, error: 'chatKey 和摘要正文不能为空' });
+            return;
+          }
+          const prev = isPlainObject(store[chatKey]) ? store[chatKey] : {};
+          const now = Date.now();
+          store[chatKey] = {
+            ...prev,
+            text,
+            writtenAt: now,
+            updatedAt: now,
+          };
+        }
+        writeTextAtomicWithBackup(fp, `${JSON.stringify(store, null, 2)}\n`);
+        sendJson(res, 200, { ok: true, filePath: fp });
+        return;
+      }
+
+      // === 6. 时间线 (state/today-timeline.json) ===
+      if (req.method === 'GET' && pathname === '/api/timeline') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const fp = path.join(target.dir, 'state', 'today-timeline.json');
+        let data = { day: '', lastMsgId: 0, updatedAt: 0, items: [] };
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) {
+              data = { ...data, ...parsed, items: Array.isArray(parsed.items) ? parsed.items : [] };
+            }
+          } catch {}
+        }
+        sendJson(res, 200, { ok: true, filePath: fp, data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/timeline') {
+        const target = resolveTarget(reqUrl.searchParams.get('bot'));
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '找不到指定 Bot 实例' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const fp = path.join(target.dir, 'state', 'today-timeline.json');
+        let data = { day: new Date().toISOString().slice(0, 10), lastMsgId: 0, updatedAt: Date.now(), items: [] };
+        if (fs.existsSync(fp)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            if (isPlainObject(parsed)) {
+              data = { ...data, ...parsed, items: Array.isArray(parsed.items) ? parsed.items : [] };
+            }
+          } catch {}
+        }
+        if (Array.isArray(body.items)) {
+          data.items = body.items
+            .map((it) => ({
+              time: String(it?.time || '').trim().slice(0, 10) || '--:--',
+              source: String(it?.source || '私聊').trim().slice(0, 12),
+              text: String(it?.text || '').trim().slice(0, 160),
+            }))
+            .filter((it) => it.text);
+          data.updatedAt = Date.now();
+        }
+        writeTextAtomicWithBackup(fp, `${JSON.stringify(data, null, 2)}\n`);
+        sendJson(res, 200, { ok: true, filePath: fp, data });
         return;
       }
 
