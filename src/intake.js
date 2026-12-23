@@ -608,6 +608,8 @@ export function createChatIntakeManager({
         idleTimer: null,
         maxWaitTimer: null,
         cooldownTimer: null,
+        cooldownUntil: 0,
+        cooldownFirstMsgHandled: false,
         triggerUserId: '',
         isGroup: false,
       };
@@ -645,20 +647,64 @@ export function createChatIntakeManager({
     }, waitMs);
   }
 
-  function armMaxWaitTimer(chatKey, st, cfg) {
+  function armMaxWaitTimer(chatKey, st, cfg, minFloorMs = 0) {
     if (st.maxWaitTimer) return;
-    const maxWait = st.isGroup ? cfg.groupMaxWaitMs : cfg.privateMaxWaitMs;
-    if (maxWait > 0) {
+    const rawMaxWait = st.isGroup ? cfg.groupMaxWaitMs : cfg.privateMaxWaitMs;
+    if (rawMaxWait > 0) {
+      const effectiveMaxWait = Math.max(rawMaxWait, Math.max(0, Number(minFloorMs) || 0));
       st.maxWaitTimer = setTimeout(() => {
         st.maxWaitTimer = null;
         void flush(chatKey);
-      }, maxWait);
+      }, effectiveMaxWait);
     }
   }
 
+  function armCooldownTimer(chatKey, st, delayMs) {
+    if (st.cooldownTimer) {
+      clearTimeout(st.cooldownTimer);
+      st.cooldownTimer = null;
+    }
+    const waitMs = Math.max(0, Number(delayMs) || 0);
+    st.cooldownTimer = setTimeout(() => {
+      st.cooldownTimer = null;
+      if (st.status !== INTAKE_STATE.COOLDOWN) return;
+      const latestCfg = readIntakeCfg();
+      const hasTrigger = st.buffer.some((it) => it.isTrigger);
+      if (st.buffer.length === 0 || !hasTrigger) {
+        clearTimers(st);
+        st.buffer = [];
+        st.cooldownUntil = 0;
+        st.cooldownFirstMsgHandled = false;
+        st.status = INTAKE_STATE.IDLE;
+        sessions.delete(chatKey);
+        return;
+      }
+      const lastItem = st.buffer[st.buffer.length - 1];
+      const sinceLast = Date.now() - Number(lastItem?.receivedAt || 0);
+      if (
+        st.buffer.length >= latestCfg.maxBatchMessages ||
+        latestCfg.debounceMs <= 0 ||
+        sinceLast >= latestCfg.debounceMs
+      ) {
+        void flush(chatKey);
+        return;
+      }
+      // 延时窗口刚到期但对方 1~2 秒前还在打字 -> 补齐剩余静默时间再一次性汇总提交，避免半路截断
+      st.status = INTAKE_STATE.COLLECTING;
+      const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
+      st.triggerUserId = String(firstTrigger?.userId || '');
+      st.isGroup = Boolean(firstTrigger?.isGroup);
+      armIdleTimer(chatKey, st, latestCfg, latestCfg.debounceMs - sinceLast);
+      armMaxWaitTimer(chatKey, st, latestCfg);
+    }, waitMs);
+  }
+
   function enterPostReplyCooldown(chatKey, st, cfg, wasGroup) {
+    clearTimers(st);
     const postDelay = wasGroup ? cfg.groupPostReplyDelayMs : cfg.privatePostReplyDelayMs;
     if (!cfg.enabled || postDelay <= 0) {
+      st.cooldownUntil = 0;
+      st.cooldownFirstMsgHandled = false;
       if (st.buffer.length > 0 && st.buffer.some((it) => it.isTrigger)) {
         st.status = INTAKE_STATE.COLLECTING;
         const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
@@ -681,39 +727,37 @@ export function createChatIntakeManager({
     // 回复完之后再次开启收件延时窗口（COOLDOWN）：期间到来的消息统一攒进合集，绝不提前抢跑逐条回复
     st.status = INTAKE_STATE.COOLDOWN;
     st.isGroup = Boolean(wasGroup);
+    st.triggerUserId = '';
+    st.cooldownUntil = Date.now() + postDelay;
+    st.cooldownFirstMsgHandled = false;
     if (st.buffer.length >= cfg.maxBatchMessages && st.buffer.some((it) => it.isTrigger)) {
       void flush(chatKey);
       return;
     }
-    st.cooldownTimer = setTimeout(() => {
-      st.cooldownTimer = null;
-      if (st.status !== INTAKE_STATE.COOLDOWN) return;
-      const latestCfg = readIntakeCfg();
-      const hasTrigger = st.buffer.some((it) => it.isTrigger);
-      if (st.buffer.length === 0 || !hasTrigger) {
-        st.buffer = [];
-        st.status = INTAKE_STATE.IDLE;
-        sessions.delete(chatKey);
-        return;
-      }
-      const lastItem = st.buffer[st.buffer.length - 1];
-      const sinceLast = Date.now() - Number(lastItem?.receivedAt || 0);
-      if (
-        st.buffer.length >= latestCfg.maxBatchMessages ||
-        latestCfg.debounceMs <= 0 ||
-        sinceLast >= latestCfg.debounceMs
-      ) {
-        void flush(chatKey);
-        return;
-      }
-      // 延时窗口刚到期但对方 1~2 秒前还在打字 -> 补齐剩余静默时间再一次性汇总提交，避免半路截断
-      st.status = INTAKE_STATE.COLLECTING;
-      const firstTrigger = st.buffer.find((it) => it.isTrigger) || st.buffer[0];
-      st.triggerUserId = String(firstTrigger?.userId || '');
-      st.isGroup = Boolean(firstTrigger?.isGroup);
-      armIdleTimer(chatKey, st, latestCfg, latestCfg.debounceMs - sinceLast);
-      armMaxWaitTimer(chatKey, st, latestCfg);
-    }, postDelay);
+    armCooldownTimer(chatKey, st, postDelay);
+  }
+
+  function notifyReplied(chatKey, isGroup = false) {
+    if (!chatKey) return;
+    const cfg = readIntakeCfg();
+    if (!cfg.enabled) return;
+    const postDelay = isGroup ? cfg.groupPostReplyDelayMs : cfg.privatePostReplyDelayMs;
+    if (postDelay <= 0) return;
+
+    const existing = sessions.get(chatKey);
+    if (existing?.status === INTAKE_STATE.PROCESSING) {
+      // 普通合批流程结束后由 flush().finally 统一进入 COOLDOWN，此处不重复抢设
+      return;
+    }
+    if (existing?.status === INTAKE_STATE.COLLECTING) {
+      // 主动冒泡/拍一拍/提醒发出时恰好有消息在 COLLECTING：至少再给足 max(postDelay, debounceMs) 缓冲
+      const extendMs = Math.max(postDelay, cfg.debounceMs);
+      existing.cooldownUntil = Math.max(existing.cooldownUntil || 0, Date.now() + extendMs);
+      armIdleTimer(chatKey, existing, cfg, extendMs);
+      return;
+    }
+    const st = getOrCreate(chatKey);
+    enterPostReplyCooldown(chatKey, st, cfg, Boolean(isGroup));
   }
 
   async function flush(chatKey) {
@@ -804,6 +848,33 @@ export function createChatIntakeManager({
         void flush(chatKey);
         return { queued: true, status: INTAKE_STATE.PROCESSING, bufferedCount: 0, seq: item.seq };
       }
+      // 方案 A：回后延时期间收到新消息（尤其 1 秒内秒回），立即重设/顺延计时：
+      // - 首条进入 COOLDOWN 的有效消息：至少从当前时刻起完整等足 max(postDelay, debounceMs)，避免回后延时与防抖重叠被吃掉；
+      // - 后续继续连发的消息：按 max(剩余回后延时, debounceMs) 顺延，群聊同时挂上 maxWait 兜底防饿死。
+      const shouldExtendCooldown =
+        !st.isGroup ||
+        Boolean(item.isOwner) ||
+        Boolean(item.isTrigger) ||
+        Boolean(item.isExplicitTrigger) ||
+        (st.triggerUserId && String(item.userId || '') === st.triggerUserId);
+      if (shouldExtendCooldown) {
+        if (!st.triggerUserId && (item.isTrigger || item.isOwner)) {
+          st.triggerUserId = String(item.userId || '');
+        }
+        const postDelay = st.isGroup ? cfg.groupPostReplyDelayMs : cfg.privatePostReplyDelayMs;
+        const now = Date.now();
+        const remainingCooldown = Math.max(0, Number(st.cooldownUntil || 0) - now);
+        let waitMs;
+        if (!st.cooldownFirstMsgHandled) {
+          st.cooldownFirstMsgHandled = true;
+          waitMs = Math.max(postDelay, cfg.debounceMs);
+          st.cooldownUntil = Math.max(Number(st.cooldownUntil || 0), now + waitMs);
+        } else {
+          waitMs = Math.max(remainingCooldown, cfg.debounceMs);
+        }
+        armCooldownTimer(chatKey, st, waitMs);
+        armMaxWaitTimer(chatKey, st, cfg, waitMs);
+      }
       return { queued: true, status: st.status, bufferedCount: st.buffer.length, seq: item.seq };
     }
 
@@ -833,9 +904,10 @@ export function createChatIntakeManager({
       return { queued: true, status: INTAKE_STATE.PROCESSING, bufferedCount: 0, seq: item.seq };
     }
 
-    // 私聊每收一条都重置静默计时；群聊仅同一触发人补发或新的显式触发才重置（他人插话只收录不重置）
+    // 私聊每收一条都重置静默计时；群聊同一触发人、主人补发或新的显式触发均重置（其他路人插话只收录不重置）
     const shouldResetTimer =
       !st.isGroup ||
+      Boolean(item.isOwner) ||
       String(item.userId || '') === st.triggerUserId ||
       Boolean(item.isExplicitTrigger);
     if (shouldResetTimer) {
@@ -876,6 +948,7 @@ export function createChatIntakeManager({
     enqueue,
     flush,
     cancel,
+    notifyReplied,
     hasActiveCollecting,
     getStatus,
     nextSeq: () => globalSeq,

@@ -934,6 +934,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
   const longGapMin = Math.max(1000, Number(config.reply?.longGapMinMs ?? 3000));
   const longGapMax = Math.max(longGapMin, Number(config.reply?.longGapMaxMs ?? 5500));
   let lastMsgId = '';
+  let sentAny = false;
 
   for (let i = 0; i < parts.length; i++) {
     // 首条气泡 0ms 立即发出（收件防抖已自然缓冲，不叠首句等待）；后续拆分气泡按字数拟人打字停顿
@@ -970,6 +971,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
       continue;
     }
 
+    sentAny = true;
     rememberMyMessageId(res);
     const msgId = res?.data?.message_id != null ? String(res.data.message_id) : '';
     if (msgId) lastMsgId = msgId;
@@ -1018,6 +1020,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
             event.message_type === 'private'
               ? await sendOneBot('send_private_msg', { user_id: event.user_id, message: imgSegs })
               : await sendOneBot('send_group_msg', { group_id: event.group_id, message: imgSegs });
+          sentAny = true;
           rememberMyMessageId(mRes);
           recordMemeSent(chatKey);
           const mId = mRes?.data?.message_id != null ? String(mRes.data.message_id) : '';
@@ -1046,6 +1049,10 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
         }
       }
     }
+  }
+
+  if (sentAny && typeof intakeManager !== 'undefined' && intakeManager && chatKey) {
+    intakeManager.notifyReplied(chatKey, event.message_type === 'group');
   }
 
   return lastMsgId;
@@ -2521,6 +2528,7 @@ async function handleMessage(event) {
     isGroup: event.message_type === 'group',
     groupId: event.message_type === 'group' ? event.group_id : null,
     userId: String(event.user_id || ''),
+    isOwner: Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId),
     senderName,
     senderLabel: speaker.label,
     speaker,
