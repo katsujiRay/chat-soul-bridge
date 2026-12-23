@@ -350,8 +350,9 @@ html, body {
 
 .content-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 22px 26px 48px;
+  padding: 22px 26px 56px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -365,11 +366,12 @@ html, body {
 
 /* Cards & Forms */
 .section-card {
+  flex: 0 0 auto;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .section-header {
@@ -380,6 +382,8 @@ html, body {
   padding: 15px 18px 12px;
   border-bottom: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.015);
+  border-top-left-radius: var(--radius);
+  border-top-right-radius: var(--radius);
 }
 
 .section-title {
