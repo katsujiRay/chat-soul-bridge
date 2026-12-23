@@ -7,6 +7,51 @@ if (tokenFromUrl) {
 }
 const UI_TOKEN = sessionStorage.getItem('soul_ui_token') || '';
 
+const PLACEHOLDER_VIEWS = {
+  'view:emotion': {
+    icon: '💖',
+    title: '心情 / 好感度',
+    desc: '后续将在此展示当前 Bot 的即时心情值、对主人的好感度等级与最近情绪变化轨迹。',
+    source: 'state/emotion.json',
+    slotId: 'emotion-panel',
+  },
+  'view:diary': {
+    icon: '📔',
+    title: '小本本 · 日记',
+    desc: '后续将在此按日期浏览和编辑每日自动/手动生成的角色日记。',
+    source: 'tools/Diary/*.md',
+    slotId: 'diary-panel',
+  },
+  'view:todos': {
+    icon: '📌',
+    title: '小本本 · 待办',
+    desc: '后续将在此查看、添加、勾选完成或清理动态待办小纸条与定时提醒。',
+    source: 'state/todos.json',
+    slotId: 'todos-panel',
+  },
+  'view:long-memory': {
+    icon: '🗂️',
+    title: '小本本 · 长期小本本',
+    desc: '后续将在此查看与维护 Bot 长期记住的主人偏好、习惯与重要事实。',
+    source: 'state/memory.md',
+    slotId: 'long-memory-panel',
+  },
+  'view:summaries': {
+    icon: '📝',
+    title: '总结',
+    desc: '后续将在此查看今日各群与私聊的滚动总结、活跃/归档状态及手动刷新入口。',
+    source: 'state/summaries.json',
+    slotId: 'summaries-panel',
+  },
+  'view:timeline': {
+    icon: '🗓️',
+    title: '时间线',
+    desc: '后续将在此展示今日共享大事记时间轴与跨聊最新进展节点。',
+    source: 'state/today-timeline.json',
+    slotId: 'timeline-panel',
+  },
+};
+
 const TAB_SECTIONS = {
   connect: ['snowluma', 'llm', 'helperLlm', 'proxyUrl'],
   access: ['ownerId', 'identity', 'allowAllGroups', 'allowAllPrivate', 'allow', 'deny', 'memoryPrivacy', 'groupTrigger'],
@@ -192,7 +237,18 @@ function isConfigDirty() {
   return JSON.stringify(state.config) !== state.originalConfigStr;
 }
 
+function isPlaceholderTab(tab = state.currentTab) {
+  return Boolean(PLACEHOLDER_VIEWS[tab]);
+}
+
 function updateDirtyIndicator() {
+  const inPlaceholder = isPlaceholderTab();
+  $('saveBtn').classList.toggle('hidden', inPlaceholder);
+  if (inPlaceholder) {
+    $('dirtyBadge').classList.add('hidden');
+    $('discardBtn').classList.add('hidden');
+    return;
+  }
   const dirty = state.currentTab === 'env' ? state.envDirty : isConfigDirty();
   $('dirtyBadge').classList.toggle('hidden', !dirty);
   $('discardBtn').classList.toggle('hidden', !dirty);
@@ -857,12 +913,38 @@ function renderSearchResults(query) {
   return frag;
 }
 
+function renderPlaceholderTab(tabKey) {
+  const meta = PLACEHOLDER_VIEWS[tabKey];
+  const current = state.bots.find((b) => b.id === state.currentBotId);
+  const botLabel = current?.botName || current?.id || '当前实例';
+  const card = document.createElement('section');
+  card.className = 'placeholder-card';
+  card.innerHTML = `
+    <div class="placeholder-head">
+      <div class="placeholder-title">${meta.icon} ${escapeHtml(meta.title)}</div>
+      <span class="placeholder-badge">占位模块 · 待接入</span>
+    </div>
+    <div class="placeholder-desc">${escapeHtml(meta.desc)}</div>
+    <div class="placeholder-slot" id="${escapeHtml(meta.slotId)}" data-slot="${escapeHtml(meta.slotId)}" data-bot="${escapeHtml(state.currentBotId)}">
+      <div class="placeholder-slot-icon">${meta.icon}</div>
+      <div>「${escapeHtml(botLabel)}」的 ${escapeHtml(meta.title)} 面板占位区</div>
+      <div class="placeholder-slot-meta">数据源：${escapeHtml(meta.source)}</div>
+    </div>
+  `;
+  return card;
+}
+
 function renderContent() {
   const area = $('contentArea');
   area.innerHTML = '';
 
-  if (state.searchQuery.trim() && state.currentTab !== 'env' && state.currentTab !== 'raw') {
+  if (state.searchQuery.trim() && !isPlaceholderTab() && state.currentTab !== 'env' && state.currentTab !== 'raw') {
     area.appendChild(renderSearchResults(state.searchQuery));
+    return;
+  }
+
+  if (isPlaceholderTab()) {
+    area.appendChild(renderPlaceholderTab(state.currentTab));
     return;
   }
 
@@ -975,6 +1057,14 @@ async function init() {
     if (e.key === 'Escape') closeBotDropdown();
   });
 
+  $('navList').querySelectorAll('.nav-group-toggle').forEach((toggleBtn) => {
+    toggleBtn.addEventListener('click', () => {
+      const grp = toggleBtn.closest('.nav-group');
+      const isOpen = grp.classList.toggle('open');
+      toggleBtn.setAttribute('aria-expanded', String(isOpen));
+    });
+  });
+
   $('navList').querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextTab = btn.dataset.tab;
@@ -995,9 +1085,12 @@ async function init() {
   $('searchInput').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     $('clearSearchBtn').classList.toggle('hidden', !state.searchQuery);
-    if (state.currentTab === 'env' || state.currentTab === 'raw') {
+    if (isPlaceholderTab() || state.currentTab === 'env' || state.currentTab === 'raw') {
       state.currentTab = 'connect';
+      const settingsGrp = $('navList').querySelector('[data-group="settings"]');
+      settingsGrp?.classList.add('open');
       $('navList').querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'connect'));
+      updateDirtyIndicator();
     }
     renderContent();
   });
@@ -1051,7 +1144,7 @@ async function init() {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      saveCurrent();
+      if (!isPlaceholderTab()) saveCurrent();
     }
   });
 
