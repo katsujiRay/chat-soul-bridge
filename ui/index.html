@@ -18,8 +18,17 @@
       </div>
 
       <div class="bot-card">
-        <label class="mini-label" for="botSelect">当前实例</label>
-        <select id="botSelect" class="select-input"></select>
+        <span class="mini-label">当前实例</span>
+        <div id="botDropdown" class="custom-select">
+          <button id="botTrigger" class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <div class="custom-select-main">
+              <span id="botTriggerTitle" class="custom-select-title">加载中...</span>
+              <span id="botTriggerSub" class="custom-select-sub"></span>
+            </div>
+            <span class="custom-select-arrow">▾</span>
+          </button>
+          <div id="botMenu" class="custom-select-menu hidden" role="listbox"></div>
+        </div>
         <div class="probe-row">
           <button id="probeBtn" class="btn btn-ghost btn-sm" type="button">⚡ 探测 SnowLuma</button>
           <span id="probeStatus" class="status-pill status-idle">未探测</span>

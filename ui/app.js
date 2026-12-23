@@ -198,21 +198,66 @@ function updateDirtyIndicator() {
   $('discardBtn').classList.toggle('hidden', !dirty);
 }
 
+function closeBotDropdown() {
+  $('botDropdown')?.classList.remove('open');
+  $('botMenu')?.classList.add('hidden');
+  $('botTrigger')?.setAttribute('aria-expanded', 'false');
+}
+
+function renderBotDropdown() {
+  const current = state.bots.find((b) => b.id === state.currentBotId) || state.bots[0];
+  if (current) {
+    const shortName = current.botName || (current.isRoot ? '根目录默认实例' : current.id);
+    const metaText = [current.id, current.activeLlm].filter(Boolean).join(' · ');
+    $('botTriggerTitle').textContent = shortName;
+    $('botTriggerTitle').title = current.label;
+    $('botTriggerSub').textContent = metaText;
+  }
+
+  const menu = $('botMenu');
+  menu.innerHTML = '';
+  for (const b of state.bots) {
+    const isSel = b.id === state.currentBotId;
+    const shortName = b.botName || (b.isRoot ? '根目录默认实例' : b.id);
+    const metaText = [b.id, b.activeLlm].filter(Boolean).join(' · ');
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.role = 'option';
+    item.className = `custom-select-option${isSel ? ' selected' : ''}`;
+    item.setAttribute('aria-selected', String(isSel));
+    item.innerHTML = `
+      <div class="custom-select-option-text">
+        <span class="custom-select-option-name" title="${escapeHtml(b.label)}">${escapeHtml(shortName)}</span>
+        <span class="custom-select-option-meta">${escapeHtml(metaText)}</span>
+      </div>
+      ${isSel ? '<span class="custom-select-check">✓</span>' : ''}
+    `;
+    item.addEventListener('click', async () => {
+      closeBotDropdown();
+      if (b.id === state.currentBotId) return;
+      if ((isConfigDirty() || state.envDirty) && !confirm('当前有未保存修改，切换实例将丢失改动，确认切换？')) {
+        return;
+      }
+      state.currentBotId = b.id;
+      renderBotDropdown();
+      await loadConfigForCurrentBot();
+      if (state.currentTab === 'env') {
+        const target = state.bots.find((x) => x.id === state.currentBotId);
+        await loadEnv(target && !target.isRoot ? state.currentBotId : 'root');
+      }
+      renderContent();
+    });
+    menu.appendChild(item);
+  }
+}
+
 async function loadBots() {
   const data = await api('/api/bots');
   state.bots = data.bots || [];
-  const sel = $('botSelect');
-  sel.innerHTML = '';
-  for (const b of state.bots) {
-    const opt = document.createElement('option');
-    opt.value = b.id;
-    opt.textContent = b.label;
-    sel.appendChild(opt);
-  }
   if (!state.currentBotId || !state.bots.some((b) => b.id === state.currentBotId)) {
     state.currentBotId = state.bots[0]?.id || 'root';
   }
-  sel.value = state.currentBotId;
+  renderBotDropdown();
 }
 
 async function loadConfigForCurrentBot() {
@@ -910,19 +955,24 @@ async function init() {
     localStorage.setItem('soul_ui_theme', isLight ? 'light' : 'dark');
   });
 
-  $('botSelect').addEventListener('change', async (e) => {
-    const nextBot = e.target.value;
-    if ((isConfigDirty() || state.envDirty) && !confirm('当前有未保存修改，切换实例将丢失改动，确认切换？')) {
-      e.target.value = state.currentBotId;
-      return;
+  $('botTrigger').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const dd = $('botDropdown');
+    const menu = $('botMenu');
+    const willOpen = menu.classList.contains('hidden');
+    dd.classList.toggle('open', willOpen);
+    menu.classList.toggle('hidden', !willOpen);
+    $('botTrigger').setAttribute('aria-expanded', String(willOpen));
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!$('botDropdown').contains(e.target)) {
+      closeBotDropdown();
     }
-    state.currentBotId = nextBot;
-    await loadConfigForCurrentBot();
-    if (state.currentTab === 'env') {
-      const target = state.bots.find((b) => b.id === state.currentBotId);
-      await loadEnv(target && !target.isRoot ? state.currentBotId : 'root');
-    }
-    renderContent();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeBotDropdown();
   });
 
   $('navList').querySelectorAll('.nav-item').forEach((btn) => {
