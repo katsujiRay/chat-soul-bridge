@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>chat-soul-bridge 可视化配置台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">🐱</div>
+        <div>
+          <div class="brand-title">Soul Bridge UI</div>
+          <div class="brand-sub">可视化配置与 .env 管理</div>
+        </div>
+      </div>
+
+      <div class="bot-card">
+        <label class="mini-label" for="botSelect">当前实例</label>
+        <select id="botSelect" class="select-input"></select>
+        <div class="probe-row">
+          <button id="probeBtn" class="btn btn-ghost btn-sm" type="button">⚡ 探测 SnowLuma</button>
+          <span id="probeStatus" class="status-pill status-idle">未探测</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-item active" data-tab="connect" type="button">🔌 连接与模型</button>
+        <button class="nav-item" data-tab="access" type="button">🛡️ 权限与隐私</button>
+        <button class="nav-item" data-tab="memory" type="button">🧠 记忆与总结</button>
+        <button class="nav-item" data-tab="rhythm" type="button">💬 节奏与表达</button>
+        <button class="nav-item" data-tab="media" type="button">🎨 媒体与工具</button>
+        <div class="nav-divider"></div>
+        <button class="nav-item" data-tab="env" type="button">🔑 环境变量 (.env)</button>
+        <button class="nav-item" data-tab="raw" type="button">🧾 原始 JSON</button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div id="pathHint" class="path-hint" title=""></div>
+        <div class="safety-note">仅监听 127.0.0.1 · 保存自动留 .bak-ui 备份</div>
+      </div>
+    </aside>
+
+    <main class="main-pane">
+      <header class="topbar">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="searchInput" class="search-input" type="search" placeholder="搜索任意配置项（如：延时、总结、端口、闪回、印象、model）..." />
+          <button id="clearSearchBtn" class="icon-btn hidden" type="button" title="清空搜索">✕</button>
+        </div>
+        <div class="topbar-actions">
+          <span id="dirtyBadge" class="dirty-badge hidden">有未保存改动</span>
+          <button id="themeBtn" class="btn btn-ghost" type="button" title="切换深浅主题">🌓</button>
+          <button id="discardBtn" class="btn btn-ghost hidden" type="button">放弃改动</button>
+          <button id="saveBtn" class="btn btn-primary" type="button">💾 保存 (Ctrl+S)</button>
+        </div>
+      </header>
+
+      <div id="contentArea" class="content-area">
+        <div class="loading-box">正在加载配置...</div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

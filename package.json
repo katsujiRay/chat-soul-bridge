@@ -12,6 +12,7 @@
   "scripts": {
     "init": "node scripts/init-env.mjs",
     "start": "node scripts/start-bot.mjs",
+    "ui": "node scripts/config-ui.mjs",
     "sync-memory": "node scripts/sync-offline.mjs",
     "recover-media": "node scripts/recover-media.mjs",
     "import-history": "node scripts/import-history.mjs"
