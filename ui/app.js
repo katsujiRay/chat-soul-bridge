@@ -1,3 +1,15 @@
+import {
+  getFieldLabel,
+  getLang,
+  getSectionMeta,
+  getSectionSearchText,
+  setLang,
+  t,
+  toggleLang,
+  translateTier,
+  translateTimelineSource,
+} from './i18n.js';
+
 // 捕获 URL 中的一次性会话令牌并立刻从地址栏抹去（防截图泄露）
 const urlParams = new URLSearchParams(window.location.search);
 const tokenFromUrl = urlParams.get('token');
@@ -7,13 +19,13 @@ if (tokenFromUrl) {
 }
 const UI_TOKEN = sessionStorage.getItem('soul_ui_token') || '';
 
-const DATA_VIEW_META = {
-  'view:emotion': { searchPlaceholder: '当前页为心情/好感度视图...' },
-  'view:diary': { searchPlaceholder: '按日期或摘要关键词筛选日记...' },
-  'view:todos': { searchPlaceholder: '筛选待办内容或到期时间...' },
-  'view:long-memory': { searchPlaceholder: '按标题或正文筛选长期小本本...' },
-  'view:summaries': { searchPlaceholder: '按会话号或摘要正文筛选总结...' },
-  'view:timeline': { searchPlaceholder: '按时间、来源或事件筛选时间线...' },
+const DATA_VIEW_SEARCH_KEYS = {
+  'view:emotion': 'searchEmotion',
+  'view:diary': 'searchDiary',
+  'view:todos': 'searchTodos',
+  'view:long-memory': 'searchLongMemory',
+  'view:summaries': 'searchSummaries',
+  'view:timeline': 'searchTimeline',
 };
 
 const TAB_SECTIONS = {
@@ -22,92 +34,6 @@ const TAB_SECTIONS = {
   memory: ['summary', 'timeline', 'autoRecall', 'autoMemory', 'impressions', 'contextFade', 'diary', 'todos'],
   rhythm: ['reply', 'safety', 'proactive', 'emotion', 'expression', 'slang'],
   media: ['video', 'imageGen', 'mediaArchive', 'forward', 'tools', 'startupCatchup', 'paths'],
-};
-
-const SECTION_META = {
-  snowluma: { title: 'SnowLuma / OneBot 协议连接', icon: '🔌' },
-  llm: { title: '主模型路由与提供商', icon: '🤖' },
-  helperLlm: { title: '共用免费小模型（摘要/裁判/偷学梗）', icon: '⚡' },
-  proxyUrl: { title: '全局网络代理', icon: '🌐' },
-  ownerId: { title: '主人 / 管理员账号', icon: '👑' },
-  identity: { title: '身份称呼与群内伙伴', icon: '🪪' },
-  allowAllGroups: { title: '群聊总放行开关', icon: '👥' },
-  allowAllPrivate: { title: '私聊总放行开关', icon: '💬' },
-  allow: { title: '白名单（允许响应的群与私聊）', icon: '✅' },
-  deny: { title: '黑名单（屏蔽的群与私聊）', icon: '🚫' },
-  memoryPrivacy: { title: '记忆隐私三级隔离', icon: '🔒' },
-  groupTrigger: { title: '群聊触发与语义续聊', icon: '🎯' },
-  summary: { title: '滚动聊天摘要（三级静默梯度）', icon: '📝' },
-  timeline: { title: '今日共享大事记与跨聊接话桥', icon: '🗓️' },
-  autoRecall: { title: '脑海闪回（关键词 + 语义向量）', icon: '💡' },
-  autoMemory: { title: '后台自动记小本本', icon: '📓' },
-  impressions: { title: '人物印象库注入预算', icon: '🎭' },
-  contextFade: { title: '短期上下文自然遗忘', icon: '⏳' },
-  diary: { title: '每日自动写日记', icon: '📔' },
-  todos: { title: '动态待办小纸条', icon: '📌' },
-  reply: { title: '收件合批防抖与气泡打字节奏', icon: '⏱️' },
-  safety: { title: '频率限流与反死循环护栏', icon: '🛡️' },
-  proactive: { title: '主动冒泡与闲置问候', icon: '✨' },
-  emotion: { title: '好感度与即时心情系统', icon: '💖' },
-  expression: { title: '表情包与小黄脸表达引擎', icon: '😜' },
-  slang: { title: '本地梗库与三层嗅梗', icon: '🔥' },
-  video: { title: '短视频多模态抽帧与转写', icon: '🎬' },
-  imageGen: { title: 'AI 画图配置', icon: '🎨' },
-  mediaArchive: { title: '历史原图归档与后台图注', icon: '🖼️' },
-  forward: { title: '合并转发展开与发送', icon: '📨' },
-  tools: { title: '内置工具开关', icon: '🧰' },
-  startupCatchup: { title: '离线补同步与漏回追补', icon: '🔄' },
-  paths: { title: '人设与数据相对路径', icon: '📁' },
-};
-
-const FIELD_LABELS = {
-  wsUrl: '正向 WebSocket 地址',
-  httpUrl: 'HTTP 接口地址',
-  accessToken: '接口鉴权 Token',
-  botId: '机器人自身账号',
-  installDir: 'SnowLuma 安装目录（可选，留空读 .env）',
-  autoEnsure: '启动前自动检测端口冲突并同步配置',
-  autoLaunch: 'SnowLuma 未启动时自动后台拉起',
-  launchWaitSeconds: '拉起后等待挂载秒数',
-  active: '当前启用主模型提供商',
-  temperature: '采样温度 (temperature)',
-  maxTokens: '单次回复最大 Token',
-  thinkingLevel: '思考强度 (thinkingLevel)',
-  maxContextTurns: '短期上下文保留轮数',
-  enabled: '启用开关',
-  mode: '生效会话形态',
-  ownerId: '主人 / 管理员账号',
-  ownerTitle: '对主人的称呼',
-  groups: '群号列表',
-  private: '私聊账号列表',
-  excludeGroups: '排除群号列表',
-  trustedGroups: '信任亲密小群（与私聊互通）',
-  privateMemoryGroups: '熟人互通群（单向参考不外泄）',
-  idleFlushMs: '停聊收尾补齐延迟 (ms)',
-  inactiveSummaryMinutes: '静默跳过预热分钟数',
-  inactiveInjectMinutes: '静默撤出正文注入分钟数',
-  maxSummaryLagMinutes: '旧稿滞后拒注阈值 (分钟)',
-  maxReviveRawMessages: '复活空窗期原话条数上限',
-  maxReviveRawLines: '复活空窗期直带行数上限',
-  triggerEveryMessages: '每 N 条触发滚动更新',
-  minIntervalMs: '最小更新冷却 (ms)',
-  dailyResetHour: '每日清空重置小时 (0-23)',
-  maxCharsPerUser: '单人印象注入上限 (字)',
-  maxTotalChars: '印象块总字数硬预算 (含提示尾巴)',
-  injectMaxUsers: '每轮最多注入人数',
-  debounceMs: '收件合并静默等待 (ms)',
-  privatePostReplyDelayMs: '私聊回后再次等待 (ms)',
-  groupPostReplyDelayMs: '群聊回后再次等待 (ms)',
-  privateMaxWaitMs: '私聊合批封顶等待 (ms, 0=不限)',
-  groupMaxWaitMs: '群聊合批封顶等待 (ms)',
-  imageTimeoutMs: '图片解析硬超时 (ms)',
-  typingDelay: '多条气泡模拟打字停顿',
-  burstBaseMs: '后续气泡基础停顿 (ms)',
-  burstPerCharMs: '每字增加停顿 (ms)',
-  maxBurstParts: '单轮最多拆分成几条气泡',
-  proxyUrl: 'HTTP/HTTPS 代理地址',
-  allowAllGroups: '放行所有群聊',
-  allowAllPrivate: '放行所有私聊',
 };
 
 const SELECT_OPTIONS = {
@@ -163,6 +89,7 @@ const state = {
   timelineEditingIdx: null,
   probeSeq: 0,
   lastProbeAt: 0,
+  lastProbeState: { status: 'idle', nickname: '', userId: '', httpUrl: '', err: '' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -222,17 +149,59 @@ function isConfigDirty() {
 }
 
 function isDataViewTab(tab = state.currentTab) {
-  return Boolean(DATA_VIEW_META[tab]);
+  return Boolean(DATA_VIEW_SEARCH_KEYS[tab]);
 }
 
 function updateSearchPlaceholder() {
   const input = $('searchInput');
   if (!input) return;
-  if (isDataViewTab()) {
-    input.placeholder = DATA_VIEW_META[state.currentTab].searchPlaceholder;
+  const key = DATA_VIEW_SEARCH_KEYS[state.currentTab] || 'searchConfig';
+  input.placeholder = t(key);
+}
+
+function renderProbeStatus() {
+  const pill = $('probeStatus');
+  if (!pill) return;
+  const ps = state.lastProbeState || { status: 'idle' };
+  if (ps.status === 'ok') {
+    pill.className = 'status-pill status-ok';
+    pill.textContent = t('probeOnline', { name: ps.nickname || ps.userId });
+    pill.title = t('probeOnlineTitle', { url: ps.httpUrl, uid: ps.userId });
+  } else if (ps.status === 'off') {
+    pill.className = 'status-pill status-off';
+    pill.textContent = t('probeOffline');
+    pill.title = t('probeOfflineTitle', { url: ps.httpUrl || t('probeUnconfigured') });
+  } else if (ps.status === 'err') {
+    pill.className = 'status-pill status-off';
+    pill.textContent = t('probeFailed');
+    pill.title = ps.err || t('probeFailed');
   } else {
-    input.placeholder = '搜索任意配置项（如：延时、总结、端口、闪回、印象、model）...';
+    pill.className = 'status-pill status-idle';
+    pill.textContent = t('probeProbing');
+    pill.title = t('probeTitle');
   }
+}
+
+function applyStaticI18n() {
+  document.title = t('pageTitle');
+  document.documentElement.lang = getLang() === 'en' ? 'en' : 'zh-CN';
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n;
+    if (key) el.textContent = t(key);
+  });
+  const langBtn = $('langBtn');
+  if (langBtn) {
+    langBtn.textContent = t('langBtnText');
+    langBtn.title = t('langBtnTitle');
+  }
+  const themeBtn = $('themeBtn');
+  if (themeBtn) themeBtn.title = t('themeTitle');
+  const probeBtn = $('probeBtn');
+  if (probeBtn) probeBtn.title = t('probeTitle');
+  const clearBtn = $('clearSearchBtn');
+  if (clearBtn) clearBtn.title = t('clearSearch');
+  updateSearchPlaceholder();
+  renderProbeStatus();
 }
 
 function updateDirtyIndicator() {
@@ -257,7 +226,7 @@ function closeBotDropdown() {
 function renderBotDropdown() {
   const current = state.bots.find((b) => b.id === state.currentBotId) || state.bots[0];
   if (current) {
-    const shortName = current.botName || (current.isRoot ? '根目录默认实例' : current.id);
+    const shortName = current.botName || (current.isRoot ? t('rootInstanceName') : current.id);
     const metaText = [current.id, current.activeLlm].filter(Boolean).join(' · ');
     $('botTriggerTitle').textContent = shortName;
     $('botTriggerTitle').title = current.label;
@@ -268,7 +237,7 @@ function renderBotDropdown() {
   menu.innerHTML = '';
   for (const b of state.bots) {
     const isSel = b.id === state.currentBotId;
-    const shortName = b.botName || (b.isRoot ? '根目录默认实例' : b.id);
+    const shortName = b.botName || (b.isRoot ? t('rootInstanceName') : b.id);
     const metaText = [b.id, b.activeLlm].filter(Boolean).join(' · ');
     const item = document.createElement('button');
     item.type = 'button';
@@ -285,7 +254,7 @@ function renderBotDropdown() {
     item.addEventListener('click', async () => {
       closeBotDropdown();
       if (b.id === state.currentBotId) return;
-      if ((isConfigDirty() || state.envDirty) && !confirm('当前有未保存修改，切换实例将丢失改动，确认切换？')) {
+      if ((isConfigDirty() || state.envDirty) && !confirm(t('confirmSwitchBot'))) {
         return;
       }
       state.currentBotId = b.id;
@@ -323,9 +292,9 @@ async function runAutoProbe({ silent = true } = {}) {
   if (!pill || !state.currentBotId) return;
   const seq = ++state.probeSeq;
   const botId = state.currentBotId;
-  if (!silent || pill.classList.contains('status-idle')) {
-    pill.className = 'status-pill status-idle';
-    pill.textContent = 'SnowLuma 探测中...';
+  if (!silent || state.lastProbeState.status === 'idle') {
+    state.lastProbeState = { status: 'idle', nickname: '', userId: '', httpUrl: '', err: '' };
+    renderProbeStatus();
   }
   btn?.classList.add('spinning');
   try {
@@ -338,20 +307,14 @@ async function runAutoProbe({ silent = true } = {}) {
     });
     if (seq !== state.probeSeq) return;
     state.lastProbeAt = Date.now();
-    if (res.online) {
-      pill.className = 'status-pill status-ok';
-      pill.textContent = `在线 · ${res.nickname || res.userId}`;
-      pill.title = `SnowLuma 在线：${res.httpUrl} (${res.userId})`;
-    } else {
-      pill.className = 'status-pill status-off';
-      pill.textContent = 'SnowLuma 未连接';
-      pill.title = `未能连接：${res.httpUrl || '未配置 httpUrl'}`;
-    }
+    state.lastProbeState = res.online
+      ? { status: 'ok', nickname: res.nickname, userId: res.userId, httpUrl: res.httpUrl, err: '' }
+      : { status: 'off', nickname: '', userId: '', httpUrl: res.httpUrl, err: '' };
+    renderProbeStatus();
   } catch (err) {
     if (seq !== state.probeSeq) return;
-    pill.className = 'status-pill status-off';
-    pill.textContent = 'SnowLuma 探测失败';
-    pill.title = err.message || '探测异常';
+    state.lastProbeState = { status: 'err', nickname: '', userId: '', httpUrl: '', err: err.message };
+    renderProbeStatus();
     if (!silent) showToast(err.message, 'err');
   } finally {
     if (seq === state.probeSeq) {
@@ -370,8 +333,8 @@ async function loadConfigForCurrentBot() {
   state.rawDirty = false;
   $('pathHint').textContent = state.configPath;
   $('pathHint').title = state.configPath;
-  $('probeStatus').className = 'status-pill status-idle';
-  $('probeStatus').textContent = 'SnowLuma 探测中...';
+  state.lastProbeState = { status: 'idle', nickname: '', userId: '', httpUrl: '', err: '' };
+  renderProbeStatus();
   updateDirtyIndicator();
   // 自动异步探测当前实例的 SnowLuma 在线状态
   runAutoProbe({ silent: true });
@@ -394,6 +357,10 @@ function inferFieldControl(pathArr, val, exampleVal) {
   if (fullPath === 'llm.active') {
     const providers = Object.keys(state.config?.llm?.providers || state.exampleConfig?.llm?.providers || {});
     return { type: 'select', options: providers.length ? providers : ['gemini', 'deepseek', 'openai', 'claude'] };
+  }
+  if (fullPath === 'imageGen.active') {
+    const providers = Object.keys(state.config?.imageGen?.providers || state.exampleConfig?.imageGen?.providers || {});
+    return { type: 'select', options: providers.length ? providers : ['siliconflow', 'zhipu', 'gemini', 'openai'] };
   }
   if (SELECT_OPTIONS[fullPath]) {
     return { type: 'select', options: SELECT_OPTIONS[fullPath] };
@@ -421,10 +388,10 @@ function inferFieldControl(pathArr, val, exampleVal) {
   return { type: 'string' };
 }
 
-function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
+function renderFieldControl(pathArr, val, exampleVal) {
   const key = pathArr[pathArr.length - 1];
   const control = inferFieldControl(pathArr, val, exampleVal);
-  const label = FIELD_LABELS[key] || key;
+  const label = getFieldLabel(pathArr);
 
   const wrap = document.createElement('div');
   wrap.className = 'field-item';
@@ -443,14 +410,14 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
     const status = document.createElement('span');
     status.className = 'switch-state';
     const checked = Boolean(val);
-    status.textContent = checked ? '已开启' : '已关闭';
+    status.textContent = checked ? t('switchOn') : t('switchOff');
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.className = 'switch-input';
     input.checked = checked;
     input.addEventListener('change', () => {
       setByPath(state.config, pathArr, input.checked);
-      status.textContent = input.checked ? '已开启' : '已关闭';
+      status.textContent = input.checked ? t('switchOn') : t('switchOff');
       state.rawJsonText = JSON.stringify(state.config, null, 2);
       updateDirtyIndicator();
     });
@@ -463,7 +430,7 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
     for (const optVal of opts) {
       const opt = document.createElement('option');
       opt.value = optVal;
-      opt.textContent = optVal === '' ? '（默认 / 留空）' : optVal;
+      opt.textContent = optVal === '' ? t('defaultEmptyOpt') : optVal;
       sel.appendChild(opt);
     }
     sel.value = String(val ?? '');
@@ -471,7 +438,7 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
       setByPath(state.config, pathArr, sel.value);
       state.rawJsonText = JSON.stringify(state.config, null, 2);
       updateDirtyIndicator();
-      if (pathArr.join('.') === 'llm.active') renderContent();
+      if (pathArr.join('.') === 'llm.active' || pathArr.join('.') === 'imageGen.active') renderContent();
     });
     wrap.appendChild(sel);
   } else if (control.type === 'number') {
@@ -498,7 +465,7 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
       arr.forEach((item, idx) => {
         const chip = document.createElement('span');
         chip.className = 'chip';
-        chip.innerHTML = `${escapeHtml(String(item))}<button class="chip-del" type="button" title="移除">✕</button>`;
+        chip.innerHTML = `${escapeHtml(String(item))}<button class="chip-del" type="button" title="${escapeHtml(t('chipRemove'))}">✕</button>`;
         chip.querySelector('.chip-del').addEventListener('click', () => {
           arr.splice(idx, 1);
           setByPath(state.config, pathArr, [...arr]);
@@ -510,7 +477,7 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
       });
       const inp = document.createElement('input');
       inp.className = 'chip-input';
-      inp.placeholder = control.numeric ? '输入数字后按回车添加...' : '输入内容后按回车添加...';
+      inp.placeholder = control.numeric ? t('chipPlaceholderNum') : t('chipPlaceholderStr');
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ',') {
           e.preventDefault();
@@ -557,7 +524,7 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
         updateDirtyIndicator();
       } catch {
         ta.style.borderColor = 'var(--danger)';
-        showToast(`${key} JSON 格式有误，请检查括号与逗号`, 'err');
+        showToast(t('jsonFieldErr', { key }), 'err');
       }
     });
     wrap.appendChild(ta);
@@ -577,12 +544,6 @@ function renderFieldControl(pathArr, val, exampleVal, commentText = '') {
     wrap.appendChild(input);
   }
 
-  if (commentText) {
-    const help = document.createElement('div');
-    help.className = 'field-help';
-    help.textContent = commentText;
-    wrap.appendChild(help);
-  }
   return wrap;
 }
 
@@ -593,25 +554,16 @@ function renderSubObjectCard(pathArr, objVal, exampleObj, { badge = '', collapse
 
   const head = document.createElement('div');
   head.className = 'sub-card-head';
-  const comment = objVal?._comment || exampleObj?._comment || '';
   head.innerHTML = `
     <div class="sub-card-title">
-      <span>${escapeHtml(FIELD_LABELS[key] || key)}</span>
+      <span>${escapeHtml(getFieldLabel(pathArr))}</span>
       <span class="field-code">${escapeHtml(key)}</span>
       ${badge ? `<span class="active-tag">${escapeHtml(badge)}</span>` : ''}
     </div>
-    <span class="field-code toggle-arrow">${collapsedByDefault ? '▶ 展开' : '▼ 收起'}</span>
+    <span class="field-code toggle-arrow">${collapsedByDefault ? t('expand') : t('collapse')}</span>
   `;
   const body = document.createElement('div');
   body.className = `sub-card-body${collapsedByDefault ? ' hidden' : ''}`;
-
-  if (comment) {
-    const desc = document.createElement('div');
-    desc.className = 'field-help span-full';
-    desc.style.gridColumn = '1 / -1';
-    desc.textContent = comment;
-    body.appendChild(desc);
-  }
 
   const mergedKeys = [...new Set([...Object.keys(exampleObj || {}), ...Object.keys(objVal || {})])].filter(
     (k) => !k.startsWith('_comment')
@@ -630,7 +582,7 @@ function renderSubObjectCard(pathArr, objVal, exampleObj, { badge = '', collapse
 
   head.addEventListener('click', () => {
     const hidden = body.classList.toggle('hidden');
-    head.querySelector('.toggle-arrow').textContent = hidden ? '▶ 展开' : '▼ 收起';
+    head.querySelector('.toggle-arrow').textContent = hidden ? t('expand') : t('collapse');
   });
 
   card.append(head, body);
@@ -642,13 +594,7 @@ function renderSectionCard(secKey) {
   const exVal = state.exampleConfig?.[secKey];
   if (val === undefined && exVal === undefined) return null;
 
-  const meta = SECTION_META[secKey] || { title: secKey, icon: '⚙️' };
-  const sectionDesc =
-    (val && typeof val === 'object' ? val._comment : '') ||
-    (exVal && typeof exVal === 'object' ? exVal._comment : '') ||
-    state.config?.[`_comment_${secKey}`] ||
-    state.exampleConfig?.[`_comment_${secKey}`] ||
-    '';
+  const meta = getSectionMeta(secKey);
 
   const card = document.createElement('section');
   card.className = 'section-card';
@@ -656,7 +602,6 @@ function renderSectionCard(secKey) {
     <div class="section-header">
       <div>
         <div class="section-title">${meta.icon} ${escapeHtml(meta.title)} <span class="section-key">${escapeHtml(secKey)}</span></div>
-        ${sectionDesc ? `<div class="section-desc">${escapeHtml(sectionDesc)}</div>` : ''}
       </div>
     </div>
   `;
@@ -675,17 +620,17 @@ function renderSectionCard(secKey) {
       const fv = val ? val[k] : undefined;
       const fev = exVal ? exVal[k] : undefined;
       const fref = fv !== undefined ? fv : fev;
-      if (secKey === 'llm' && k === 'providers') {
+      if ((secKey === 'llm' || secKey === 'imageGen') && k === 'providers') {
         const providersObj = fv || fev || {};
-        const activeName = state.config?.llm?.active || '';
+        const activeName = state.config?.[secKey]?.active || '';
         const providerNames = [...new Set([...Object.keys(fev || {}), ...Object.keys(providersObj || {})])].filter(
           (p) => !p.startsWith('_comment')
         );
         for (const pName of providerNames) {
           const isAct = pName === activeName;
           grid.appendChild(
-            renderSubObjectCard(['llm', 'providers', pName], providersObj[pName] || {}, fev?.[pName] || {}, {
-              badge: isAct ? '当前启用' : '',
+            renderSubObjectCard([secKey, 'providers', pName], providersObj[pName] || {}, fev?.[pName] || {}, {
+              badge: isAct ? t('activeBadge') : '',
               collapsedByDefault: !isAct,
             })
           );
@@ -693,8 +638,7 @@ function renderSectionCard(secKey) {
       } else if (fref && typeof fref === 'object' && !Array.isArray(fref)) {
         grid.appendChild(renderSubObjectCard([secKey, k], fv || {}, fev || {}, { collapsedByDefault: false }));
       } else {
-        const subComment = (val && val[`_comment_${k}`]) || (exVal && exVal[`_comment_${k}`]) || '';
-        grid.appendChild(renderFieldControl([secKey, k], fv !== undefined ? fv : fev, fev, subComment));
+        grid.appendChild(renderFieldControl([secKey, k], fv !== undefined ? fv : fev, fev));
       }
     }
   }
@@ -714,15 +658,15 @@ function renderEnvTab() {
   toolbar.className = 'env-toolbar';
   toolbar.innerHTML = `
     <div>
-      <div class="section-title">🔑 环境变量与 API 密钥（.env）</div>
-      <div class="section-desc">${escapeHtml(state.envData?.scopeLabel || '')} · <code>${escapeHtml(state.envData?.envPath || '')}</code></div>
+      <div class="section-title">${escapeHtml(t('envTitle'))}</div>
+      <div class="section-desc"><code>${escapeHtml(state.envData?.envPath || '')}</code></div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <div class="seg-group">
-        <button class="seg-btn ${state.envScope === 'root' ? 'active' : ''}" data-scope="root" type="button">根目录共用 .env</button>
-        ${canBotEnv ? `<button class="seg-btn ${state.envScope === state.currentBotId ? 'active' : ''}" data-scope="${escapeHtml(state.currentBotId)}" type="button">当前 Bot 专属 .env</button>` : ''}
+        <button class="seg-btn ${state.envScope === 'root' ? 'active' : ''}" data-scope="root" type="button">${escapeHtml(t('envRootBtn'))}</button>
+        ${canBotEnv ? `<button class="seg-btn ${state.envScope === state.currentBotId ? 'active' : ''}" data-scope="${escapeHtml(state.currentBotId)}" type="button">${escapeHtml(t('envBotBtn'))}</button>` : ''}
       </div>
-      <button id="toggleEnvModeBtn" class="btn btn-ghost btn-sm" type="button">${state.envRawMode ? '切换表单视图' : '切换原始文本'}</button>
+      <button id="toggleEnvModeBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(state.envRawMode ? t('envToForm') : t('envToRaw'))}</button>
     </div>
   `;
 
@@ -730,7 +674,7 @@ function renderEnvTab() {
     btn.addEventListener('click', async () => {
       const nextScope = btn.dataset.scope;
       if (nextScope === state.envScope) return;
-      if (state.envDirty && !confirm('当前 .env 有未保存修改，切换将放弃改动，确认继续？')) return;
+      if (state.envDirty && !confirm(t('confirmSwitchEnv'))) return;
       await loadEnv(nextScope);
       renderContent();
     });
@@ -749,7 +693,7 @@ function renderEnvTab() {
     const ta = document.createElement('textarea');
     ta.className = 'raw-editor';
     ta.value = state.envRawText;
-    ta.placeholder = '# 每行一条 KEY=VALUE，支持 # 注释\nGEMINI_API_KEY=...\nSNOWLUMA_DIR=D:\\SnowLuma';
+    ta.placeholder = '# KEY=VALUE\nGEMINI_API_KEY=...\nSNOWLUMA_DIR=D:\\SnowLuma';
     ta.addEventListener('input', () => {
       state.envRawText = ta.value;
       state.envDirty = true;
@@ -766,7 +710,7 @@ function renderEnvTab() {
   if (state.envEntries.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'field-help';
-    empty.textContent = '当前 Bot 专属 .env 为空（默认自动继承根目录共用 .env）。如需为该 Bot 单独覆盖 Key，可在下方新增。';
+    empty.textContent = t('envEmpty');
     list.appendChild(empty);
   }
 
@@ -777,7 +721,7 @@ function renderEnvTab() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = entry.enabled;
-    cb.title = '勾选表示启用并写入 .env，取消勾选则注释掉';
+    cb.title = t('envCheckboxTitle');
     cb.addEventListener('change', () => {
       entry.enabled = cb.checked;
       row.classList.toggle('disabled', !entry.enabled);
@@ -787,10 +731,7 @@ function renderEnvTab() {
 
     const keyCol = document.createElement('div');
     keyCol.className = 'env-key-col';
-    keyCol.innerHTML = `
-      <span class="env-key-name">${escapeHtml(entry.key)}</span>
-      ${entry.comment ? `<span class="env-comment">${escapeHtml(entry.comment)}</span>` : ''}
-    `;
+    keyCol.innerHTML = `<span class="env-key-name">${escapeHtml(entry.key)}</span>`;
 
     const valWrap = document.createElement('div');
     valWrap.className = 'env-val-wrap';
@@ -799,7 +740,7 @@ function renderEnvTab() {
     inp.type = entry.isSecret && !revealed ? 'password' : 'text';
     inp.className = 'text-input';
     inp.value = entry.value || '';
-    inp.placeholder = entry.placeholder || '输入环境变量值...';
+    inp.placeholder = entry.placeholder || t('envValPlaceholder');
     inp.autocomplete = 'off';
     inp.addEventListener('input', () => {
       entry.value = inp.value;
@@ -818,16 +759,18 @@ function renderEnvTab() {
       eye.type = 'button';
       eye.className = 'btn btn-ghost btn-sm';
       eye.textContent = revealed ? '🙈' : '👁️';
-      eye.title = revealed ? '隐藏明文' : '显示明文';
+      eye.title = revealed ? t('envHideSecret') : t('envShowSecret');
       eye.addEventListener('click', () => {
         if (state.revealedSecrets.has(entry.key)) {
           state.revealedSecrets.delete(entry.key);
           inp.type = 'password';
           eye.textContent = '👁️';
+          eye.title = t('envShowSecret');
         } else {
           state.revealedSecrets.add(entry.key);
           inp.type = 'text';
           eye.textContent = '🙈';
+          eye.title = t('envHideSecret');
         }
       });
       valWrap.appendChild(eye);
@@ -836,11 +779,10 @@ function renderEnvTab() {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-danger btn-sm';
-    delBtn.textContent = '删除';
+    delBtn.textContent = t('envDelete');
     delBtn.addEventListener('click', () => {
       entry.remove = true;
       state.envEntries.splice(idx, 1);
-      // 记录删除标记给服务端
       state.envEntries.push({ key: entry.key, remove: true, _hidden: true });
       state.envDirty = true;
       updateDirtyIndicator();
@@ -855,19 +797,18 @@ function renderEnvTab() {
 
   wrap.appendChild(list);
 
-  // 新增自定义变量栏
   const addBar = document.createElement('div');
   addBar.className = 'env-add-bar';
   addBar.innerHTML = `
-    <input id="newEnvKey" class="text-input" placeholder="新变量名（如 DEEPSEEK_API_KEY）" />
-    <input id="newEnvVal" class="text-input" placeholder="变量值" />
-    <button id="addEnvBtn" class="btn btn-ghost" type="button">＋ 添加变量</button>
+    <input id="newEnvKey" class="text-input" placeholder="${escapeHtml(t('envNewKeyPh'))}" />
+    <input id="newEnvVal" class="text-input" placeholder="${escapeHtml(t('envNewValPh'))}" />
+    <button id="addEnvBtn" class="btn btn-ghost" type="button">${escapeHtml(t('envAddBtn'))}</button>
   `;
   addBar.querySelector('#addEnvBtn').addEventListener('click', () => {
     const k = addBar.querySelector('#newEnvKey').value.trim();
     const v = addBar.querySelector('#newEnvVal').value.trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
-      showToast('变量名只能包含字母、数字和下划线，且不能以数字开头', 'err');
+      showToast(t('envKeyInvalid'), 'err');
       return;
     }
     const existing = state.envEntries.find((e) => e.key === k && !e._hidden);
@@ -897,10 +838,10 @@ function renderRawJsonTab() {
   wrap.innerHTML = `
     <div class="section-header">
       <div>
-        <div class="section-title">🧾 原始 config.json 编辑器</div>
-        <div class="section-desc">完整编辑 JSON（含 _comment 注释）。保存前会自动校验 JSON 合法性并保留 .bak-ui 备份。</div>
+        <div class="section-title">${escapeHtml(t('rawTitle'))}</div>
+        <div class="section-desc">${escapeHtml(t('rawDesc'))}</div>
       </div>
-      <button id="formatJsonBtn" class="btn btn-ghost btn-sm" type="button">✨ 格式化 JSON</button>
+      <button id="formatJsonBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('rawFormatBtn'))}</button>
     </div>
   `;
   const box = document.createElement('div');
@@ -918,9 +859,9 @@ function renderRawJsonTab() {
       const parsed = JSON.parse(ta.value);
       ta.value = JSON.stringify(parsed, null, 2);
       state.rawJsonText = ta.value;
-      showToast('已格式化 JSON');
+      showToast(t('rawFormattedToast'));
     } catch (e) {
-      showToast(`JSON 语法有误: ${e.message}`, 'err');
+      showToast(t('rawSyntaxErr', { err: e.message }), 'err');
     }
   });
   box.appendChild(ta);
@@ -939,8 +880,7 @@ function renderSearchResults(query) {
   ].filter((k) => !k.startsWith('_comment'));
 
   const matched = allTopKeys.filter((secKey) => {
-    const meta = SECTION_META[secKey] || { title: '' };
-    const hay = `${secKey} ${meta.title} ${JSON.stringify(state.config?.[secKey] ?? '')} ${JSON.stringify(state.exampleConfig?.[secKey] ?? '')}`.toLowerCase();
+    const hay = getSectionSearchText(secKey, state.config?.[secKey], state.exampleConfig?.[secKey]);
     return hay.includes(q);
   });
 
@@ -948,7 +888,7 @@ function renderSearchResults(query) {
   if (matched.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'loading-box';
-    empty.textContent = `未找到包含「${query}」的配置项`;
+    empty.textContent = t('searchNoResult', { q: query });
     frag.appendChild(empty);
     return frag;
   }
@@ -980,11 +920,12 @@ function formatLocalDateTime(ms) {
   return `${formatLocalDay(d)} ${formatLocalHm(d)}`;
 }
 
-function formatWeekdayZh(dayStr) {
+function formatWeekday(dayStr) {
   const m = String(dayStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return '';
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()] || '';
+  const arr = t('weekdays');
+  return (Array.isArray(arr) ? arr[d.getDay()] : '') || '';
 }
 
 function renderSafeMarkdown(mdText) {
@@ -1032,12 +973,12 @@ function renderSafeMarkdown(mdText) {
     }
   }
   closeList();
-  return out.join('\n') || '<p style="color:var(--text-muted)">（这篇日记目前是空的）</p>';
+  return out.join('\n') || `<p style="color:var(--text-muted)">${escapeHtml(t('diaryEmptyBody'))}</p>`;
 }
 
 function getCurrentBotName() {
   const cur = state.bots.find((b) => b.id === state.currentBotId);
-  return cur?.botName || (cur?.isRoot ? '根目录默认实例' : cur?.id || '当前实例');
+  return cur?.botName || (cur?.isRoot ? t('rootInstanceName') : cur?.id || t('currentInstance'));
 }
 
 async function loadDiaryDay(day, { edit = false } = {}) {
@@ -1047,7 +988,7 @@ async function loadDiaryDay(day, { edit = false } = {}) {
   state.diaryExisted = Boolean(res.existed);
   state.diaryContent = res.content || '';
   if (!res.existed && edit) {
-    const wk = formatWeekdayZh(day);
+    const wk = formatWeekday(day);
     state.diaryDraft = `# ${day}${wk ? ` ${wk}` : ''}\n\n`;
   } else {
     state.diaryDraft = state.diaryContent;
@@ -1110,51 +1051,49 @@ function renderEmotionView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">💖 心情 / 好感度 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-title">${escapeHtml(t('emotionTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
       <div class="view-sub">
-        <span>数据源：<code>${escapeHtml(payload.filePath || 'state/emotion.json')}</code></span>
-        ${payload.existed === false ? '<span class="pill pill-warn">尚未生成，调整后将自动创建</span>' : ''}
+        <span>${escapeHtml(t('sourceLabel'))}<code>${escapeHtml(payload.filePath || 'state/emotion.json')}</code></span>
+        ${payload.existed === false ? `<span class="pill pill-warn">${escapeHtml(t('emotionNotCreated'))}</span>` : ''}
       </div>
     </div>
     <div class="view-actions">
-      <button id="refreshEmotionBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      <button id="refreshEmotionBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
     </div>
   `;
   header.querySelector('#refreshEmotionBtn').addEventListener('click', refreshCurrentDataView);
   frag.appendChild(header);
 
-  // 顶部双指标卡片
   const topGrid = document.createElement('div');
   topGrid.className = 'data-grid-2';
 
-  // 好感度卡
   const affCard = document.createElement('section');
   affCard.className = 'stat-card';
   affCard.innerHTML = `
     <div class="stat-top">
       <div>
-        <div class="mini-label">对主人的好感度</div>
+        <div class="mini-label">${escapeHtml(t('affectionLabel'))}</div>
         <div class="stat-value-row">
           <span class="stat-big">${escapeHtml(String(affScore))}</span>
           <span class="stat-max">/ 100</span>
         </div>
       </div>
-      <span class="pill pill-pink">${escapeHtml(payload.affectionTier || '普通')}</span>
+      <span class="pill pill-pink">${escapeHtml(translateTier(payload.affectionTier || '普通', 'affection'))}</span>
     </div>
     <div class="meter-track"><div class="meter-fill-affection" style="width:${affScore}%"></div></div>
     <div class="view-sub">
-      <span class="pill">今日互动增益：${escapeHtml(String(aff.dailyGain ?? 0))}</span>
-      <span class="pill">今日被动计数：${escapeHtml(String(aff.passiveCount ?? 0))}</span>
+      <span class="pill">${escapeHtml(t('affectionDailyGain', { val: aff.dailyGain ?? 0 }))}</span>
+      <span class="pill">${escapeHtml(t('affectionPassiveCount', { val: aff.passiveCount ?? 0 }))}</span>
     </div>
     <div class="stat-adjust-form">
-      <div class="mini-label">手动微调好感度</div>
+      <div class="mini-label">${escapeHtml(t('affectionAdjustTitle'))}</div>
       <div class="stat-adjust-row">
         <input id="affRange" type="range" min="0" max="100" step="1" value="${affScore}" />
         <input id="affNum" type="number" class="num-input" min="0" max="100" step="0.5" value="${affScore}" />
       </div>
       <div class="stat-adjust-row">
-        <input id="affReason" type="text" class="text-input" placeholder="变动备注（如：通过面板手动调整）" />
-        <button id="saveAffBtn" type="button" class="btn btn-primary btn-sm">应用</button>
+        <input id="affReason" type="text" class="text-input" placeholder="${escapeHtml(t('affectionReasonPh'))}" />
+        <button id="saveAffBtn" type="button" class="btn btn-primary btn-sm">${escapeHtml(t('applyBtn'))}</button>
       </div>
     </div>
   `;
@@ -1174,14 +1113,13 @@ function renderEmotionView() {
         body: { affectionScore: nextScore, affectionReason: reason || undefined },
       });
       renderContent();
-      showToast(`好感度已更新为 ${state.emotionData.data?.affection?.score}`);
+      showToast(t('affectionUpdatedToast', { val: state.emotionData.data?.affection?.score }));
     } catch (err) {
-      showToast(`更新好感度失败: ${err.message}`, 'err');
+      showToast(t('affectionUpdateErr', { err: err.message }), 'err');
     }
   });
   topGrid.appendChild(affCard);
 
-  // 心情卡
   const moodCard = document.createElement('section');
   moodCard.className = 'stat-card';
   const moodPct = Math.abs(moodVal) / 2;
@@ -1191,31 +1129,31 @@ function renderEmotionView() {
   moodCard.innerHTML = `
     <div class="stat-top">
       <div>
-        <div class="mini-label">当前即时心情</div>
+        <div class="mini-label">${escapeHtml(t('moodLabel'))}</div>
         <div class="stat-value-row">
           <span class="stat-big">${escapeHtml(moodSign)}</span>
           <span class="stat-max">-100 ~ +100</span>
         </div>
       </div>
-      <span class="pill ${moodPillCls}">${escapeHtml(payload.moodTier || '平静')}</span>
+      <span class="pill ${moodPillCls}">${escapeHtml(translateTier(payload.moodTier || '平静', 'mood'))}</span>
     </div>
     <div class="meter-bipolar">
       <div class="meter-center-tick"></div>
       <div class="meter-bipolar-fill ${moodVal >= 0 ? 'pos' : 'neg'}" style="left:${moodLeft}%;width:${moodPct}%"></div>
     </div>
     <div class="stat-quote">
-      <div>${escapeHtml(mood.reason || '暂无心情备注')}</div>
-      ${mood.updatedAt ? `<div class="history-time" style="margin-top:4px">更新于 ${escapeHtml(formatLocalDateTime(mood.updatedAt))}</div>` : ''}
+      <div>${escapeHtml(mood.reason || t('moodNoReason'))}</div>
+      ${mood.updatedAt ? `<div class="history-time" style="margin-top:4px">${escapeHtml(t('updatedAt', { time: formatLocalDateTime(mood.updatedAt) }))}</div>` : ''}
     </div>
     <div class="stat-adjust-form">
-      <div class="mini-label">手动微调心情</div>
+      <div class="mini-label">${escapeHtml(t('moodAdjustTitle'))}</div>
       <div class="stat-adjust-row">
         <input id="moodRange" type="range" min="-100" max="100" step="1" value="${moodVal}" />
         <input id="moodNum" type="number" class="num-input" min="-100" max="100" step="1" value="${moodVal}" />
       </div>
       <div class="stat-adjust-row">
-        <input id="moodReason" type="text" class="text-input" placeholder="心情原因（可选）" value="${escapeHtml(mood.reason || '')}" />
-        <button id="saveMoodBtn" type="button" class="btn btn-primary btn-sm">应用</button>
+        <input id="moodReason" type="text" class="text-input" placeholder="${escapeHtml(t('moodReasonPh'))}" value="${escapeHtml(mood.reason || '')}" />
+        <button id="saveMoodBtn" type="button" class="btn btn-primary btn-sm">${escapeHtml(t('applyBtn'))}</button>
       </div>
     </div>
   `;
@@ -1235,26 +1173,25 @@ function renderEmotionView() {
         body: { moodValue: nextMood, moodReason: reason },
       });
       renderContent();
-      showToast(`心情值已更新为 ${state.emotionData.data?.mood?.value}`);
+      showToast(t('moodUpdatedToast', { val: state.emotionData.data?.mood?.value }));
     } catch (err) {
-      showToast(`更新心情失败: ${err.message}`, 'err');
+      showToast(t('moodUpdateErr', { err: err.message }), 'err');
     }
   });
   topGrid.appendChild(moodCard);
   frag.appendChild(topGrid);
 
-  // 底部双历史轨迹
   const histGrid = document.createElement('div');
   histGrid.className = 'data-grid-2';
 
   const makeHistoryCard = (title, rows, isAffection) => {
     const card = document.createElement('section');
     card.className = 'section-card';
-    card.innerHTML = `<div class="section-header"><div class="section-title">${title} <span class="pill">${rows.length} 条</span></div></div>`;
+    card.innerHTML = `<div class="section-header"><div class="section-title">${escapeHtml(title)} <span class="pill">${escapeHtml(t('countItems', { n: rows.length }))}</span></div></div>`;
     const list = document.createElement('div');
     list.className = 'history-list';
     if (!rows.length) {
-      list.innerHTML = '<div class="empty-state">暂无变动记录</div>';
+      list.innerHTML = `<div class="empty-state">${escapeHtml(t('historyEmpty'))}</div>`;
     } else {
       [...rows].reverse().forEach((item) => {
         const d = Number(item.delta || 0);
@@ -1265,7 +1202,7 @@ function renderEmotionView() {
         row.className = 'history-item';
         row.innerHTML = `
           <div class="history-left">
-            <div class="history-reason">${escapeHtml(item.reason || '日常波动')}</div>
+            <div class="history-reason">${escapeHtml(item.reason || t('historyDefaultReason'))}</div>
             <div class="history-time">${escapeHtml(item.time || '')}${item.type ? ` · ${escapeHtml(item.type)}` : ''}</div>
           </div>
           <div class="history-right">
@@ -1280,8 +1217,8 @@ function renderEmotionView() {
     return card;
   };
 
-  histGrid.appendChild(makeHistoryCard('💗 好感度变化轨迹', Array.isArray(aff.history) ? aff.history : [], true));
-  histGrid.appendChild(makeHistoryCard('🌤️ 心情波动轨迹', Array.isArray(mood.history) ? mood.history : [], false));
+  histGrid.appendChild(makeHistoryCard(t('affectionHistoryTitle'), Array.isArray(aff.history) ? aff.history : [], true));
+  histGrid.appendChild(makeHistoryCard(t('moodHistoryTitle'), Array.isArray(mood.history) ? mood.history : [], false));
   frag.appendChild(histGrid);
   return frag;
 }
@@ -1298,9 +1235,9 @@ async function saveCurrentDiary() {
     state.diaryExisted = true;
     state.diaryEditing = false;
     renderContent();
-    showToast(`已保存 ${state.diarySelectedDay} 的日记（自动留 .bak-ui 备份）`);
+    showToast(t('diarySavedToast', { day: state.diarySelectedDay }));
   } catch (err) {
-    showToast(`保存日记失败: ${err.message}`, 'err');
+    showToast(t('diarySaveErr', { err: err.message }), 'err');
   }
 }
 
@@ -1315,14 +1252,14 @@ function renderDiaryView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">📔 小本本 · 日记 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
-      <div class="view-sub"><span>共 ${state.diaryList.length} 篇</span><span>目录：<code>${escapeHtml(state.diaryDir || 'tools/Diary')}</code></span></div>
+      <div class="view-title">${escapeHtml(t('diaryTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>${escapeHtml(t('diaryCount', { n: state.diaryList.length }))}</span><span>${escapeHtml(t('diaryDirLabel'))}<code>${escapeHtml(state.diaryDir || 'tools/Diary')}</code></span></div>
     </div>
     <div class="view-actions">
       <input id="diaryCustomDate" type="date" class="text-input" style="width:150px;padding:5px 8px" value="${escapeHtml(state.diarySelectedDay || formatLocalDay())}" />
-      <button id="openCustomDayBtn" class="btn btn-ghost btn-sm" type="button">打开/新建该日</button>
-      <button id="newTodayDiaryBtn" class="btn btn-primary btn-sm" type="button">＋ 新建今日日记</button>
-      <button id="refreshDiaryBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      <button id="openCustomDayBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('diaryOpenDayBtn'))}</button>
+      <button id="newTodayDiaryBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('diaryNewTodayBtn'))}</button>
+      <button id="refreshDiaryBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
     </div>
   `;
   header.querySelector('#refreshDiaryBtn').addEventListener('click', refreshCurrentDataView);
@@ -1334,7 +1271,7 @@ function renderDiaryView() {
   header.querySelector('#openCustomDayBtn').addEventListener('click', async () => {
     const day = header.querySelector('#diaryCustomDate').value.trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-      showToast('请选择有效日期', 'err');
+      showToast(t('diaryInvalidDate'), 'err');
       return;
     }
     await loadDiaryDay(day, { edit: !state.diaryList.some((d) => d.day === day) });
@@ -1345,14 +1282,13 @@ function renderDiaryView() {
   const layout = document.createElement('div');
   layout.className = 'diary-layout';
 
-  // 左栏日期列表
   const sideCard = document.createElement('aside');
   sideCard.className = 'diary-sidebar-card';
-  sideCard.innerHTML = `<div class="section-header"><div class="section-title">📅 日期归档 <span class="pill">${filteredDays.length}</span></div></div>`;
+  sideCard.innerHTML = `<div class="section-header"><div class="section-title">${escapeHtml(t('diaryArchiveTitle'))} <span class="pill">${filteredDays.length}</span></div></div>`;
   const dayList = document.createElement('div');
   dayList.className = 'diary-day-list';
   if (!filteredDays.length) {
-    dayList.innerHTML = `<div class="empty-state">${q ? '没有匹配的日记' : '还没有写过日记，点上方「新建今日日记」吧'}</div>`;
+    dayList.innerHTML = `<div class="empty-state">${escapeHtml(q ? t('diaryNoMatch') : t('diaryEmptyList'))}</div>`;
   } else {
     for (const d of filteredDays) {
       const btn = document.createElement('button');
@@ -1361,9 +1297,9 @@ function renderDiaryView() {
       btn.innerHTML = `
         <div class="diary-day-date">
           <span>${escapeHtml(d.day)}</span>
-          <span class="field-code">${escapeHtml(formatWeekdayZh(d.day))}</span>
+          <span class="field-code">${escapeHtml(formatWeekday(d.day))}</span>
         </div>
-        <div class="diary-day-preview">${escapeHtml(d.preview || '（空白日记）')}</div>
+        <div class="diary-day-preview">${escapeHtml(d.preview || t('diaryBlankPreview'))}</div>
       `;
       btn.addEventListener('click', async () => {
         await loadDiaryDay(d.day, { edit: false });
@@ -1375,35 +1311,34 @@ function renderDiaryView() {
   sideCard.appendChild(dayList);
   layout.appendChild(sideCard);
 
-  // 右栏正文 / 编辑器
   const mainCard = document.createElement('section');
   mainCard.className = 'diary-main-card';
   if (!state.diarySelectedDay) {
     mainCard.innerHTML = `
       <div class="empty-state" style="margin:auto">
         <div class="empty-state-icon">📔</div>
-        <div>请从左侧选择一篇日记，或点击右上角「新建今日日记」开始记录</div>
+        <div>${escapeHtml(t('diarySelectHint'))}</div>
       </div>
     `;
   } else {
-    const wk = formatWeekdayZh(state.diarySelectedDay);
+    const wk = formatWeekday(state.diarySelectedDay);
     const head = document.createElement('div');
     head.className = 'section-header';
     head.innerHTML = `
       <div>
         <div class="section-title">
           ${escapeHtml(state.diarySelectedDay)} ${wk ? `<span class="pill">${escapeHtml(wk)}</span>` : ''}
-          ${!state.diaryExisted ? '<span class="pill pill-warn">未保存新日记</span>' : ''}
+          ${!state.diaryExisted ? `<span class="pill pill-warn">${escapeHtml(t('diaryUnsavedBadge'))}</span>` : ''}
         </div>
       </div>
       <div class="view-actions">
         ${
           state.diaryEditing
-            ? `<button id="cancelDiaryEditBtn" class="btn btn-ghost btn-sm" type="button">取消</button>
-               <button id="saveDiaryBtn" class="btn btn-primary btn-sm" type="button">💾 保存日记 (Ctrl+S)</button>`
-            : `<button id="editDiaryBtn" class="btn btn-primary btn-sm" type="button">✏️ 编辑</button>`
+            ? `<button id="cancelDiaryEditBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('cancelBtn'))}</button>
+               <button id="saveDiaryBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('diarySaveBtn'))}</button>`
+            : `<button id="editDiaryBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('diaryEditBtn'))}</button>`
         }
-        ${state.diaryExisted ? '<button id="delDiaryBtn" class="btn btn-danger btn-sm" type="button">🗑️ 删除</button>' : ''}
+        ${state.diaryExisted ? `<button id="delDiaryBtn" class="btn btn-danger btn-sm" type="button">${escapeHtml(t('diaryDelBtn'))}</button>` : ''}
       </div>
     `;
     head.querySelector('#editDiaryBtn')?.addEventListener('click', () => {
@@ -1418,7 +1353,7 @@ function renderDiaryView() {
     });
     head.querySelector('#saveDiaryBtn')?.addEventListener('click', saveCurrentDiary);
     head.querySelector('#delDiaryBtn')?.addEventListener('click', async () => {
-      if (!confirm(`确定删除 ${state.diarySelectedDay} 的日记吗？（磁盘会保留 .bak-ui 备份）`)) return;
+      if (!confirm(t('diaryDelConfirm', { day: state.diarySelectedDay }))) return;
       try {
         const res = await api(`/api/diary?bot=${encodeURIComponent(state.currentBotId)}`, {
           method: 'POST',
@@ -1436,9 +1371,9 @@ function renderDiaryView() {
           state.diaryEditing = false;
         }
         renderContent();
-        showToast('已删除日记');
+        showToast(t('diaryDeletedToast'));
       } catch (err) {
-        showToast(`删除失败: ${err.message}`, 'err');
+        showToast(t('diaryDelErr', { err: err.message }), 'err');
       }
     });
     mainCard.appendChild(head);
@@ -1449,7 +1384,7 @@ function renderDiaryView() {
       const ta = document.createElement('textarea');
       ta.className = 'diary-editor';
       ta.value = state.diaryDraft;
-      ta.placeholder = '支持 Markdown 标题（# / ##）、引用（>）与列表（-）...';
+      ta.placeholder = t('diaryEditorPh');
       ta.addEventListener('input', () => {
         state.diaryDraft = ta.value;
       });
@@ -1480,11 +1415,11 @@ function renderTodosView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">📌 小本本 · 待办 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
-      <div class="view-sub"><span>共 ${allItems.length} 条未完成</span><span>数据源：<code>${escapeHtml(payload.filePath || 'state/todos.json')}</code></span></div>
+      <div class="view-title">${escapeHtml(t('todosTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>${escapeHtml(t('todosCount', { n: allItems.length }))}</span><span>${escapeHtml(t('sourceLabel'))}<code>${escapeHtml(payload.filePath || 'state/todos.json')}</code></span></div>
     </div>
     <div class="view-actions">
-      <button id="refreshTodosBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      <button id="refreshTodosBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
     </div>
   `;
   header.querySelector('#refreshTodosBtn').addEventListener('click', refreshCurrentDataView);
@@ -1496,15 +1431,15 @@ function renderTodosView() {
   const addBar = document.createElement('div');
   addBar.className = 'quick-add-bar';
   addBar.innerHTML = `
-    <input id="newTodoContent" class="text-input grow" placeholder="输入新的待办事项（如：明早提醒喝水、买猫粮）..." />
-    <input id="newTodoDue" class="text-input due-input" placeholder="可选到期时间：+30m / 明天 09:00" />
-    <button id="addTodoBtn" class="btn btn-primary btn-sm" type="button">＋ 添加待办</button>
+    <input id="newTodoContent" class="text-input grow" placeholder="${escapeHtml(t('todosContentPh'))}" />
+    <input id="newTodoDue" class="text-input due-input" placeholder="${escapeHtml(t('todosDuePh'))}" />
+    <button id="addTodoBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('todosAddBtn'))}</button>
   `;
   const submitAdd = async () => {
     const content = addBar.querySelector('#newTodoContent').value.trim();
     const dueAt = addBar.querySelector('#newTodoDue').value.trim();
     if (!content) {
-      showToast('请填写待办内容', 'err');
+      showToast(t('todosEmptyContent'), 'err');
       return;
     }
     try {
@@ -1513,7 +1448,7 @@ function renderTodosView() {
         body: { action: 'add', content, dueAt },
       });
       renderContent();
-      showToast('已添加待办小纸条');
+      showToast(t('todosAddedToast'));
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -1530,7 +1465,7 @@ function renderTodosView() {
   const list = document.createElement('div');
   list.className = 'todo-list';
   if (!items.length) {
-    list.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✨</div><div>${q ? '没有匹配的待办事项' : '当前没有待办小纸条，轻松惬意~'}</div></div>`;
+    list.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✨</div><div>${escapeHtml(q ? t('todosNoMatch') : t('todosEmpty'))}</div></div>`;
   } else {
     const now = Date.now();
     for (const it of items) {
@@ -1541,11 +1476,11 @@ function renderTodosView() {
         row.innerHTML = `
           <div class="todo-main" style="flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center">
             <input class="text-input edit-todo-content" style="flex:1;min-width:200px" value="${escapeHtml(it.content)}" />
-            <input class="text-input edit-todo-due" style="width:210px" placeholder="到期时间（留空清除）" value="${escapeHtml(it.dueAt || '')}" />
+            <input class="text-input edit-todo-due" style="width:210px" placeholder="${escapeHtml(t('todosEditDuePh'))}" value="${escapeHtml(it.dueAt || '')}" />
           </div>
           <div class="todo-actions">
-            <button class="btn btn-primary btn-sm save-todo-btn" type="button">保存</button>
-            <button class="btn btn-ghost btn-sm cancel-todo-btn" type="button">取消</button>
+            <button class="btn btn-primary btn-sm save-todo-btn" type="button">${escapeHtml(t('savePlain'))}</button>
+            <button class="btn btn-ghost btn-sm cancel-todo-btn" type="button">${escapeHtml(t('cancelBtn'))}</button>
           </div>
         `;
         row.querySelector('.cancel-todo-btn').addEventListener('click', () => {
@@ -1562,7 +1497,7 @@ function renderTodosView() {
             });
             state.todoEditingId = null;
             renderContent();
-            showToast('待办已更新');
+            showToast(t('todosUpdatedToast'));
           } catch (err) {
             showToast(err.message, 'err');
           }
@@ -1570,20 +1505,20 @@ function renderTodosView() {
       } else {
         const overdue = Number(it.dueAtMs || 0) > 0 && Number(it.dueAtMs) < now;
         const duePill = it.dueAt
-          ? `<span class="pill ${overdue ? 'pill-danger' : 'pill-accent'}">${overdue ? '⏰ 已逾期 · ' : '⏰ '}${escapeHtml(it.dueAt)}</span>`
-          : '<span class="pill">无固定期限</span>';
+          ? `<span class="pill ${overdue ? 'pill-danger' : 'pill-accent'}">${escapeHtml(overdue ? t('todosOverdue', { due: it.dueAt }) : t('todosDue', { due: it.dueAt }))}</span>`
+          : `<span class="pill">${escapeHtml(t('todosNoDue'))}</span>`;
         row.innerHTML = `
           <div class="todo-main">
             <div class="todo-content">${escapeHtml(it.content)}</div>
             <div class="todo-meta">
               ${duePill}
               <span>#${escapeHtml(String(it.id))}</span>
-              ${it.createdAt ? `<span>创建于 ${escapeHtml(it.createdAt)}</span>` : ''}
+              ${it.createdAt ? `<span>${escapeHtml(t('todosCreatedAt', { time: it.createdAt }))}</span>` : ''}
             </div>
           </div>
           <div class="todo-actions">
-            <button class="btn btn-ghost btn-sm edit-todo-btn" type="button">编辑</button>
-            <button class="btn btn-primary btn-sm done-todo-btn" type="button">✓ 完成</button>
+            <button class="btn btn-ghost btn-sm edit-todo-btn" type="button">${escapeHtml(t('editBtn'))}</button>
+            <button class="btn btn-primary btn-sm done-todo-btn" type="button">${escapeHtml(t('todosDoneBtn'))}</button>
           </div>
         `;
         row.querySelector('.edit-todo-btn').addEventListener('click', () => {
@@ -1597,7 +1532,7 @@ function renderTodosView() {
               body: { action: 'delete', id: it.id },
             });
             renderContent();
-            showToast(`已完成待办：${it.content}`);
+            showToast(t('todosDoneToast', { content: it.content }));
           } catch (err) {
             showToast(err.message, 'err');
           }
@@ -1624,11 +1559,11 @@ function renderLongMemoryView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">🗂️ 小本本 · 长期小本本 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
-      <div class="view-sub"><span>共 ${allItems.length} 条长期记忆</span><span>数据源：<code>${escapeHtml(payload.filePath || 'state/memory.json')}</code></span></div>
+      <div class="view-title">${escapeHtml(t('memTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-sub"><span>${escapeHtml(t('memCount', { n: allItems.length }))}</span><span>${escapeHtml(t('sourceLabel'))}<code>${escapeHtml(payload.filePath || 'state/memory.json')}</code></span></div>
     </div>
     <div class="view-actions">
-      <button id="refreshMemBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
+      <button id="refreshMemBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
     </div>
   `;
   header.querySelector('#refreshMemBtn').addEventListener('click', refreshCurrentDataView);
@@ -1640,15 +1575,15 @@ function renderLongMemoryView() {
   const addBar = document.createElement('div');
   addBar.className = 'quick-add-bar';
   addBar.innerHTML = `
-    <input id="newMemKey" class="text-input" style="width:210px" placeholder="标题 / 关键词（如：口味偏好）" />
-    <input id="newMemVal" class="text-input grow" placeholder="长期记住的内容..." />
-    <button id="addMemBtn" class="btn btn-primary btn-sm" type="button">＋ 新增记忆</button>
+    <input id="newMemKey" class="text-input" style="width:210px" placeholder="${escapeHtml(t('memKeyPh'))}" />
+    <input id="newMemVal" class="text-input grow" placeholder="${escapeHtml(t('memValPh'))}" />
+    <button id="addMemBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('memAddBtn'))}</button>
   `;
   const submitMem = async () => {
     const key = addBar.querySelector('#newMemKey').value.trim();
     const value = addBar.querySelector('#newMemVal').value.trim();
     if (!key || !value) {
-      showToast('标题和内容都不能为空', 'err');
+      showToast(t('memEmptyErr'), 'err');
       return;
     }
     try {
@@ -1657,7 +1592,7 @@ function renderLongMemoryView() {
         body: { action: 'upsert', key, value },
       });
       renderContent();
-      showToast(`已写入长期记忆「${key}」`);
+      showToast(t('memAddedToast', { key }));
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -1671,7 +1606,7 @@ function renderLongMemoryView() {
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.innerHTML = `<div class="empty-state-icon">🗂️</div><div>${q ? '没有匹配的长期记忆' : '小本本里还没有记东西，可在上方手动添加'}</div>`;
+    empty.innerHTML = `<div class="empty-state-icon">🗂️</div><div>${escapeHtml(q ? t('memNoMatch') : t('memEmpty'))}</div>`;
     card.appendChild(empty);
   } else {
     const grid = document.createElement('div');
@@ -1682,13 +1617,13 @@ function renderLongMemoryView() {
       const isEditing = state.memoryEditingKey === it.key;
       if (isEditing) {
         mCard.innerHTML = `
-          <input class="text-input edit-mem-key" value="${escapeHtml(it.key)}" placeholder="记忆标题" />
-          <textarea class="textarea-input edit-mem-val" rows="4" placeholder="记忆正文">${escapeHtml(it.value)}</textarea>
+          <input class="text-input edit-mem-key" value="${escapeHtml(it.key)}" placeholder="${escapeHtml(t('memEditKeyPh'))}" />
+          <textarea class="textarea-input edit-mem-val" rows="4" placeholder="${escapeHtml(t('memEditValPh'))}">${escapeHtml(it.value)}</textarea>
           <div class="memory-foot">
-            <span>正在编辑</span>
+            <span>${escapeHtml(t('memEditingLabel'))}</span>
             <div class="view-actions">
-              <button class="btn btn-ghost btn-sm cancel-mem-btn" type="button">取消</button>
-              <button class="btn btn-primary btn-sm save-mem-btn" type="button">💾 保存</button>
+              <button class="btn btn-ghost btn-sm cancel-mem-btn" type="button">${escapeHtml(t('cancelBtn'))}</button>
+              <button class="btn btn-primary btn-sm save-mem-btn" type="button">${escapeHtml(t('saveShort'))}</button>
             </div>
           </div>
         `;
@@ -1706,7 +1641,7 @@ function renderLongMemoryView() {
             });
             state.memoryEditingKey = null;
             renderContent();
-            showToast(`已更新记忆「${nextKey}」`);
+            showToast(t('memUpdatedToast', { key: nextKey }));
           } catch (err) {
             showToast(err.message, 'err');
           }
@@ -1718,10 +1653,10 @@ function renderLongMemoryView() {
           </div>
           <div class="memory-val">${escapeHtml(it.value)}</div>
           <div class="memory-foot">
-            <span>${it.updatedAt ? `更新于 ${escapeHtml(it.updatedAt)}` : '长期保存'}</span>
+            <span>${it.updatedAt ? escapeHtml(t('updatedAt', { time: it.updatedAt })) : escapeHtml(t('memSavedLong'))}</span>
             <div class="view-actions">
-              <button class="btn btn-ghost btn-sm edit-mem-btn" type="button">编辑</button>
-              <button class="btn btn-danger btn-sm del-mem-btn" type="button">删除</button>
+              <button class="btn btn-ghost btn-sm edit-mem-btn" type="button">${escapeHtml(t('editBtn'))}</button>
+              <button class="btn btn-danger btn-sm del-mem-btn" type="button">${escapeHtml(t('deleteBtn'))}</button>
             </div>
           </div>
         `;
@@ -1730,14 +1665,14 @@ function renderLongMemoryView() {
           renderContent();
         });
         mCard.querySelector('.del-mem-btn').addEventListener('click', async () => {
-          if (!confirm(`确定删除长期记忆「${it.key}」吗？`)) return;
+          if (!confirm(t('memDelConfirm', { key: it.key }))) return;
           try {
             state.memoryData = await api(`/api/memory?bot=${encodeURIComponent(state.currentBotId)}`, {
               method: 'POST',
               body: { action: 'delete', key: it.key },
             });
             renderContent();
-            showToast(`已删除记忆「${it.key}」`);
+            showToast(t('memDeletedToast', { key: it.key }));
           } catch (err) {
             showToast(err.message, 'err');
           }
@@ -1764,28 +1699,28 @@ function renderSummariesView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">📝 滚动聊天总结 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-title">${escapeHtml(t('sumTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
       <div class="view-sub">
-        <span class="pill">逻辑日：${escapeHtml(payload.meta?.day || '暂无')}</span>
-        <span>共 ${allItems.length} 个会话摘要</span>
-        <span>数据源：<code>${escapeHtml(payload.filePath || 'state/summaries.json')}</code></span>
+        <span class="pill">${escapeHtml(t('sumLogicDay', { day: payload.meta?.day || t('sumNone') }))}</span>
+        <span>${escapeHtml(t('sumCount', { n: allItems.length }))}</span>
+        <span>${escapeHtml(t('sourceLabel'))}<code>${escapeHtml(payload.filePath || 'state/summaries.json')}</code></span>
       </div>
     </div>
     <div class="view-actions">
-      <button id="refreshSumBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
-      ${allItems.length ? '<button id="clearAllSumBtn" class="btn btn-danger btn-sm" type="button">🧹 清空全部摘要</button>' : ''}
+      <button id="refreshSumBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
+      ${allItems.length ? `<button id="clearAllSumBtn" class="btn btn-danger btn-sm" type="button">${escapeHtml(t('sumClearAllBtn'))}</button>` : ''}
     </div>
   `;
   header.querySelector('#refreshSumBtn').addEventListener('click', refreshCurrentDataView);
   header.querySelector('#clearAllSumBtn')?.addEventListener('click', async () => {
-    if (!confirm('确定清空当前 Bot 今日所有会话的滚动摘要吗？（磁盘会保留 .bak-ui 备份）')) return;
+    if (!confirm(t('sumClearAllConfirm'))) return;
     try {
       await api(`/api/summaries?bot=${encodeURIComponent(state.currentBotId)}`, {
         method: 'POST',
         body: { action: 'clear_all' },
       });
       await refreshCurrentDataView();
-      showToast('已清空全部滚动摘要');
+      showToast(t('sumClearedToast'));
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -1795,7 +1730,7 @@ function renderSummariesView() {
   if (!items.length) {
     const emptyCard = document.createElement('section');
     emptyCard.className = 'section-card';
-    emptyCard.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📝</div><div>${q ? '没有匹配的会话摘要' : '今日还没有生成滚动聊天总结'}</div></div>`;
+    emptyCard.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📝</div><div>${escapeHtml(q ? t('sumNoMatch') : t('sumEmpty'))}</div></div>`;
     frag.appendChild(emptyCard);
     return frag;
   }
@@ -1806,28 +1741,28 @@ function renderSummariesView() {
     const sCard = document.createElement('section');
     sCard.className = 'summary-card';
     const statusPill = it.active
-      ? '<span class="pill pill-ok">🟢 活跃注入中</span>'
-      : `<span class="pill pill-warn">📦 静默归档（${escapeHtml(String(it.inactiveMinutes))} 分钟）</span>`;
+      ? `<span class="pill pill-ok">${escapeHtml(t('sumActivePill'))}</span>`
+      : `<span class="pill pill-warn">${escapeHtml(t('sumArchivedPill', { min: it.inactiveMinutes }))}</span>`;
     sCard.innerHTML = `
       <div class="summary-card-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="section-title" style="font-size:14.5px">${it.isGroup ? '👥' : '💬'} ${escapeHtml(it.label)}</span>
-          ${it.isTrusted ? '<span class="pill pill-pink">亲密群互通</span>' : ''}
+          ${it.isTrusted ? `<span class="pill pill-pink">${escapeHtml(t('sumTrustedPill'))}</span>` : ''}
           ${statusPill}
         </div>
         <div class="view-sub">
-          <span class="pill">来源 ${escapeHtml(String(it.sourceCount))} 条</span>
-          <span class="pill">模式 ${escapeHtml(it.mode || 'llm')}</span>
-          ${it.writtenAt ? `<span class="field-code">写于 ${escapeHtml(formatLocalDateTime(it.writtenAt))}</span>` : ''}
+          <span class="pill">${escapeHtml(t('sumSourceCount', { n: it.sourceCount }))}</span>
+          <span class="pill">${escapeHtml(t('sumMode', { mode: it.mode || 'llm' }))}</span>
+          ${it.writtenAt ? `<span class="field-code">${escapeHtml(t('sumWrittenAt', { time: formatLocalDateTime(it.writtenAt) }))}</span>` : ''}
         </div>
       </div>
       <div class="summary-card-body">
         <textarea class="summary-textarea">${escapeHtml(it.text)}</textarea>
         <div class="summary-foot">
-          <span class="field-code sum-char-count">${it.text.length} 字 · ${escapeHtml(it.chatKey)}</span>
+          <span class="field-code sum-char-count">${escapeHtml(t('sumCharCount', { n: it.text.length, key: it.chatKey }))}</span>
           <div class="view-actions">
-            <button class="btn btn-danger btn-sm del-sum-btn" type="button">🗑️ 删除该条</button>
-            <button class="btn btn-primary btn-sm save-sum-btn" type="button">💾 保存修改</button>
+            <button class="btn btn-danger btn-sm del-sum-btn" type="button">${escapeHtml(t('sumDelBtn'))}</button>
+            <button class="btn btn-primary btn-sm save-sum-btn" type="button">${escapeHtml(t('sumSaveBtn'))}</button>
           </div>
         </div>
       </div>
@@ -1835,12 +1770,12 @@ function renderSummariesView() {
     const ta = sCard.querySelector('.summary-textarea');
     const countEl = sCard.querySelector('.sum-char-count');
     ta.addEventListener('input', () => {
-      countEl.textContent = `${ta.value.length} 字 · ${it.chatKey}`;
+      countEl.textContent = t('sumCharCount', { n: ta.value.length, key: it.chatKey });
     });
     sCard.querySelector('.save-sum-btn').addEventListener('click', async () => {
       const nextText = ta.value.trim();
       if (!nextText) {
-        showToast('摘要正文不能为空', 'err');
+        showToast(t('sumEmptyErr'), 'err');
         return;
       }
       try {
@@ -1849,20 +1784,20 @@ function renderSummariesView() {
           body: { action: 'update', chatKey: it.chatKey, text: nextText },
         });
         await refreshCurrentDataView();
-        showToast(`已保存 ${it.label} 的摘要`);
+        showToast(t('sumSavedToast', { label: it.label }));
       } catch (err) {
         showToast(err.message, 'err');
       }
     });
     sCard.querySelector('.del-sum-btn').addEventListener('click', async () => {
-      if (!confirm(`确定删除「${it.label}」的摘要吗？`)) return;
+      if (!confirm(t('sumDelConfirm', { label: it.label }))) return;
       try {
         await api(`/api/summaries?bot=${encodeURIComponent(state.currentBotId)}`, {
           method: 'POST',
           body: { action: 'delete', chatKey: it.chatKey },
         });
         await refreshCurrentDataView();
-        showToast(`已删除 ${it.label} 的摘要`);
+        showToast(t('sumDeletedToast', { label: it.label }));
       } catch (err) {
         showToast(err.message, 'err');
       }
@@ -1898,22 +1833,22 @@ function renderTimelineView() {
   header.className = 'view-header-card';
   header.innerHTML = `
     <div class="view-header-left">
-      <div class="view-title">🗓️ 今日共享大事记时间线 <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
+      <div class="view-title">${escapeHtml(t('tlTitle'))} <span class="pill pill-accent">${escapeHtml(getCurrentBotName())}</span></div>
       <div class="view-sub">
-        <span class="pill">日期：${escapeHtml(tl.day || formatLocalDay())}</span>
-        <span>共 ${allItems.length} 个节点</span>
-        ${tl.updatedAt ? `<span>更新于 ${escapeHtml(formatLocalDateTime(tl.updatedAt))}</span>` : ''}
+        <span class="pill">${escapeHtml(t('tlDate', { day: tl.day || formatLocalDay() }))}</span>
+        <span>${escapeHtml(t('tlCount', { n: allItems.length }))}</span>
+        ${tl.updatedAt ? `<span>${escapeHtml(t('updatedAt', { time: formatLocalDateTime(tl.updatedAt) }))}</span>` : ''}
       </div>
     </div>
     <div class="view-actions">
-      <button id="refreshTlBtn" class="btn btn-ghost btn-sm" type="button">🔄 刷新</button>
-      ${allItems.length ? '<button id="clearTlBtn" class="btn btn-danger btn-sm" type="button">🧹 清空今日时间线</button>' : ''}
+      <button id="refreshTlBtn" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('refreshBtn'))}</button>
+      ${allItems.length ? `<button id="clearTlBtn" class="btn btn-danger btn-sm" type="button">${escapeHtml(t('tlClearBtn'))}</button>` : ''}
     </div>
   `;
   header.querySelector('#refreshTlBtn').addEventListener('click', refreshCurrentDataView);
   header.querySelector('#clearTlBtn')?.addEventListener('click', async () => {
-    if (!confirm('确定清空今日时间线的所有节点吗？（磁盘会保留 .bak-ui 备份）')) return;
-    await saveTimelineItems([], '已清空今日时间线');
+    if (!confirm(t('tlClearConfirm'))) return;
+    await saveTimelineItems([], t('tlClearedToast'));
   });
   frag.appendChild(header);
 
@@ -1924,24 +1859,24 @@ function renderTimelineView() {
   addBar.className = 'quick-add-bar';
   addBar.innerHTML = `
     <input id="newTlTime" class="text-input" style="width:92px;font-family:ui-monospace,Consolas,monospace" value="${escapeHtml(formatLocalHm())}" placeholder="HH:MM" />
-    <select id="newTlSource" class="select-input" style="width:110px">
-      <option value="私聊">私聊</option>
-      <option value="亲密群">亲密群</option>
-      <option value="群聊">群聊</option>
-      <option value="日常">日常</option>
+    <select id="newTlSource" class="select-input" style="width:128px">
+      <option value="私聊">${escapeHtml(t('srcPrivate'))}</option>
+      <option value="亲密群">${escapeHtml(t('srcTrustedGroup'))}</option>
+      <option value="群聊">${escapeHtml(t('srcGroup'))}</option>
+      <option value="日常">${escapeHtml(t('srcDaily'))}</option>
     </select>
-    <input id="newTlText" class="text-input grow" placeholder="补充一条今日大事记节点..." />
-    <button id="addTlBtn" class="btn btn-primary btn-sm" type="button">＋ 添加节点</button>
+    <input id="newTlText" class="text-input grow" placeholder="${escapeHtml(t('tlTextPh'))}" />
+    <button id="addTlBtn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('tlAddBtn'))}</button>
   `;
   const submitNode = async () => {
     const time = addBar.querySelector('#newTlTime').value.trim() || formatLocalHm();
     const source = addBar.querySelector('#newTlSource').value.trim() || '私聊';
     const text = addBar.querySelector('#newTlText').value.trim();
     if (!text) {
-      showToast('请输入事件描述', 'err');
+      showToast(t('tlEmptyTextErr'), 'err');
       return;
     }
-    await saveTimelineItems([...allItems, { time, source, text }], '已添加时间线节点');
+    await saveTimelineItems([...allItems, { time, source, text }], t('tlAddedToast'));
   };
   addBar.querySelector('#addTlBtn').addEventListener('click', submitNode);
   addBar.querySelector('#newTlText').addEventListener('keydown', (e) => {
@@ -1951,12 +1886,12 @@ function renderTimelineView() {
 
   const indexed = allItems
     .map((item, idx) => ({ item, idx }))
-    .filter(({ item }) => !q || `${item.time} ${item.source} ${item.text}`.toLowerCase().includes(q));
+    .filter(({ item }) => !q || `${item.time} ${item.source} ${translateTimelineSource(item.source)} ${item.text}`.toLowerCase().includes(q));
 
   if (!indexed.length) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.innerHTML = `<div class="empty-state-icon">🗓️</div><div>${q ? '没有匹配的时间线节点' : '今日还没有时间线记录'}</div>`;
+    empty.innerHTML = `<div class="empty-state-icon">🗓️</div><div>${escapeHtml(q ? t('tlNoMatch') : t('tlEmpty'))}</div>`;
     card.appendChild(empty);
   } else {
     const rail = document.createElement('div');
@@ -1972,8 +1907,8 @@ function renderTimelineView() {
             <input class="text-input edit-tl-text" style="flex:1;min-width:200px" value="${escapeHtml(item.text || '')}" />
           </div>
           <div class="timeline-actions">
-            <button class="btn btn-primary btn-sm save-tl-btn" type="button">保存</button>
-            <button class="btn btn-ghost btn-sm cancel-tl-btn" type="button">取消</button>
+            <button class="btn btn-primary btn-sm save-tl-btn" type="button">${escapeHtml(t('savePlain'))}</button>
+            <button class="btn btn-ghost btn-sm cancel-tl-btn" type="button">${escapeHtml(t('cancelBtn'))}</button>
           </div>
         `;
         node.querySelector('.cancel-tl-btn').addEventListener('click', () => {
@@ -1987,7 +1922,7 @@ function renderTimelineView() {
             source: node.querySelector('.edit-tl-source').value.trim() || '私聊',
             text: node.querySelector('.edit-tl-text').value.trim(),
           };
-          await saveTimelineItems(next, '时间线节点已更新');
+          await saveTimelineItems(next, t('tlUpdatedToast'));
         });
       } else {
         const srcCls = item.source === '亲密群' ? 'pill-pink' : item.source === '私聊' ? 'pill-accent' : '';
@@ -1995,26 +1930,26 @@ function renderTimelineView() {
           <div class="timeline-node-main">
             <div class="timeline-node-head">
               <span class="timeline-time">${escapeHtml(item.time || '--:--')}</span>
-              <span class="pill ${srcCls}">${escapeHtml(item.source || '私聊')}</span>
+              <span class="pill ${srcCls}">${escapeHtml(translateTimelineSource(item.source || '私聊'))}</span>
             </div>
             <div class="timeline-text">${escapeHtml(item.text || '')}</div>
           </div>
           <div class="timeline-actions">
-            ${idx > 0 ? '<button class="btn btn-ghost btn-sm move-up-btn" type="button" title="上移">↑</button>' : ''}
-            ${idx < allItems.length - 1 ? '<button class="btn btn-ghost btn-sm move-down-btn" type="button" title="下移">↓</button>' : ''}
-            <button class="btn btn-ghost btn-sm edit-tl-btn" type="button">编辑</button>
-            <button class="btn btn-danger btn-sm del-tl-btn" type="button">删除</button>
+            ${idx > 0 ? `<button class="btn btn-ghost btn-sm move-up-btn" type="button" title="${escapeHtml(t('tlMoveUp'))}">↑</button>` : ''}
+            ${idx < allItems.length - 1 ? `<button class="btn btn-ghost btn-sm move-down-btn" type="button" title="${escapeHtml(t('tlMoveDown'))}">↓</button>` : ''}
+            <button class="btn btn-ghost btn-sm edit-tl-btn" type="button">${escapeHtml(t('editBtn'))}</button>
+            <button class="btn btn-danger btn-sm del-tl-btn" type="button">${escapeHtml(t('deleteBtn'))}</button>
           </div>
         `;
         node.querySelector('.move-up-btn')?.addEventListener('click', async () => {
           const next = [...allItems];
           [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-          await saveTimelineItems(next, '已调整节点顺序');
+          await saveTimelineItems(next, t('tlReorderedToast'));
         });
         node.querySelector('.move-down-btn')?.addEventListener('click', async () => {
           const next = [...allItems];
           [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-          await saveTimelineItems(next, '已调整节点顺序');
+          await saveTimelineItems(next, t('tlReorderedToast'));
         });
         node.querySelector('.edit-tl-btn').addEventListener('click', () => {
           state.timelineEditingIdx = idx;
@@ -2022,7 +1957,7 @@ function renderTimelineView() {
         });
         node.querySelector('.del-tl-btn').addEventListener('click', async () => {
           const next = allItems.filter((_, i) => i !== idx);
-          await saveTimelineItems(next, '已删除该时间线节点');
+          await saveTimelineItems(next, t('tlDeletedToast'));
         });
       }
       rail.appendChild(node);
@@ -2037,14 +1972,14 @@ function renderDataView(tabKey) {
   if (state.viewLoading) {
     const box = document.createElement('div');
     box.className = 'loading-box';
-    box.textContent = '正在读取数据...';
+    box.textContent = t('loadingData');
     return box;
   }
   if (state.viewError) {
     const box = document.createElement('div');
     box.className = 'loading-box';
     box.style.color = 'var(--danger)';
-    box.textContent = `加载失败：${state.viewError}`;
+    box.textContent = t('loadFailed', { err: state.viewError });
     return box;
   }
   if (tabKey === 'view:emotion') return renderEmotionView();
@@ -2080,7 +2015,6 @@ function renderContent() {
   }
 
   const sections = TAB_SECTIONS[state.currentTab] || [];
-  // 在「媒体与工具」末尾附带任何未归类的扩展顶级分区，保证永不漏项
   const extraKeys =
     state.currentTab === 'media'
       ? Object.keys(state.config || {}).filter(
@@ -2109,7 +2043,7 @@ async function saveCurrent() {
       state.envDirty = false;
       updateDirtyIndicator();
       renderContent();
-      showToast(`已安全保存 .env（自动留 .bak-ui 备份）`);
+      showToast(t('envSavedToast'));
       return;
     }
 
@@ -2119,7 +2053,7 @@ async function saveCurrent() {
       try {
         configToSave = JSON.parse(state.rawJsonText);
       } catch (e) {
-        showToast(`JSON 语法错误，无法保存: ${e.message}`, 'err');
+        showToast(t('rawSaveErr', { err: e.message }), 'err');
         return;
       }
       rawMode = true;
@@ -2135,10 +2069,10 @@ async function saveCurrent() {
     state.rawDirty = false;
     updateDirtyIndicator();
     renderContent();
-    showToast('已保存 config.json（保留全部注释并已备份 .bak-ui）');
+    showToast(t('configSavedToast'));
     runAutoProbe({ silent: true });
   } catch (err) {
-    showToast(`保存失败: ${err.message}`, 'err');
+    showToast(t('saveFailedToast', { err: err.message }), 'err');
   }
 }
 
@@ -2154,6 +2088,16 @@ async function init() {
   if (localStorage.getItem('soul_ui_theme') === 'light') {
     document.body.classList.add('light');
   }
+
+  setLang(getLang());
+  applyStaticI18n();
+
+  $('langBtn')?.addEventListener('click', () => {
+    toggleLang();
+    applyStaticI18n();
+    renderBotDropdown();
+    renderContent();
+  });
 
   $('themeBtn').addEventListener('click', () => {
     const isLight = document.body.classList.toggle('light');
@@ -2242,12 +2186,11 @@ async function init() {
       await loadConfigForCurrentBot();
     }
     renderContent();
-    showToast('已恢复到磁盘上的最新内容');
+    showToast(t('restoredToast'));
   });
 
   $('probeBtn').addEventListener('click', () => runAutoProbe({ silent: false }));
 
-  // 每 30 秒静默自动巡检一次 SnowLuma 在线状态（仅在页面可见时触发）
   setInterval(() => {
     if (document.visibilityState === 'visible' && state.currentBotId) {
       runAutoProbe({ silent: true });
@@ -2274,10 +2217,10 @@ async function init() {
   try {
     await loadBots();
     await loadConfigForCurrentBot();
-    updateSearchPlaceholder();
+    applyStaticI18n();
     renderContent();
   } catch (err) {
-    $('contentArea').innerHTML = `<div class="loading-box" style="color:var(--danger)">加载失败：${escapeHtml(err.message)}</div>`;
+    $('contentArea').innerHTML = `<div class="loading-box" style="color:var(--danger)">${escapeHtml(t('loadFailed', { err: err.message }))}</div>`;
   }
 }
 

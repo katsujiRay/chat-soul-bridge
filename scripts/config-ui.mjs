@@ -158,8 +158,8 @@ export async function startConfigUiServer({
         res.end(css);
         return;
       }
-      if (req.method === 'GET' && pathname === '/app.js') {
-        const js = fs.readFileSync(path.join(uiDir, 'app.js'), 'utf8');
+      if (req.method === 'GET' && (pathname === '/app.js' || pathname === '/i18n.js')) {
+        const js = fs.readFileSync(path.join(uiDir, pathname.slice(1)), 'utf8');
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(js);
         return;

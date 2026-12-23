@@ -13,16 +13,16 @@
         <div class="brand-logo">🐱</div>
         <div>
           <div class="brand-title">Soul Bridge UI</div>
-          <div class="brand-sub">可视化配置与 .env 管理</div>
+          <div class="brand-sub" data-i18n="brandSub">可视化配置与状态管理</div>
         </div>
       </div>
 
       <div class="bot-card">
-        <span class="mini-label">当前实例</span>
+        <span class="mini-label" data-i18n="currentInstance">当前实例</span>
         <div id="botDropdown" class="custom-select">
           <button id="botTrigger" class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
             <div class="custom-select-main">
-              <span id="botTriggerTitle" class="custom-select-title">加载中...</span>
+              <span id="botTriggerTitle" class="custom-select-title" data-i18n="loading">加载中...</span>
               <span id="botTriggerSub" class="custom-select-sub"></span>
             </div>
             <span class="custom-select-arrow">▾</span>
@@ -30,51 +30,51 @@
           <div id="botMenu" class="custom-select-menu hidden" role="listbox"></div>
         </div>
         <div class="probe-row">
-          <span id="probeStatus" class="status-pill status-idle" title="SnowLuma 在线状态（自动探测）">探测中...</span>
+          <span id="probeStatus" class="status-pill status-idle" title="SnowLuma 在线状态（自动探测）">SnowLuma 探测中...</span>
           <button id="probeBtn" class="probe-refresh-btn" type="button" title="立即重新探测 SnowLuma">↻</button>
         </div>
       </div>
 
       <nav class="nav-list" id="navList">
-        <button class="nav-item" data-tab="view:emotion" type="button">💖 心情/好感度</button>
+        <button class="nav-item" data-tab="view:emotion" data-i18n="navEmotion" type="button">💖 心情/好感度</button>
 
         <div class="nav-group open" data-group="notebook">
           <button class="nav-group-toggle" type="button" aria-expanded="true">
-            <span>📓 小本本</span>
+            <span data-i18n="navNotebook">📓 小本本</span>
             <span class="nav-group-arrow">▾</span>
           </button>
           <div class="nav-group-children">
-            <button class="nav-item nav-sub-item" data-tab="view:diary" type="button">📔 日记</button>
-            <button class="nav-item nav-sub-item" data-tab="view:todos" type="button">📌 待办</button>
-            <button class="nav-item nav-sub-item" data-tab="view:long-memory" type="button">🗂️ 长期小本本</button>
+            <button class="nav-item nav-sub-item" data-tab="view:diary" data-i18n="navDiary" type="button">📔 日记</button>
+            <button class="nav-item nav-sub-item" data-tab="view:todos" data-i18n="navTodos" type="button">📌 待办</button>
+            <button class="nav-item nav-sub-item" data-tab="view:long-memory" data-i18n="navLongMemory" type="button">🗂️ 长期小本本</button>
           </div>
         </div>
 
-        <button class="nav-item" data-tab="view:summaries" type="button">📝 总结</button>
-        <button class="nav-item" data-tab="view:timeline" type="button">🗓️ 时间线</button>
+        <button class="nav-item" data-tab="view:summaries" data-i18n="navSummaries" type="button">📝 总结</button>
+        <button class="nav-item" data-tab="view:timeline" data-i18n="navTimeline" type="button">🗓️ 时间线</button>
 
         <div class="nav-divider"></div>
 
         <div class="nav-group open" data-group="settings">
           <button class="nav-group-toggle" type="button" aria-expanded="true">
-            <span>⚙️ 设置</span>
+            <span data-i18n="navSettings">⚙️ 设置</span>
             <span class="nav-group-arrow">▾</span>
           </button>
           <div class="nav-group-children">
-            <button class="nav-item nav-sub-item active" data-tab="connect" type="button">🔌 连接与模型</button>
-            <button class="nav-item nav-sub-item" data-tab="access" type="button">🛡️ 权限与隐私</button>
-            <button class="nav-item nav-sub-item" data-tab="memory" type="button">🧠 记忆与总结</button>
-            <button class="nav-item nav-sub-item" data-tab="rhythm" type="button">💬 节奏与表达</button>
-            <button class="nav-item nav-sub-item" data-tab="media" type="button">🎨 媒体与工具</button>
-            <button class="nav-item nav-sub-item" data-tab="env" type="button">🔑 环境变量 (.env)</button>
-            <button class="nav-item nav-sub-item" data-tab="raw" type="button">🧾 原始 JSON</button>
+            <button class="nav-item nav-sub-item active" data-tab="connect" data-i18n="navConnect" type="button">🔌 连接与模型</button>
+            <button class="nav-item nav-sub-item" data-tab="access" data-i18n="navAccess" type="button">🛡️ 权限与隐私</button>
+            <button class="nav-item nav-sub-item" data-tab="memory" data-i18n="navMemory" type="button">🧠 记忆与总结</button>
+            <button class="nav-item nav-sub-item" data-tab="rhythm" data-i18n="navRhythm" type="button">💬 节奏与表达</button>
+            <button class="nav-item nav-sub-item" data-tab="media" data-i18n="navMedia" type="button">🎨 媒体与工具</button>
+            <button class="nav-item nav-sub-item" data-tab="env" data-i18n="navEnv" type="button">🔑 环境变量 (.env)</button>
+            <button class="nav-item nav-sub-item" data-tab="raw" data-i18n="navRaw" type="button">🧾 原始 JSON</button>
           </div>
         </div>
       </nav>
 
       <div class="sidebar-foot">
         <div id="pathHint" class="path-hint" title=""></div>
-        <div class="safety-note">仅监听 127.0.0.1 · 保存自动留 .bak-ui 备份</div>
+        <div class="safety-note" data-i18n="safetyNote">仅监听 127.0.0.1 · 保存自动留 .bak-ui 备份</div>
       </div>
     </aside>
 
@@ -82,19 +82,20 @@
       <header class="topbar">
         <div class="search-wrap">
           <span class="search-icon">🔍</span>
-          <input id="searchInput" class="search-input" type="search" placeholder="搜索任意配置项（如：延时、总结、端口、闪回、印象、model）..." />
+          <input id="searchInput" class="search-input" type="search" placeholder="搜索任意配置项（支持中英文，如：打字、总结、port、model）..." />
           <button id="clearSearchBtn" class="icon-btn hidden" type="button" title="清空搜索">✕</button>
         </div>
         <div class="topbar-actions">
-          <span id="dirtyBadge" class="dirty-badge hidden">有未保存改动</span>
+          <span id="dirtyBadge" class="dirty-badge hidden" data-i18n="dirtyBadge">有未保存改动</span>
+          <button id="langBtn" class="btn btn-ghost" type="button" title="切换全局语言为 English">🌐 EN</button>
           <button id="themeBtn" class="btn btn-ghost" type="button" title="切换深浅主题">🌓</button>
-          <button id="discardBtn" class="btn btn-ghost hidden" type="button">放弃改动</button>
-          <button id="saveBtn" class="btn btn-primary" type="button">💾 保存 (Ctrl+S)</button>
+          <button id="discardBtn" class="btn btn-ghost hidden" data-i18n="discardBtn" type="button">放弃改动</button>
+          <button id="saveBtn" class="btn btn-primary" data-i18n="saveBtn" type="button">💾 保存 (Ctrl+S)</button>
         </div>
       </header>
 
       <div id="contentArea" class="content-area">
-        <div class="loading-box">正在加载配置...</div>
+        <div class="loading-box" data-i18n="loadingConfig">正在加载配置...</div>
       </div>
     </main>
   </div>
