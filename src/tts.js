@@ -16,10 +16,35 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { getBotRuntime } from './runtime.js';
+import { CODE_ROOT, getBotRuntime } from './runtime.js';
 import { stripKnownFaceShortcodes, stripInlineMemeTag } from './expression.js';
 
 const VOICE_DIRECTIVE_RE = /\[voice\s*[:：=]\s*([^\]]+?)\]/gi;
+const VOICE_BUS_WINDOW_MS = 60000;
+const VOICE_BUS_EXPIRE_MS = 120000;
+const VOICE_BUS_MAX_ITEMS = 50;
+const TTS_API_MIN_GAP_MS = 850;
+const TTS_API_STALE_LOCK_MS = 15000;
+
+const consumedVoiceBusIds = new Set();
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+function getSharedVoiceStateDir(sharedRoot = '') {
+  const base = sharedRoot || CODE_ROOT || process.cwd();
+  const dir = path.join(base, 'state');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** 中和外部群友/用户消息中伪造的 [voice:...] 文本，防止恶意注入或诱骗模型跟风开麦 */
+export function neutralizeIncomingVoiceTag(text) {
+  const str = String(text || '');
+  if (!/\[voice\s*[:：=]/i.test(str)) return str;
+  return str.replace(/\[voice\s*[:：=]\s*([^\]]+?)\]/gi, '［voice:$1］');
+}
 
 const SERIOUS_OR_DISTRESS_RE =
   /(?:报错|异常|堆栈|traceback|怎么修|帮我写代码|翻译一下|计算一下|教程|步骤|去世|住院)/i;
@@ -273,12 +298,76 @@ export function decideVoiceHint({
   return `【语音能力可用（由你自主决定）】觉得这句用语音说更有感觉时，可在回复最开头加 [voice:具体语气]（如 [voice:轻快带笑略撒娇]、[voice:傲娇嘴欠得意地哼一声]、[voice:压低声音小声嘀咕]），系统会把头一句简短口语（≤${maxChars}字）转成语音条、其余继续文字垫着；平时不想出声直接正常打字即可，切勿每轮都发语音；想自己暂关语音可写 [voice:mute]。`;
 }
 
-/** 调用阿里云百炼 DashScope 语音合成（默认 qwen-audio-3.1-tts-plus + 复刻音色 + 自然语言情绪指令） */
+/**
+ * 跨进程 TTS API 礼让排队锁（多只同机 Bot 共用同一个百炼 Key 时错峰放行，避免并发撞 Throttling.RateQuota）
+ * 严格受 deadlineMs 总预算约束，锁超时 15 秒自动自愈，绝不死锁。
+ */
+async function acquireTtsApiSlot({ sharedRoot = '', minGapMs = TTS_API_MIN_GAP_MS, deadlineMs = Date.now() + 12000 } = {}) {
+  const dir = getSharedVoiceStateDir(sharedRoot);
+  const lockPath = path.join(dir, 'tts-api.lock');
+  const lastPath = path.join(dir, 'tts-api-last.txt');
+
+  let acquired = false;
+  while (Date.now() < deadlineMs - 1000) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.writeSync(fd, `${process.pid}:${Date.now()}`);
+      fs.closeSync(fd);
+      acquired = true;
+      break;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') break;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > TTS_API_STALE_LOCK_MS) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {}
+      await sleepMs(120 + Math.floor(Math.random() * 80));
+    }
+  }
+
+  if (!acquired) {
+    return { ok: false, release: () => {} };
+  }
+
+  try {
+    if (fs.existsSync(lastPath)) {
+      const lastTs = Number(fs.readFileSync(lastPath, 'utf8').trim()) || 0;
+      const waitMs = minGapMs - (Date.now() - lastTs);
+      if (waitMs > 0) {
+        if (Date.now() + waitMs >= deadlineMs - 1000) {
+          try { fs.unlinkSync(lockPath); } catch {}
+          return { ok: false, release: () => {} };
+        }
+        await sleepMs(waitMs);
+      }
+    }
+    try {
+      fs.writeFileSync(lastPath, String(Date.now()), 'utf8');
+    } catch {}
+  } catch {}
+
+  const release = () => {
+    try {
+      fs.writeFileSync(lastPath, String(Date.now()), 'utf8');
+    } catch {}
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {}
+  };
+  return { ok: true, release };
+}
+
+/** 调用阿里云百炼 DashScope 语音合成（带跨 Bot 排队礼让 + 429 自动退避重试 + 硬总超时兜底退回文字） */
 export async function synthesizeVoiceBuffer({
   text,
   instruction = '',
   ttsConfig = {},
   apiKey = '',
+  sharedRoot = '',
+  fetchImpl = fetch,
   log = () => {},
 } = {}) {
   const resolvedKey = String(apiKey || '').trim();
@@ -290,7 +379,8 @@ export async function synthesizeVoiceBuffer({
   const format = String(ttsConfig?.format || 'mp3').trim().toLowerCase() || 'mp3';
   const sampleRate = Math.max(8000, Number(ttsConfig?.sampleRate ?? 24000));
   const speechRate = Number(ttsConfig?.speechRate ?? 1.0);
-  const timeoutMs = Math.max(3000, Number(ttsConfig?.timeoutMs ?? 12000));
+  const totalTimeoutMs = Math.max(3000, Number(ttsConfig?.timeoutMs ?? 12000));
+  const deadlineMs = Date.now() + totalTimeoutMs;
 
   if (!resolvedKey) {
     return { ok: false, error: '未配置百炼 DASHSCOPE_API_KEY' };
@@ -317,47 +407,256 @@ export async function synthesizeVoiceBuffer({
     input.instructions = cleanInst;
   }
 
-  try {
-    const res = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resolvedKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ model, input, parameters }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const raw = await res.text();
-    let json = null;
+  const maxAttempts = 3;
+  let lastError = '合成失败';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const remainBeforeSlot = deadlineMs - Date.now();
+    if (remainBeforeSlot < 1200) {
+      lastError = '语音合成超出总超时上限，已退回纯文字';
+      break;
+    }
+
+    const slot = await acquireTtsApiSlot({ sharedRoot, deadlineMs });
+    if (!slot.ok) {
+      lastError = '语音队列排队超时，已退回纯文字';
+      break;
+    }
+
+    let rateLimited = false;
     try {
-      json = JSON.parse(raw);
-    } catch {}
-    if (!res.ok) {
-      const errMsg = json?.message || json?.code || `HTTP ${res.status}`;
-      log(`[tts] 合成失败 (${model}): ${errMsg}`);
-      return { ok: false, error: errMsg };
-    }
+      const reqBudget = Math.max(1500, deadlineMs - Date.now());
+      const res = await fetchImpl(baseUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resolvedKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ model, input, parameters }),
+        signal: AbortSignal.timeout(reqBudget),
+      });
+      const raw = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(raw);
+      } catch {}
 
-    const audioObj = json?.output?.audio || {};
-    let audioBuf = null;
-    if (audioObj.url) {
-      const aRes = await fetch(audioObj.url, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!aRes.ok) {
-        return { ok: false, error: `下载合成音频失败 HTTP ${aRes.status}` };
+      if (!res.ok) {
+        const errCode = String(json?.code || '');
+        const errMsg = json?.message || errCode || `HTTP ${res.status}`;
+        lastError = errMsg;
+        rateLimited =
+          res.status === 429 ||
+          /Throttling|RateQuota|rate.?limit/i.test(`${errCode} ${errMsg}`);
+        if (rateLimited && attempt < maxAttempts) {
+          log(`[tts] 命中限流 (${errMsg})，歇 ~1s 后重试第 ${attempt}/${maxAttempts - 1} 次...`);
+        } else {
+          log(`[tts] 合成失败 (${model}): ${errMsg}`);
+          return { ok: false, error: errMsg };
+        }
+      } else {
+        const audioObj = json?.output?.audio || {};
+        let audioBuf = null;
+        if (audioObj.url) {
+          const dlBudget = Math.max(1500, deadlineMs - Date.now());
+          const aRes = await fetchImpl(audioObj.url, { signal: AbortSignal.timeout(dlBudget) });
+          if (!aRes.ok) {
+            return { ok: false, error: `下载合成音频失败 HTTP ${aRes.status}` };
+          }
+          audioBuf = Buffer.from(await aRes.arrayBuffer());
+        } else if (audioObj.data) {
+          audioBuf = Buffer.from(audioObj.data, 'base64');
+        }
+
+        if (!audioBuf || audioBuf.length < 128) {
+          return { ok: false, error: '合成返回的音频数据为空' };
+        }
+        return { ok: true, buffer: audioBuf, format, ext: format === 'wav' ? 'wav' : 'mp3' };
       }
-      audioBuf = Buffer.from(await aRes.arrayBuffer());
-    } else if (audioObj.data) {
-      audioBuf = Buffer.from(audioObj.data, 'base64');
+    } catch (err) {
+      lastError = err?.message || String(err);
+      log(`[tts] 合成异常 (${model}): ${lastError}`);
+      return { ok: false, error: lastError };
+    } finally {
+      slot.release();
     }
 
-    if (!audioBuf || audioBuf.length < 128) {
-      return { ok: false, error: '合成返回的音频数据为空' };
+    if (rateLimited && attempt < maxAttempts) {
+      const backoffMs = 950 + Math.floor(Math.random() * 450);
+      if (Date.now() + backoffMs >= deadlineMs - 1500) {
+        lastError = '限流重试时间不足，已退回纯文字';
+        break;
+      }
+      await sleepMs(backoffMs);
     }
-    return { ok: true, buffer: audioBuf, format, ext: format === 'wav' ? 'wav' : 'mp3' };
-  } catch (err) {
-    log(`[tts] 合成异常 (${model}): ${err?.message || err}`);
-    return { ok: false, error: err?.message || String(err) };
   }
+
+  return { ok: false, error: lastError };
+}
+
+function readVoiceBusEntries(busPath, now = Date.now()) {
+  if (!fs.existsSync(busPath)) return [];
+  const entries = [];
+  try {
+    const raw = fs.readFileSync(busPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const obj = JSON.parse(trimmed);
+        if (!obj || typeof obj !== 'object') continue;
+        // 过期残片直接忽略不读
+        if (now - Number(obj.ts || 0) > VOICE_BUS_EXPIRE_MS) continue;
+        entries.push(obj);
+      } catch {}
+    }
+  } catch {}
+  return entries;
+}
+
+function writeVoiceBusEntries(busPath, entries, now = Date.now()) {
+  const fresh = entries
+    .filter((e) => e && now - Number(e.ts || 0) <= VOICE_BUS_EXPIRE_MS)
+    .slice(-VOICE_BUS_MAX_ITEMS);
+  const content = fresh.map((e) => JSON.stringify(e)).join('\n') + (fresh.length ? '\n' : '');
+  const tmpPath = `${busPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  try {
+    fs.renameSync(tmpPath, busPath);
+  } catch {
+    fs.writeFileSync(busPath, content, 'utf8');
+    try { fs.unlinkSync(tmpPath); } catch {}
+  }
+}
+
+/**
+ * 发送语音条前 1ms 写入同机共用台词总线（带时间戳、发言人、语气、纯台词，自动清理过期残片）。
+ * 仅允许由本 Bot 自己的语音发送路径调用，绝不接受外部文本写入。
+ */
+export function publishVoiceBusEntry({
+  chatKey = '',
+  senderId = '',
+  senderName = '',
+  text = '',
+  instruction = '',
+  sharedRoot = '',
+} = {}) {
+  const cleanText = stripInlineVoiceTag(stripInlineMemeTag(text)).trim();
+  if (!chatKey || !senderId || !cleanText) return '';
+  try {
+    const dir = getSharedVoiceStateDir(sharedRoot);
+    const busPath = path.join(dir, 'shared-voice-bus.jsonl');
+    const now = Date.now();
+    const entries = readVoiceBusEntries(busPath, now);
+    const id = `vb_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    entries.push({
+      id,
+      ts: now,
+      chatKey: String(chatKey),
+      senderId: String(senderId),
+      senderName: String(senderName || '').slice(0, 40),
+      messageId: '',
+      instruction: String(instruction || '').trim().slice(0, 120),
+      text: cleanText,
+      status: 'pending',
+    });
+    writeVoiceBusEntries(busPath, entries, now);
+    return id;
+  } catch {
+    return '';
+  }
+}
+
+/** 发送完成后回填真实 message_id 或在发包失败时标作废（failed） */
+export function finalizeVoiceBusEntry(busId, { messageId = '', status = 'sent', sharedRoot = '' } = {}) {
+  if (!busId) return;
+  try {
+    const dir = getSharedVoiceStateDir(sharedRoot);
+    const busPath = path.join(dir, 'shared-voice-bus.jsonl');
+    const now = Date.now();
+    const entries = readVoiceBusEntries(busPath, now);
+    let touched = false;
+    for (const e of entries) {
+      if (e.id === busId) {
+        if (messageId) e.messageId = String(messageId);
+        e.status = status;
+        touched = true;
+        break;
+      }
+    }
+    if (touched) writeVoiceBusEntries(busPath, entries, now);
+  } catch {}
+}
+
+/**
+ * 收到真实的 QQ `record` 语音段时，从同机共用台词总线 0ms 精确 1 对 1 还原原文与语气：
+ *   - 60 秒回溯有效窗（过期自动作废，不堆积残片）；
+ *   - 优先按真实 messageId 精确匹配，其次按 (chatKey, senderId) 先进先出匹配最早未认领项；
+ *   - 每条总线记录对同一接收 Bot 仅消费 1 次，绝不重复念；
+ *   - 绝不匹配自己发出的记录；偶发时序差仅复查 1 次 300ms，绝不阻塞等待 60 秒。
+ */
+export async function resolveIncomingVoiceFromBus({
+  chatKey = '',
+  senderId = '',
+  messageId = '',
+  receiverBotId = '',
+  windowMs = VOICE_BUS_WINDOW_MS,
+  retryDelayMs = 300,
+  sharedRoot = '',
+} = {}) {
+  const cKey = String(chatKey || '');
+  const sId = String(senderId || '');
+  const mId = String(messageId || '');
+  const rId = String(receiverBotId || '');
+  if (!cKey || !sId) return { ok: false };
+  if (rId && sId === rId) return { ok: false };
+
+  const dir = getSharedVoiceStateDir(sharedRoot);
+  const busPath = path.join(dir, 'shared-voice-bus.jsonl');
+  const effWindow = Math.max(5000, Number(windowMs) || VOICE_BUS_WINDOW_MS);
+
+  const tryMatch = () => {
+    const now = Date.now();
+    const entries = readVoiceBusEntries(busPath, now);
+    const candidates = entries.filter((e) => {
+      if (!e || e.status === 'failed') return false;
+      if (consumedVoiceBusIds.has(e.id)) return false;
+      if (String(e.chatKey) !== cKey || String(e.senderId) !== sId) return false;
+      const age = now - Number(e.ts || 0);
+      return age >= -5000 && age <= effWindow;
+    });
+    if (candidates.length === 0) return null;
+
+    // 优先按真实 messageId 1 对 1 精确匹配；否则 FIFO 取最早未认领的一条
+    let hit = mId ? candidates.find((e) => e.messageId && String(e.messageId) === mId) : null;
+    if (!hit) {
+      candidates.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
+      hit = candidates[0];
+    }
+    if (!hit) return null;
+
+    consumedVoiceBusIds.add(hit.id);
+    if (consumedVoiceBusIds.size > 500) {
+      const oldest = consumedVoiceBusIds.values().next().value;
+      if (oldest) consumedVoiceBusIds.delete(oldest);
+    }
+    return {
+      ok: true,
+      id: hit.id,
+      text: stripInlineVoiceTag(hit.text),
+      instruction: String(hit.instruction || '').trim(),
+      senderName: String(hit.senderName || ''),
+    };
+  };
+
+  const first = tryMatch();
+  if (first) return first;
+  if (retryDelayMs > 0) {
+    await sleepMs(retryDelayMs);
+    const second = tryMatch();
+    if (second) return second;
+  }
+  return { ok: false };
 }
 
 /** 轻量滚存归档发出去的语音到 state/voice/（供以后回味与收藏，自动按文件数/总容量清理最旧文件） */
@@ -431,6 +730,7 @@ export function _resetVoiceStateForTests() {
   lastVoiceSentTurn.clear();
   lastVoiceSentAt.clear();
   mutedUntilByChat.clear();
+  consumedVoiceBusIds.clear();
   dailyCountDate = '';
   dailyCount = 0;
 }

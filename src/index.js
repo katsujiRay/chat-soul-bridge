@@ -132,12 +132,16 @@ import {
   archiveSentVoice,
   decideVoiceHint,
   extractInlineVoiceDirective,
+  finalizeVoiceBusEntry,
   getVoiceMuteInfo,
   handleOwnerVoiceMuteCommand,
   isVoiceAllowedInScene,
   muteVoiceForChat,
+  neutralizeIncomingVoiceTag,
   prepareSpeechText,
+  publishVoiceBusEntry,
   recordVoiceSent,
+  resolveIncomingVoiceFromBus,
   stripInlineVoiceTag,
   synthesizeVoiceBuffer,
   unmuteVoiceForChat,
@@ -998,6 +1002,17 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
         });
         if (synth.ok && synth.buffer) {
           const recordSegs = [{ type: 'record', data: { file: `base64://${synth.buffer.toString('base64')}` } }];
+          // 群聊发语音前 1ms 写入同机共用台词总线（避免接收方 WS 比发送方 HTTP 返回更快导致时序错位）
+          const busId =
+            event.message_type === 'group'
+              ? publishVoiceBusEntry({
+                  chatKey,
+                  senderId: config.snowluma.botId,
+                  senderName: botName,
+                  text: speechCheck.text,
+                  instruction: voiceParsed.instruction,
+                })
+              : '';
           let vRes = null;
           let voiceRateLimited = false;
           try {
@@ -1007,6 +1022,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
               vRes = await sendOneBot('send_group_msg', { group_id: event.group_id, message: recordSegs });
             }
           } catch (vErr) {
+            if (busId) finalizeVoiceBusEntry(busId, { status: 'failed' });
             const vCode = String(vErr?.code || '');
             log(`[tts] 发送语音条失败，静默降级为纯文字 (${chatKey}): ${vErr?.message || vErr}`);
             if (vCode === 'RISK_COOLDOWN' || vCode.startsWith('RATE_LIMIT_')) {
@@ -1021,6 +1037,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
             rememberMyMessageId(vRes);
             recordVoiceSent(chatKey);
             const vMsgId = vRes?.data?.message_id != null ? String(vRes.data.message_id) : '';
+            if (busId) finalizeVoiceBusEntry(busId, { messageId: vMsgId, status: 'sent' });
             if (vMsgId) lastMsgId = vMsgId;
             if (event.message_type === 'group') {
               const gKey = String(event.group_id);
@@ -1200,6 +1217,7 @@ function parseMessage(event) {
   const imageUrls = [];
   const imageItems = [];
   const videoItems = [];
+  const recordItems = [];
   const forwardIds = [];
   const mentionedUserIds = [];
   let replyId = null;
@@ -1235,6 +1253,12 @@ function parseMessage(event) {
         if (seg.data?.summary) textParts.push(String(seg.data.summary));
       } else if (seg.type === 'video' && (seg.data?.url || seg.data?.file || seg.data?.path)) {
         videoItems.push({
+          url: String(seg.data?.url || ''),
+          file: String(seg.data?.file || ''),
+          path: String(seg.data?.path || ''),
+        });
+      } else if (seg.type === 'record' && (seg.data?.url || seg.data?.file || seg.data?.path)) {
+        recordItems.push({
           url: String(seg.data?.url || ''),
           file: String(seg.data?.file || ''),
           path: String(seg.data?.path || ''),
@@ -1276,13 +1300,26 @@ function parseMessage(event) {
         });
       }
     }
+    for (const rm of event.raw_message.matchAll(/\[CQ:record,([^\]]+)\]/g)) {
+      const attrs = rm[1];
+      const urlM = attrs.match(/(?:^|,)url=([^,\]]+)/);
+      const fileM = attrs.match(/(?:^|,)file=([^,\]]+)/);
+      if (urlM || fileM) {
+        recordItems.push({
+          url: urlM ? decodeURIComponent(urlM[1]).replace(/&amp;/g, '&') : '',
+          file: fileM ? fileM[1] : '',
+          path: '',
+        });
+      }
+    }
   }
 
-  let text = textParts.join('').trim();
+  // 中和外部消息里伪造的 [voice:...] 文本，严防群友冒充或诱骗模型开麦
+  let text = neutralizeIncomingVoiceTag(textParts.join('').trim());
   for (const fid of forwardIds) {
     text = `${text} [合并转发 id=${fid}]`.trim();
   }
-  return { text, imageUrls, imageItems, videoItems, forwardIds, mentionedUserIds, replyId, isAtMe };
+  return { text, imageUrls, imageItems, videoItems, recordItems, forwardIds, mentionedUserIds, replyId, isAtMe };
 }
 
 /**
@@ -2354,13 +2391,15 @@ async function handleMessage(event) {
   }
 
   const parsedIncoming = parseMessage(event);
-  const { text, imageUrls, imageItems = [], videoItems, forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
-  // 纯 @ 机器人、纯短视频或「引用消息/聊天记录 + @ 机器人」（无额外正文）必须放行，不能当空消息静默丢弃
+  const { imageUrls, imageItems = [], videoItems, recordItems = [], forwardIds, mentionedUserIds, replyId, isAtMe } = parsedIncoming;
+  let text = parsedIncoming.text;
+  // 纯 @ 机器人、纯短视频、纯语音条或「引用消息/聊天记录 + @ 机器人」（无额外正文）必须放行，不能当空消息静默丢弃
   if (
     !text &&
     imageUrls.length === 0 &&
     imageItems.length === 0 &&
     videoItems.length === 0 &&
+    recordItems.length === 0 &&
     !isAtMe &&
     !replyId &&
     forwardIds.length === 0
@@ -2368,25 +2407,47 @@ async function handleMessage(event) {
     return;
   }
 
-  const fallbackRecordText =
-    videoItems.length > 0
-      ? '[视频]'
-      : imageItems.length > 0 || imageUrls.length > 0
-        ? '[图片]'
-        : isAtMe && replyId
-          ? '[引用消息并@了你]'
-          : isAtMe
-            ? '[@了你]'
-            : '[引用消息]';
-
-  // 触发判定使用原始发言文本（避免转发的旧聊天记录里出现角色名导致无关外群误触发）
-  const rawTextForTrigger = text;
-  const recentRecordText = text;
-
   const chatKey =
     event.message_type === 'private'
       ? `private:${event.user_id}`
       : `group:${event.group_id}`;
+
+  // 触发判定使用原始发言文本（避免转发的旧聊天记录里出现角色名导致无关外群误触发）
+  let rawTextForTrigger = text;
+  let recentRecordText = text;
+  let fallbackRecordText =
+    recordItems.length > 0
+      ? '[语音消息]'
+      : videoItems.length > 0
+        ? '[视频]'
+        : imageItems.length > 0 || imageUrls.length > 0
+          ? '[图片]'
+          : isAtMe && replyId
+            ? '[引用消息并@了你]'
+            : isAtMe
+              ? '[@了你]'
+              : '[引用消息]';
+
+  // 收到真实 QQ 语音条时，优先 0ms 从同机共用台词总线 1 对 1 还原对方 Bot 的原文与语气（60s 有效窗，绝不重复念）
+  if (recordItems.length > 0 && !text) {
+    const busHit = await resolveIncomingVoiceFromBus({
+      chatKey,
+      senderId: String(event.user_id || ''),
+      messageId: String(event.message_id || ''),
+      receiverBotId: String(config.snowluma?.botId || ''),
+      windowMs: 60000,
+    });
+    if (busHit.ok && busHit.text) {
+      rawTextForTrigger = busHit.text;
+      text = busHit.instruction
+        ? `[语音(语气: ${busHit.instruction})] ${busHit.text}`
+        : `[语音] ${busHit.text}`;
+      recentRecordText = text;
+      log(
+        `[tts-bus] 听懂同机语音 (${chatKey}, from=${event.user_id}, 语气=${busHit.instruction || '默认'}): ${busHit.text.slice(0, 48)}`
+      );
+    }
+  }
   const incomingSeqAtReceive = (chatIncomingSeq.get(chatKey) || 0) + 1;
   chatIncomingSeq.set(chatKey, incomingSeqAtReceive);
   const senderName = event.sender?.card || event.sender?.nickname || String(event.user_id);
