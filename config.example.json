@@ -475,6 +475,37 @@
     "maxSuggestMemes": 6
   },
 
+  "tts": {
+    "_comment": "【17.7 动态情绪语音合成引擎（src/tts.js，阿里云百炼 DashScope 复刻音色）】按心情 (-100~+100) 动态浮动语音触发概率(默认30%，区间10%~70%)，命中或点名要语音时注入1行轻提示，由模型自主在回复开头写 [voice:具体语气] 决定是否发语音与情绪；支持双保险静音（主人说「别发语音/取消静音」或模型写 [voice:mute]/[voice:unmute]）；长回复仅头一句短口语转语音条、其余文字垫着；自动拦截网址/代码/6位以上长数字ID（放行666/233/520），失败静默降级纯文字；archiveEnabled=发出的mp3自动滚存归档至 state/voice/",
+    "enabled": false,
+    "provider": "dashscope",
+    "apiKey": "${DASHSCOPE_API_KEY}",
+    "baseUrl": "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+    "model": "qwen-audio-3.1-tts-plus",
+    "voiceId": "",
+    "format": "mp3",
+    "sampleRate": 24000,
+    "speechRate": 1.0,
+    "timeoutMs": 12000,
+    "privateEnabled": true,
+    "groupEnabled": false,
+    "allowedGroups": [],
+    "baseChance": 0.3,
+    "privateBaseChance": 0.3,
+    "groupBaseChance": 0.3,
+    "minChance": 0.1,
+    "maxChance": 0.7,
+    "minChars": 4,
+    "maxChars": 60,
+    "cooldownTurns": 2,
+    "cooldownMs": 30000,
+    "dailyMaxCalls": 60,
+    "defaultMuteMinutes": 30,
+    "archiveEnabled": true,
+    "archiveMaxFiles": 300,
+    "archiveMaxTotalMB": 50
+  },
+
   "mediaArchive": {
     "_comment": "【18. 图片记忆归档（state/media/）】enabled=收图/画图自动本地归档防 图片外链过期; autoCaption=发完回复后异步补写简短图注进 memory.db 供 chat_recall 搜图; captionModel=可选轻量视觉模型ID(留空复用当前模型); maxFiles/maxTotalMB=LRU 自动清理上限",
     "enabled": true,

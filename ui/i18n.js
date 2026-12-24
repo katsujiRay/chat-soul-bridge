@@ -499,6 +499,7 @@ export const SECTION_DICT = {
   proactive: { icon: '✨', zh: '主动冒泡与闲置问候', en: 'Proactive Outreach' },
   emotion: { icon: '💖', zh: '好感度与即时心情系统', en: 'Affection & Mood Engine' },
   expression: { icon: '😜', zh: '表情包与小黄脸表达引擎', en: 'Stickers & Face Expression' },
+  tts: { icon: '🎙️', zh: '动态情绪语音合成（TTS）', en: 'Dynamic Emotion Voice (TTS)' },
   slang: { icon: '🔥', zh: '本地梗库与三层嗅梗', en: 'Local Slang & Auto-Sniff' },
   video: { icon: '🎬', zh: '短视频多模态抽帧与转写', en: 'Video Frame Sampling & ASR' },
   imageGen: { icon: '🎨', zh: 'AI 画图配置', en: 'AI Image Generation' },
@@ -530,6 +531,10 @@ export const PATH_FIELD_DICT = {
   'groupTrigger.semanticJudge.mode': { zh: '语义裁判工作模式', en: 'Semantic Judge Mode' },
   'autoRecall.mode': { zh: '脑海闪回生效会话形态', en: 'Auto Recall Session Mode' },
   'autoMemory.mode': { zh: '自动记小本本生效形态', en: 'Auto Memory Session Mode' },
+  'tts.privateEnabled': { zh: '允许私聊发语音', en: 'Enable Voice in Private Chat' },
+  'tts.maxChars': { zh: '单条语音最大字数上限', en: 'Max Speech Chars' },
+  'tts.cooldownMs': { zh: '语音发送时间冷却 (ms)', en: 'Voice Cooldown (ms)' },
+  'tts.timeoutMs': { zh: '语音合成请求超时 (ms)', en: 'Synthesis Timeout (ms)' },
 };
 
 // 全量配置键中英双语字典（100% 覆盖 config.example.json 全部 277+ 键）
@@ -808,6 +813,26 @@ export const FIELD_DICT = {
   memeCooldownMs: { zh: '发表情包时间冷却 (ms)', en: 'Meme Cooldown (ms)' },
   emojiChance: { zh: '穿插小黄脸概率', en: 'Face Emoji Chance' },
   maxSuggestMemes: { zh: '提示词里最多推荐几张候选表情', en: 'Max Suggested Memes' },
+
+  // tts
+  voiceId: { zh: '复刻音色 ID (voice_id)', en: 'Cloned Voice ID' },
+  format: { zh: '音频输出格式', en: 'Audio Format' },
+  sampleRate: { zh: '音频采样率 (Hz)', en: 'Sample Rate (Hz)' },
+  speechRate: { zh: '默认语速倍率 (0.5-2.0)', en: 'Speech Rate (0.5-2.0)' },
+  groupEnabled: { zh: '允许白名单小群发语音', en: 'Enable Voice in Allowed Groups' },
+  allowedGroups: { zh: '允许发语音的群号白名单', en: 'Voice-Allowed Group IDs' },
+  baseChance: { zh: '默认基础语音概率 (0-1)', en: 'Default Base Voice Chance' },
+  privateBaseChance: { zh: '私聊基础语音概率 (0-1)', en: 'Private Base Voice Chance' },
+  groupBaseChance: { zh: '群聊基础语音概率 (0-1)', en: 'Group Base Voice Chance' },
+  minChance: { zh: '低落心情最低概率下限', en: 'Min Mood Voice Chance' },
+  maxChance: { zh: '开心心情最高概率上限', en: 'Max Mood Voice Chance' },
+  minChars: { zh: '单条语音最少有效字数', en: 'Min Speech Chars' },
+  cooldownTurns: { zh: '语音发送轮数冷却', en: 'Voice Cooldown (turns)' },
+  dailyMaxCalls: { zh: '每日语音合成次数硬上限', en: 'Daily Max TTS Calls' },
+  defaultMuteMinutes: { zh: '默认语音静音时长 (分钟)', en: 'Default Mute Duration (min)' },
+  archiveEnabled: { zh: '自动归档发出的语音 (state/voice/)', en: 'Archive Sent Voice Files' },
+  archiveMaxFiles: { zh: '语音归档最多保留条数', en: 'Max Archived Voice Files' },
+  archiveMaxTotalMB: { zh: '语音归档最大占用空间 (MB)', en: 'Max Voice Archive Size (MB)' },
 
   // mediaArchive
   autoCaption: { zh: '后台自动为归档原图生成图注', en: 'Auto-Caption Archived Images' },

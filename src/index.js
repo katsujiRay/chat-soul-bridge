@@ -128,6 +128,20 @@ import {
   removeTodosByIds,
 } from './todos.js';
 import { buildTools, createToolExecutor, freeWebSearch, selectToolsForContext } from './tools.js';
+import {
+  archiveSentVoice,
+  decideVoiceHint,
+  extractInlineVoiceDirective,
+  getVoiceMuteInfo,
+  handleOwnerVoiceMuteCommand,
+  isVoiceAllowedInScene,
+  muteVoiceForChat,
+  prepareSpeechText,
+  recordVoiceSent,
+  stripInlineVoiceTag,
+  synthesizeVoiceBuffer,
+  unmuteVoiceForChat,
+} from './tts.js';
 import { processIncomingVideos, resolveFfmpegBin } from './video.js';
 
 const runtime = getBotRuntime();
@@ -244,6 +258,12 @@ function collectConfiguredSecrets(cfg) {
       .replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, k) => process.env[k] || '')
       .trim();
     if (resolvedHelperKey) list.push(resolvedHelperKey);
+  }
+  if (typeof cfg?.tts?.apiKey === 'string' && cfg.tts.apiKey.trim()) {
+    const resolvedTtsKey = cfg.tts.apiKey
+      .replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, k) => process.env[k] || '')
+      .trim();
+    if (resolvedTtsKey) list.push(resolvedTtsKey);
   }
   return list;
 }
@@ -872,7 +892,7 @@ const ASKING_FOR_LIST_RE = /(?:怎么|如何|推荐|对比|区别|列出|步骤|
 /** 轻量“防八股传染”检测：拦截百科科普腔、闲聊客服分点腔及用户自定义八股正则（正经问科普/攻略时自动放行） */
 function detectReplyCliche(replyText, incomingText, filterCfg = {}) {
   if (filterCfg.enabled === false) return '';
-  const clean = extractInlineReplyDirective(replyText).text;
+  const clean = extractInlineReplyDirective(stripInlineVoiceTag(replyText)).text;
   if (!clean) return '';
   const userText = String(incomingText || '');
 
@@ -905,12 +925,24 @@ function isFaceEnabled() {
 }
 
 function sanitizeReplyForHistory(text) {
-  const clean = stripInlineMemeTag(text);
+  const clean = stripInlineMemeTag(stripInlineVoiceTag(text));
   return isFaceEnabled() ? clean : stripKnownFaceShortcodes(clean);
 }
 
 async function sendReply(event, text, { replyToMessageId = '', isProactive = false } = {}) {
-  const parsed = extractInlineReplyDirective(text);
+  const chatKey =
+    event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
+  const voiceParsed = extractInlineVoiceDirective(text);
+  if (voiceParsed.action === 'mute') {
+    const mins = voiceParsed.muteMinutes || Number(config.tts?.defaultMuteMinutes ?? 30);
+    muteVoiceForChat(chatKey, { minutes: mins, by: 'self', reason: '角色主动静音' });
+    log(`[tts] 角色主动开启语音静音 ${chatKey} (${mins} 分钟)`);
+  } else if (voiceParsed.action === 'unmute') {
+    unmuteVoiceForChat(chatKey);
+    log(`[tts] 角色主动解除语音静音 ${chatKey}`);
+  }
+
+  const parsed = extractInlineReplyDirective(voiceParsed.text);
   const memeParsed = extractInlineMemeDirectives(parsed.text);
   const enableFace = isFaceEnabled();
   const cleanReplyText = enableFace ? memeParsed.text : stripKnownFaceShortcodes(memeParsed.text);
@@ -922,8 +954,6 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
 
   const rawReplyId = String(replyToMessageId || parsed.replyToMessageId || '').trim();
   const replyIdStr = /^-?\d+$/.test(rawReplyId) ? rawReplyId : '';
-  const chatKey =
-    event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
   const botName = getPersona().name;
   const useTypingDelay = config.reply?.typingDelay !== false;
   const burstBase = Math.max(0, Number(config.reply?.burstBaseMs ?? 1500));
@@ -935,6 +965,10 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
   const longGapMax = Math.max(longGapMin, Number(config.reply?.longGapMaxMs ?? 5500));
   let lastMsgId = '';
   let sentAny = false;
+  const canTryVoiceOnFirst =
+    voiceParsed.action === 'speak' &&
+    isVoiceAllowedInScene(chatKey, config.tts) &&
+    !getVoiceMuteInfo(chatKey);
 
   for (let i = 0; i < parts.length; i++) {
     // 首条气泡 0ms 立即发出（收件防抖已自然缓冲，不叠首句等待）；后续拆分气泡按字数拟人打字停顿
@@ -947,6 +981,91 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
         : Math.min(burstMax, rawBurst);
       if (delay > 0) {
         await sleep(delay);
+      }
+    }
+
+    // 仅将首条合适的短口语气泡转成语音条（长回复其余气泡自动文字垫着；任何失败静默降级纯文字）
+    if (i === 0 && canTryVoiceOnFirst) {
+      const speechCheck = prepareSpeechText(parts[0], config.tts);
+      if (speechCheck.ok) {
+        const ttsApiKey = expandEnvString(config.tts?.apiKey || '') || process.env.DASHSCOPE_API_KEY || '';
+        const synth = await synthesizeVoiceBuffer({
+          text: speechCheck.text,
+          instruction: voiceParsed.instruction,
+          ttsConfig: config.tts,
+          apiKey: ttsApiKey,
+          log,
+        });
+        if (synth.ok && synth.buffer) {
+          const recordSegs = [{ type: 'record', data: { file: `base64://${synth.buffer.toString('base64')}` } }];
+          let vRes = null;
+          let voiceRateLimited = false;
+          try {
+            if (event.message_type === 'private') {
+              vRes = await sendOneBot('send_private_msg', { user_id: event.user_id, message: recordSegs });
+            } else if (event.message_type === 'group') {
+              vRes = await sendOneBot('send_group_msg', { group_id: event.group_id, message: recordSegs });
+            }
+          } catch (vErr) {
+            const vCode = String(vErr?.code || '');
+            log(`[tts] 发送语音条失败，静默降级为纯文字 (${chatKey}): ${vErr?.message || vErr}`);
+            if (vCode === 'RISK_COOLDOWN' || vCode.startsWith('RATE_LIMIT_')) {
+              voiceRateLimited = true;
+            }
+          }
+          if (voiceRateLimited) {
+            break;
+          }
+          if (vRes) {
+            sentAny = true;
+            rememberMyMessageId(vRes);
+            recordVoiceSent(chatKey);
+            const vMsgId = vRes?.data?.message_id != null ? String(vRes.data.message_id) : '';
+            if (vMsgId) lastMsgId = vMsgId;
+            if (event.message_type === 'group') {
+              const gKey = String(event.group_id);
+              lastGroupBotReplyAt.set(gKey, Date.now());
+              lastGroupBotReplyText.set(gKey, parts[0].slice(0, 300));
+            }
+            archiveSentVoice({
+              buffer: synth.buffer,
+              ext: synth.ext,
+              chatKey,
+              messageId: vMsgId,
+              text: speechCheck.text,
+              instruction: voiceParsed.instruction,
+              ttsConfig: config.tts,
+            });
+            const voiceRecordText = `[语音] ${parts[0]}`;
+            recordRecentMessage(chatKey, {
+              message_id: vMsgId || 'self',
+              time: formatNow().slice(11, 16),
+              user_id: String(config.snowluma.botId || ''),
+              sender: `我·${botName}`,
+              text: voiceRecordText.slice(0, 120),
+            });
+            saveChatMessageToDb({
+              scope: event.message_type === 'group' ? 'group' : 'private',
+              groupId: event.message_type === 'group' ? event.group_id : null,
+              messageId: vMsgId,
+              who: config.snowluma.botId,
+              whoName: botName,
+              isSelf: true,
+              isOwner: false,
+              isTriggered: true,
+              text: voiceRecordText,
+            }).then((r) => {
+              if (r && !r.ok && !r.skipped) log('写入记忆库失败(发/语音):', r.error || r);
+              else if (i === parts.length - 1) notifySummaryOnMessage(chatKey, { isProactive });
+            });
+            log(
+              `[tts] 已发语音 ${chatKey} (${voiceParsed.instruction || '默认语气'}, ${Math.max(1, Math.round(synth.buffer.length / 1024))}KB): ${speechCheck.text.slice(0, 48)}`
+            );
+            continue;
+          }
+        }
+      } else {
+        log(`[tts] 首句跳过语音转纯文字 (${chatKey}, ${speechCheck.reason}): ${parts[0].slice(0, 40)}`);
       }
     }
 
@@ -1865,18 +1984,29 @@ async function maybeSendProactive(chatKey, targetEvent) {
         ? `你和主人已经好一会儿没说话了，现在是${timeSlot}空闲时间，你突然想主动私聊找他聊两句（可以问问他在干嘛、分享个小念头、或者顺着待办小纸条或之前聊过的事随口问一句）。自然一点，1~2句短话就行，别用“在吗”这种机械开场白。`
         : `群里安静好一会儿了，现在是${timeSlot}，你闲不住想主动冒个泡找大家唠嗑（可以随口抛个生活小脑洞、问问大家在干嘛、或者接着之前的话题逗逗大家）。自然简短，1~2句就行，别用“有人吗”这种气氛组话术。`;
 
+      const proactiveMood = config.emotion?.enabled !== false ? getEmotionSnapshot().mood : 0;
       const exprHint =
         config.expression?.enabled !== false
           ? decideExpressionHint({
               chatKey,
               rawText: recent.slice(-2).map((m) => m.text).join(' '),
-              mood: config.emotion?.enabled !== false ? getEmotionSnapshot().mood : 0,
+              mood: proactiveMood,
               memeDir,
               expressionConfig: config.expression,
               isProactive: true,
             })
           : '';
-      const exprBlock = exprHint ? `\n${exprHint}` : '';
+      const voiceHint =
+        config.tts?.enabled === true
+          ? decideVoiceHint({
+              chatKey,
+              rawText: recent.slice(-2).map((m) => m.text).join(' '),
+              mood: proactiveMood,
+              ttsConfig: config.tts,
+              isProactive: true,
+            })
+          : '';
+      const exprBlock = [exprHint, voiceHint].filter(Boolean).map((s) => `\n${s}`).join('');
       let proactiveCrossBlock = '';
       if (isPrivate && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
         const personaInfo = getPersona();
@@ -2288,8 +2418,20 @@ async function handleMessage(event) {
   }
 
   // 先记入最近消息缓存 + 写入本地 SQLite 记忆库（哪怕这句没触发机器人，以后 chat_recall 也能翻到）
-  if (event.message_type === 'group' && config.ownerId && String(event.user_id) === String(config.ownerId)) {
+  const isOwnerMsg = Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId);
+  if (event.message_type === 'group' && isOwnerMsg) {
     lastOwnerGroupSpeakAt.set(String(event.group_id), Date.now());
+  }
+  if (isOwnerMsg && config.tts?.enabled === true && rawTextForTrigger) {
+    const muteRes = handleOwnerVoiceMuteCommand(chatKey, rawTextForTrigger, {
+      isOwner: true,
+      defaultMuteMinutes: config.tts?.defaultMuteMinutes ?? 30,
+    });
+    if (muteRes?.action === 'mute') {
+      log(`[tts] 主人开启语音静音 ${chatKey} (${muteRes.minutes} 分钟)`);
+    } else if (muteRes?.action === 'unmute' && muteRes.changed) {
+      log(`[tts] 主人解除语音静音 ${chatKey}`);
+    }
   }
   recordRecentMessage(chatKey, {
     message_id: String(event.message_id || ''),
@@ -2811,18 +2953,32 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       }
 
       // 动态判断本轮需不需要配 meme 或点缀 emoji/原生小黄脸（严肃/冷却期 0 字节不注入）
+      const curMoodForHints = config.emotion?.enabled !== false ? getEmotionSnapshot().mood : 0;
       if (config.expression?.enabled !== false && rawTextForTrigger) {
-        const curMood = config.emotion?.enabled !== false ? getEmotionSnapshot().mood : 0;
         const exprHint = decideExpressionHint({
           chatKey,
           rawText: rawTextForTrigger,
           slangHits,
-          mood: curMood,
+          mood: curMoodForHints,
           memeDir,
           expressionConfig: config.expression,
         });
         if (exprHint) {
           contextPrefix += `\n${exprHint}`;
+        }
+      }
+
+      // 动态判断本轮是否注入「语音机会（可选）」轻提示（心情浮动 10%~70%，未命中或静音时 0 字节）
+      if (config.tts?.enabled === true) {
+        const voiceHint = decideVoiceHint({
+          chatKey,
+          rawText: rawTextForTrigger,
+          mood: curMoodForHints,
+          ttsConfig: config.tts,
+          isProactive: false,
+        });
+        if (voiceHint) {
+          contextPrefix += `\n${voiceHint}`;
         }
       }
 
@@ -2980,9 +3136,10 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       }
 
       if (reply && !directSent) {
-        const inlineDirective = extractInlineReplyDirective(reply);
+        const inlineDirective = extractInlineReplyDirective(stripInlineVoiceTag(reply));
         const cleanReplyText = inlineDirective.text;
-        if (cleanReplyText) {
+        const hasVoiceControl = Boolean(extractInlineVoiceDirective(reply).action);
+        if (cleanReplyText || hasVoiceControl) {
           const groupJumped =
             event.message_type === 'group' &&
             config.reply?.autoQuoteOnGroupJump !== false &&
@@ -2990,13 +3147,14 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
             (chatIncomingSeq.get(chatKey) || 0) > incomingSeqAtReceive;
           const targetReplyId =
             inlineDirective.replyToMessageId || (groupJumped ? String(event.message_id) : '');
-          await sendReply(event, cleanReplyText, { replyToMessageId: targetReplyId });
-          if (event.message_type === 'group') {
+          await sendReply(event, reply, { replyToMessageId: targetReplyId });
+          if (event.message_type === 'group' && cleanReplyText) {
             lastGroupBotReplyAt.set(String(event.group_id), Date.now());
-            lastGroupBotReplyText.set(String(event.group_id), cleanReplyText.slice(0, 300));
+            lastGroupBotReplyText.set(String(event.group_id), sanitizeReplyForHistory(cleanReplyText).slice(0, 300));
           }
           const quoteTag = targetReplyId ? ` [引用:${targetReplyId}]` : '';
-          log(`回复 ${chatKey}${quoteTag}: ${cleanReplyText.slice(0, 80)}${cleanReplyText.length > 80 ? '...' : ''}`);
+          const previewText = sanitizeReplyForHistory(cleanReplyText) || reply.trim();
+          log(`回复 ${chatKey}${quoteTag}: ${previewText.slice(0, 80)}${previewText.length > 80 ? '...' : ''}`);
         }
       } else if (directSent && event.message_type === 'group') {
         lastGroupBotReplyAt.set(String(event.group_id), Date.now());
@@ -3378,6 +3536,18 @@ if (config.video?.enabled !== false) {
 log(
   `本地梗库已就绪: ${getSlangDbPath()}（种子 ${slangSeedRes.total}条/新补${slangSeedRes.inserted} | 自动嗅梗 ${config.slang?.autoSniff !== false ? '开' : '关'} | 重复词捕捉 ${config.slang?.repeatDetect !== false ? '开' : '关'} | 后台偷学 ${config.slang?.asyncLlmLearn === true ? '开' : '关'}）`
 );
+if (config.tts?.enabled === true) {
+  const tc = config.tts;
+  const hasTtsKey = Boolean(expandEnvString(tc.apiKey || '') || process.env.DASHSCOPE_API_KEY);
+  const gList = Array.isArray(tc.allowedGroups) ? tc.allowedGroups.join(',') : '';
+  const sceneDesc = [
+    tc.privateEnabled !== false ? `私聊(${Math.round(Number(tc.privateBaseChance ?? tc.baseChance ?? 0.3) * 100)}%)` : '私聊关',
+    tc.groupEnabled === true && gList ? `群[${gList}](${Math.round(Number(tc.groupBaseChance ?? tc.baseChance ?? 0.3) * 100)}%)` : '群聊关',
+  ].join(' / ');
+  log(
+    `动态情绪语音合成已启用: ${tc.model || 'qwen-audio-3.1-tts-plus'} | 音色 ${tc.voiceId ? `${String(tc.voiceId).slice(0, 28)}…` : '未配置'} | Key ${hasTtsKey ? '已就绪' : '缺失(将自动降级文字)'} | 场景 ${sceneDesc} | 心情区间 ${Math.round(Number(tc.minChance ?? 0.1) * 100)}%~${Math.round(Number(tc.maxChance ?? 0.7) * 100)}% | 归档 ${tc.archiveEnabled !== false ? 'state/voice/' : '关'}`
+  );
+}
 initMemoryDb()
   .then((res) => {
     if (res?.ok) log(`本地记忆库已就绪: ${res.db}`);

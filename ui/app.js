@@ -32,7 +32,7 @@ const TAB_SECTIONS = {
   connect: ['snowluma', 'llm', 'helperLlm', 'proxyUrl'],
   access: ['ownerId', 'identity', 'allowAllGroups', 'allowAllPrivate', 'allow', 'deny', 'memoryPrivacy', 'groupTrigger'],
   memory: ['summary', 'timeline', 'autoRecall', 'autoMemory', 'impressions', 'contextFade', 'diary', 'todos'],
-  rhythm: ['reply', 'safety', 'proactive', 'emotion', 'expression', 'slang'],
+  rhythm: ['reply', 'safety', 'proactive', 'emotion', 'expression', 'tts', 'slang'],
   media: ['video', 'imageGen', 'mediaArchive', 'forward', 'tools', 'startupCatchup', 'paths'],
 };
 
@@ -41,6 +41,7 @@ const SELECT_OPTIONS = {
   'autoRecall.mode': ['http_only', 'always', 'persistent_only', 'off'],
   'autoMemory.mode': ['http_only', 'always', 'persistent_only', 'off'],
   'timeline.bridgeMode': ['http_only', 'always', 'persistent_only', 'off'],
+  'tts.format': ['mp3', 'wav'],
 };
 
 const NUMERIC_ARRAY_KEYS = new Set([
@@ -49,6 +50,7 @@ const NUMERIC_ARRAY_KEYS = new Set([
   'excludeGroups',
   'trustedGroups',
   'privateMemoryGroups',
+  'allowedGroups',
 ]);
 
 const state = {
