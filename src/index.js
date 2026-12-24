@@ -2001,7 +2001,6 @@ async function maybeSendProactive(chatKey, targetEvent) {
           ? decideVoiceHint({
               chatKey,
               rawText: recent.slice(-2).map((m) => m.text).join(' '),
-              mood: proactiveMood,
               ttsConfig: config.tts,
               isProactive: true,
             })
@@ -2968,12 +2967,11 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         }
       }
 
-      // 动态判断本轮是否注入「语音机会（可选）」轻提示（心情浮动 10%~70%，未命中或静音时 0 字节）
+      // 告知模型当前语音能力可用（无概率强控，由模型结合当下心情与气氛自主决定；静音/冷却/未放行时 0 字节）
       if (config.tts?.enabled === true) {
         const voiceHint = decideVoiceHint({
           chatKey,
           rawText: rawTextForTrigger,
-          mood: curMoodForHints,
           ttsConfig: config.tts,
           isProactive: false,
         });
@@ -3541,11 +3539,11 @@ if (config.tts?.enabled === true) {
   const hasTtsKey = Boolean(expandEnvString(tc.apiKey || '') || process.env.DASHSCOPE_API_KEY);
   const gList = Array.isArray(tc.allowedGroups) ? tc.allowedGroups.join(',') : '';
   const sceneDesc = [
-    tc.privateEnabled !== false ? `私聊(${Math.round(Number(tc.privateBaseChance ?? tc.baseChance ?? 0.3) * 100)}%)` : '私聊关',
-    tc.groupEnabled === true && gList ? `群[${gList}](${Math.round(Number(tc.groupBaseChance ?? tc.baseChance ?? 0.3) * 100)}%)` : '群聊关',
+    tc.privateEnabled !== false ? '私聊开' : '私聊关',
+    tc.groupEnabled === true && gList ? `群[${gList}]` : '群聊关',
   ].join(' / ');
   log(
-    `动态情绪语音合成已启用: ${tc.model || 'qwen-audio-3.1-tts-plus'} | 音色 ${tc.voiceId ? `${String(tc.voiceId).slice(0, 28)}…` : '未配置'} | Key ${hasTtsKey ? '已就绪' : '缺失(将自动降级文字)'} | 场景 ${sceneDesc} | 心情区间 ${Math.round(Number(tc.minChance ?? 0.1) * 100)}%~${Math.round(Number(tc.maxChance ?? 0.7) * 100)}% | 归档 ${tc.archiveEnabled !== false ? 'state/voice/' : '关'}`
+    `自主情绪语音合成已启用: ${tc.model || 'qwen-audio-3.1-tts-plus'} | 音色 ${tc.voiceId ? `${String(tc.voiceId).slice(0, 28)}…` : '未配置'} | Key ${hasTtsKey ? '已就绪' : '缺失(将自动降级文字)'} | 场景 ${sceneDesc} | 模式 自主触发+双保险静音 | 归档 ${tc.archiveEnabled !== false ? 'state/voice/' : '关'}`
   );
 }
 initMemoryDb()

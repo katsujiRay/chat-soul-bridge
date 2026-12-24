@@ -1,15 +1,14 @@
 /**
- * 语音合成与动态情绪语音触发引擎（src/tts.js）
+ * 语音合成与自主情绪语音引擎（src/tts.js）
  *
- * 设计对齐 src/expression.js（零额外工具轮次、按需轻提示、主动权交给模型）：
- *   1. 心情联动动态概率：
- *      - 私聊与群聊（白名单小群）可分别开关与配置；
- *      - 基础概率默认 30%，随当前心情 (-100 ~ +100) 在 [10%, 70%] 间线性浮动；
- *      - 仅在命中概率（或明确点名要语音）时临时注入 1 行轻提示，其余轮次 0 字节不占 token。
+ * 设计原则（零额外工具轮次、主动权完全交给模型、双保险静音控制）：
+ *   1. 场景开关 + 双保险静音（不做概率强控，发不发语音完全由模型自主决定）：
+ *      - 私聊与群聊（白名单小群）可分别开关；
+ *      - 仅主人（ownerId）的口语静音/解封指令与模型自身 [voice:mute]/[voice:unmute] 可控制静音，群里其他人喊闭嘴绝不生效；
+ *      - 未启用 / 场景不允许 / 处于静音 / 超过每日上限 / 冷却中 / 严肃报错时 0 字节不注入。
  *   2. 零工具行内标签（全模型通用，DeepSeek / Gemini / Claude 均零门槛生效）：
- *      - `[voice:具体语气]`：由模型自主决定当下用什么情绪/语速/气口来念，仅将第 1 条合适气泡转语音，长回复其余气泡文字垫着；
- *      - `[voice:mute]` / `[voice:mute:30]` / `[voice:unmute]`：Bot 自己按静音/解除开关；
- *      - 仅主人（ownerId）的静音/解封指令可硬控静音状态，群里其他杂鱼喊闭嘴绝不生效。
+ *      - `[voice:具体语气]`：由模型自主决定当下是否发语音及用什么情绪/语速/气口来念，仅将第 1 条合适气泡转语音，长回复其余气泡文字垫着；
+ *      - `[voice:mute]` / `[voice:mute:30]` / `[voice:unmute]`：Bot 自己按静音/解除开关。
  *   3. 安全护栏 + 轻量归档：
  *      - 过滤超长文本、URL、路径、代码、≥6位连续长数字 ID（放行 666/233/520 等日常口语数字）；
  *      - 任何 API 超时、余额不足或协议发送失败均静默降级为纯文字发送，绝不卡死；
@@ -177,22 +176,6 @@ export function stripInlineVoiceTag(text) {
   return extractInlineVoiceDirective(text).text;
 }
 
-/** 计算当前心情 (-100 ~ +100) 对应的语音触发概率，严格落在 [minChance, maxChance] 区间 */
-export function computeMoodVoiceChance(mood = 0, ttsConfig = {}, isGroup = false) {
-  const defaultBase = isGroup
-    ? Number(ttsConfig?.groupBaseChance ?? ttsConfig?.baseChance ?? 0.3)
-    : Number(ttsConfig?.privateBaseChance ?? ttsConfig?.baseChance ?? 0.3);
-  const minChance = Math.max(0, Math.min(1, Number(ttsConfig?.minChance ?? 0.1)));
-  const maxChance = Math.max(minChance, Math.min(1, Number(ttsConfig?.maxChance ?? 0.7)));
-  const base = Math.max(minChance, Math.min(maxChance, Number.isFinite(defaultBase) ? defaultBase : 0.3));
-  const clampedMood = Math.max(-100, Math.min(100, Number(mood) || 0));
-
-  if (clampedMood >= 0) {
-    return base + (clampedMood / 100) * (maxChance - base);
-  }
-  return base + (clampedMood / 100) * (base - minChance);
-}
-
 /** 检查当前会话（私聊/群聊）是否允许触发语音 */
 export function isVoiceAllowedInScene(chatKey, ttsConfig = {}) {
   if (!ttsConfig || ttsConfig.enabled !== true) return false;
@@ -245,15 +228,14 @@ export function prepareSpeechText(rawText, ttsConfig = {}) {
 }
 
 /**
- * 动态判断本轮是否注入「语音机会（可选）」轻提示（对齐 expression.js 逻辑）：
+ * 判断本轮是否注入「语音能力可用（自主决定）」轻提示（无概率强控，主动权完全交给模型）：
  *   - 未启用 / 场景不允许 / 处于静音 / 超过每日上限 / 冷却中 / 严肃报错 -> 返回空字符串（0 字节不占 token）；
- *   - 点名要语音（EXPLICIT_VOICE_ASK_RE）-> 跳过概率和冷却直接提示；
- *   - 普通轮次 -> 按当前心情浮动概率（默认 30%，10%~70%）掷骰子，命中才注入 1 行轻提示，把是否发语音与选何种语气的主动权交给模型自己。
+ *   - 点名要语音（EXPLICIT_VOICE_ASK_RE）-> 跳过冷却直接提示；
+ *   - 其他正常轮次 -> 仅告知语音能力可用，由模型结合当下心情与气氛自主决定是否写 `[voice:具体语气]` 或正常打字。
  */
 export function decideVoiceHint({
   chatKey = '',
   rawText = '',
-  mood = 0,
   ttsConfig = {},
   isProactive = false,
 } = {}) {
@@ -266,7 +248,7 @@ export function decideVoiceHint({
   const text = String(rawText || '').trim();
   const explicitAsk = !isProactive && EXPLICIT_VOICE_ASK_RE.test(text);
 
-  // 静音期间严格闭嘴（0 字节不注入），除非主人明确解除了静音
+  // 静音期间严格闭嘴（0 字节不注入），除非主人或角色自己解除静音
   if (getVoiceMuteInfo(key)) return '';
 
   const dailyMax = Math.max(0, Number(ttsConfig?.dailyMaxCalls ?? 60));
@@ -288,11 +270,7 @@ export function decideVoiceHint({
   const coolReady = isProactive || (turn - prevTurn >= cooldownTurns && Date.now() - prevAt >= cooldownMs);
   if (!coolReady) return '';
 
-  const isGroup = key.startsWith('group:');
-  const chance = computeMoodVoiceChance(mood, ttsConfig, isGroup);
-  if (chance <= 0 || Math.random() >= chance) return '';
-
-  return `【本轮适合顺手发条语音（可选）】如果你觉得这句用语音说更有感觉，直接在回复最开头写 [voice:具体语气]（如 [voice:轻快带笑略撒娇]、[voice:傲娇嘴欠得意地哼一声]、[voice:压低声音小声嘀咕]），系统会把头一句简短口语（≤${maxChars}字）转成语音条，剩下继续文字垫着；不合适或不想出声就不写该标签；想自己暂关语音可写 [voice:mute]。`;
+  return `【语音能力可用（由你自主决定）】觉得这句用语音说更有感觉时，可在回复最开头加 [voice:具体语气]（如 [voice:轻快带笑略撒娇]、[voice:傲娇嘴欠得意地哼一声]、[voice:压低声音小声嘀咕]），系统会把头一句简短口语（≤${maxChars}字）转成语音条、其余继续文字垫着；平时不想出声直接正常打字即可，切勿每轮都发语音；想自己暂关语音可写 [voice:mute]。`;
 }
 
 /** 调用阿里云百炼 DashScope 语音合成（默认 qwen-audio-3.1-tts-plus + 复刻音色 + 自然语言情绪指令） */

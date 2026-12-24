@@ -476,7 +476,7 @@
   },
 
   "tts": {
-    "_comment": "【17.7 动态情绪语音合成引擎（src/tts.js，阿里云百炼 DashScope 复刻音色）】按心情 (-100~+100) 动态浮动语音触发概率(默认30%，区间10%~70%)，命中或点名要语音时注入1行轻提示，由模型自主在回复开头写 [voice:具体语气] 决定是否发语音与情绪；支持双保险静音（主人说「别发语音/取消静音」或模型写 [voice:mute]/[voice:unmute]）；长回复仅头一句短口语转语音条、其余文字垫着；自动拦截网址/代码/6位以上长数字ID（放行666/233/520），失败静默降级纯文字；archiveEnabled=发出的mp3自动滚存归档至 state/voice/",
+    "_comment": "【17.7 自主情绪语音合成引擎（src/tts.js，阿里云百炼 DashScope 复刻音色）】不做概率强控，把发不发语音与情绪语气的主动权完全交给模型（回复开头写 [voice:具体语气] 即转语音，不写即正常打字）；支持双保险静音（主人说「别发语音/取消静音」或模型写 [voice:mute]/[voice:unmute]，群里其他人喊闭嘴无效）；长回复仅头一句短口语转语音条、其余文字垫着；自动拦截网址/代码/6位以上长数字ID（放行666/233/520），失败静默降级纯文字；archiveEnabled=发出的mp3自动滚存归档至 state/voice/",
     "enabled": false,
     "provider": "dashscope",
     "apiKey": "${DASHSCOPE_API_KEY}",
@@ -490,11 +490,6 @@
     "privateEnabled": true,
     "groupEnabled": false,
     "allowedGroups": [],
-    "baseChance": 0.3,
-    "privateBaseChance": 0.3,
-    "groupBaseChance": 0.3,
-    "minChance": 0.1,
-    "maxChance": 0.7,
     "minChars": 4,
     "maxChars": 60,
     "cooldownTurns": 2,
