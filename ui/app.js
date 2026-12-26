@@ -32,7 +32,7 @@ const TAB_SECTIONS = {
   connect: ['snowluma', 'llm', 'helperLlm', 'proxyUrl'],
   access: ['ownerId', 'identity', 'allowAllGroups', 'allowAllPrivate', 'allow', 'deny', 'memoryPrivacy', 'groupTrigger'],
   memory: ['summary', 'timeline', 'autoRecall', 'autoMemory', 'impressions', 'contextFade', 'diary', 'todos'],
-  rhythm: ['reply', 'safety', 'proactive', 'emotion', 'expression', 'tts', 'slang'],
+  rhythm: ['reply', 'safety', 'proactive', 'emotion', 'expression', 'tts', 'sing', 'slang'],
   media: ['video', 'imageGen', 'mediaArchive', 'forward', 'tools', 'startupCatchup', 'paths'],
 };
 

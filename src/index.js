@@ -146,6 +146,16 @@ import {
   synthesizeVoiceBuffer,
   unmuteVoiceForChat,
 } from './tts.js';
+import {
+  archiveSentSong,
+  decideSingHint,
+  extractInlineSingDirective,
+  isSingAllowedInScene,
+  neutralizeIncomingSingTag,
+  recordSingSent,
+  runSingCover,
+  stripInlineSingTag,
+} from './sing.js';
 import { processIncomingVideos, resolveFfmpegBin } from './video.js';
 
 const runtime = getBotRuntime();
@@ -896,7 +906,7 @@ const ASKING_FOR_LIST_RE = /(?:怎么|如何|推荐|对比|区别|列出|步骤|
 /** 轻量“防八股传染”检测：拦截百科科普腔、闲聊客服分点腔及用户自定义八股正则（正经问科普/攻略时自动放行） */
 function detectReplyCliche(replyText, incomingText, filterCfg = {}) {
   if (filterCfg.enabled === false) return '';
-  const clean = extractInlineReplyDirective(stripInlineVoiceTag(replyText)).text;
+  const clean = extractInlineReplyDirective(stripInlineSingTag(stripInlineVoiceTag(replyText))).text;
   if (!clean) return '';
   const userText = String(incomingText || '');
 
@@ -929,11 +939,110 @@ function isFaceEnabled() {
 }
 
 function sanitizeReplyForHistory(text) {
-  const clean = stripInlineMemeTag(stripInlineVoiceTag(text));
+  const clean = stripInlineMemeTag(stripInlineSingTag(stripInlineVoiceTag(text)));
   return isFaceEnabled() ? clean : stripKnownFaceShortcodes(clean);
 }
 
-async function sendReply(event, text, { replyToMessageId = '', isProactive = false } = {}) {
+/** 后台异步执行点歌翻唱并将成品 MP3 以 QQ 语音条发出（不阻塞主回复，带全局显卡单队列锁与同机台词总线通知） */
+function dispatchAsyncSingCover(event, chatKey, singDirective, botName) {
+  if (!singDirective?.active || !singDirective.query) return;
+  const q = singDirective.query;
+  log(
+    `[sing] 接单异步翻唱 ${chatKey}: "${q}" (start=${singDirective.startSec >= 0 ? singDirective.startSec + 's' : 'auto'}, dur=${singDirective.durationSec || config.sing?.defaultDurationSec || 35}s, pitch=${singDirective.pitch})`
+  );
+
+  (async () => {
+    try {
+      const res = await runSingCover({
+        query: q,
+        startSec: singDirective.startSec,
+        durationSec: singDirective.durationSec,
+        pitch: singDirective.pitch,
+        singConfig: config.sing,
+        log,
+      });
+      if (!res.ok || !res.buffer) {
+        log(`[sing] 翻唱未发出 (${chatKey}, "${q}"): ${res.error || '未知错误'}`);
+        return;
+      }
+
+      const songLabel = res.title || q;
+      const recordSegs = [{ type: 'record', data: { file: `base64://${res.buffer.toString('base64')}` } }];
+      const busId =
+        event.message_type === 'group'
+          ? publishVoiceBusEntry({
+              chatKey,
+              senderId: config.snowluma.botId,
+              senderName: botName,
+              text: `翻唱了一段《${songLabel}》（${Math.round(res.durationSec)}秒）`,
+              instruction: '唱歌翻唱',
+            })
+          : '';
+
+      let sRes = null;
+      try {
+        if (event.message_type === 'private') {
+          sRes = await sendOneBot('send_private_msg', { user_id: event.user_id, message: recordSegs });
+        } else if (event.message_type === 'group') {
+          sRes = await sendOneBot('send_group_msg', { group_id: event.group_id, message: recordSegs });
+        }
+      } catch (sendErr) {
+        if (busId) finalizeVoiceBusEntry(busId, { status: 'failed' });
+        log(`[sing] 发送唱歌语音条失败 (${chatKey}, "${songLabel}"): ${sendErr?.message || sendErr}`);
+        return;
+      }
+
+      if (!sRes) return;
+      rememberMyMessageId(sRes);
+      recordSingSent(chatKey);
+      const sMsgId = sRes?.data?.message_id != null ? String(sRes.data.message_id) : '';
+      if (busId) finalizeVoiceBusEntry(busId, { messageId: sMsgId, status: 'sent' });
+      if (event.message_type === 'group') {
+        const gKey = String(event.group_id);
+        lastGroupBotReplyAt.set(gKey, Date.now());
+        lastGroupBotReplyText.set(gKey, `[唱歌] ${songLabel}`.slice(0, 300));
+      }
+
+      archiveSentSong({
+        buffer: res.buffer,
+        ext: res.ext,
+        chatKey,
+        messageId: sMsgId,
+        title: songLabel,
+        query: q,
+        singConfig: config.sing,
+      });
+
+      const singRecordText = `[唱歌] 翻唱了《${songLabel}》(${Math.round(res.durationSec)}s)`;
+      recordRecentMessage(chatKey, {
+        message_id: sMsgId || 'self',
+        time: formatNow().slice(11, 16),
+        user_id: String(config.snowluma.botId || ''),
+        sender: `我·${botName}`,
+        text: singRecordText.slice(0, 120),
+      });
+      saveChatMessageToDb({
+        scope: event.message_type === 'group' ? 'group' : 'private',
+        groupId: event.message_type === 'group' ? event.group_id : null,
+        messageId: sMsgId,
+        who: config.snowluma.botId,
+        whoName: botName,
+        isSelf: true,
+        isOwner: false,
+        isTriggered: true,
+        text: singRecordText,
+      }).catch(() => {});
+
+      log(
+        `[sing] 已发送翻唱 ${chatKey}: 《${songLabel}》 (${res.durationSec}s, pitch=${res.pitchUsed >= 0 ? '+' : ''}${res.pitchUsed}, align=${res.alignMs}ms, cache=${res.cacheHit ? 'HIT' : 'MISS'}, 耗时=${res.elapsedSec}s, ${Math.max(1, Math.round(res.buffer.length / 1024))}KB)`
+      );
+    } catch (err) {
+      log(`[sing] 异步翻唱异常 (${chatKey}, "${q}"): ${err?.message || err}`);
+    }
+  })();
+}
+
+async function sendReply(event, text, { replyToMessageId = '', isProactive = false, isOwner = false } = {}) {
   const chatKey =
     event.message_type === 'group' ? `group:${event.group_id}` : `private:${event.user_id}`;
   const voiceParsed = extractInlineVoiceDirective(text);
@@ -946,7 +1055,13 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
     log(`[tts] 角色主动解除语音静音 ${chatKey}`);
   }
 
-  const parsed = extractInlineReplyDirective(voiceParsed.text);
+  const singParsed = extractInlineSingDirective(voiceParsed.text);
+  const canRunSing =
+    !isProactive &&
+    singParsed.active &&
+    isSingAllowedInScene(chatKey, config.sing, { isOwner });
+
+  const parsed = extractInlineReplyDirective(singParsed.text);
   const memeParsed = extractInlineMemeDirectives(parsed.text);
   const enableFace = isFaceEnabled();
   const cleanReplyText = enableFace ? memeParsed.text : stripKnownFaceShortcodes(memeParsed.text);
@@ -954,7 +1069,7 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
   const maxChars = Math.max(0, Number(config.safety?.maxMessageChars ?? 500));
   const parts = splitBurstMessages(cleanReplyText, maxBurst, maxChars);
   const memeQueries = config.expression?.memeEnabled !== false ? memeParsed.memeQueries : [];
-  if (parts.length === 0 && memeQueries.length === 0) return '';
+  if (parts.length === 0 && memeQueries.length === 0 && !canRunSing) return '';
 
   const rawReplyId = String(replyToMessageId || parsed.replyToMessageId || '').trim();
   const replyIdStr = /^-?\d+$/.test(rawReplyId) ? rawReplyId : '';
@@ -1187,6 +1302,10 @@ async function sendReply(event, text, { replyToMessageId = '', isProactive = fal
     }
   }
 
+  if (canRunSing) {
+    dispatchAsyncSingCover(event, chatKey, singParsed, botName);
+  }
+
   if (sentAny && typeof intakeManager !== 'undefined' && intakeManager && chatKey) {
     intakeManager.notifyReplied(chatKey, event.message_type === 'group');
   }
@@ -1314,8 +1433,8 @@ function parseMessage(event) {
     }
   }
 
-  // 中和外部消息里伪造的 [voice:...] 文本，严防群友冒充或诱骗模型开麦
-  let text = neutralizeIncomingVoiceTag(textParts.join('').trim());
+  // 中和外部消息里伪造的 [voice:...] / [sing:...] 文本，严防群友冒充或诱骗模型开麦/点歌
+  let text = neutralizeIncomingSingTag(neutralizeIncomingVoiceTag(textParts.join('').trim()));
   for (const fid of forwardIds) {
     text = `${text} [合并转发 id=${fid}]`.trim();
   }
@@ -3041,6 +3160,21 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         }
       }
 
+      // 仅在检测到点歌/唱歌意图且场景、权限与冷却允许时按需注入 1 行唱歌轻提示（平时 0 字节）
+      const isOwnerSenderNow = Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId);
+      if (config.sing?.enabled === true) {
+        const singHint = decideSingHint({
+          chatKey,
+          rawText: rawTextForTrigger,
+          singConfig: config.sing,
+          isOwner: isOwnerSenderNow,
+          isProactive: false,
+        });
+        if (singHint) {
+          contextPrefix += `\n${singHint}`;
+        }
+      }
+
       // 动态判断群聊乐子单向搬运轻提示（仅限主人近期未在该群发言 + 气氛热闹/有梗 + 满足冷却，平时 0 字节）
       if (
         event.message_type === 'group' &&
@@ -3195,10 +3329,11 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       }
 
       if (reply && !directSent) {
-        const inlineDirective = extractInlineReplyDirective(stripInlineVoiceTag(reply));
+        const inlineDirective = extractInlineReplyDirective(stripInlineSingTag(stripInlineVoiceTag(reply)));
         const cleanReplyText = inlineDirective.text;
         const hasVoiceControl = Boolean(extractInlineVoiceDirective(reply).action);
-        if (cleanReplyText || hasVoiceControl) {
+        const hasSingDirective = Boolean(extractInlineSingDirective(reply).active);
+        if (cleanReplyText || hasVoiceControl || hasSingDirective) {
           const groupJumped =
             event.message_type === 'group' &&
             config.reply?.autoQuoteOnGroupJump !== false &&
@@ -3206,7 +3341,7 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
             (chatIncomingSeq.get(chatKey) || 0) > incomingSeqAtReceive;
           const targetReplyId =
             inlineDirective.replyToMessageId || (groupJumped ? String(event.message_id) : '');
-          await sendReply(event, reply, { replyToMessageId: targetReplyId });
+          await sendReply(event, reply, { replyToMessageId: targetReplyId, isOwner: isOwnerSenderNow });
           if (event.message_type === 'group' && cleanReplyText) {
             lastGroupBotReplyAt.set(String(event.group_id), Date.now());
             lastGroupBotReplyText.set(String(event.group_id), sanitizeReplyForHistory(cleanReplyText).slice(0, 300));
@@ -3605,6 +3740,19 @@ if (config.tts?.enabled === true) {
   ].join(' / ');
   log(
     `自主情绪语音合成已启用: ${tc.model || 'qwen-audio-3.1-tts-plus'} | 音色 ${tc.voiceId ? `${String(tc.voiceId).slice(0, 28)}…` : '未配置'} | Key ${hasTtsKey ? '已就绪' : '缺失(将自动降级文字)'} | 场景 ${sceneDesc} | 模式 自主触发+双保险静音 | 归档 ${tc.archiveEnabled !== false ? 'state/voice/' : '关'}`
+  );
+}
+if (config.sing?.enabled === true) {
+  const sc = config.sing;
+  const gList = Array.isArray(sc.allowedGroups) ? sc.allowedGroups.join(',') : '';
+  const sceneDesc = [
+    sc.privateEnabled !== false ? '私聊开' : '私聊关',
+    sc.groupEnabled === true && gList ? `群[${gList}]` : '群聊关',
+    sc.ownerOnly !== false ? '仅主人可点歌' : '全员可点歌',
+  ].join(' / ');
+  const pthName = sc.pthPath ? path.basename(sc.pthPath) : '未配置';
+  log(
+    `自主点歌翻唱引擎已启用: RVC=${pthName} | 时长 ${sc.defaultDurationSec ?? 35}s | 场景 ${sceneDesc} | 每日上限 ${sc.dailyMaxSongs ?? 12} 首 | 归档 ${sc.archiveEnabled !== false ? 'state/sing/' : '关'}`
   );
 }
 initMemoryDb()

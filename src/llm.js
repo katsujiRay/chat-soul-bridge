@@ -74,10 +74,11 @@ function normalizeProtocol(raw) {
   throw new Error(`不支持的协议类型 protocol="${raw}"，可选值：gemini / openai / anthropic / agy-cli`);
 }
 
-/** 剥离模型回复开头可能附带的轻量行内指令 [reply:msg_id] / [quote:msg_id] / [voice:...]，避免污染短期上下文库 */
+/** 剥离模型回复开头可能附带的轻量行内指令 [reply:msg_id] / [quote:msg_id] / [voice:...] / [sing:...]，避免污染短期上下文库 */
 export function stripInlineReplyTag(raw) {
   return String(raw || '')
     .replace(/\[voice\s*[:：=]\s*[^\]]+?\]/gi, '')
+    .replace(/\[sing\s*[:：=]\s*[^\]]+?\]/gi, '')
     .replace(/^\s*\[(?:reply|quote)\s*[:=]\s*-?\d+\]\s*/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

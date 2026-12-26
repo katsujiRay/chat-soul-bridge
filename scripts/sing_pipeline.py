@@ -1,0 +1,748 @@
+"""
+Autonomous RVC Singing Pipeline Worker (scripts/sing_pipeline.py)
+
+Pipeline:
+  1. Resolve song source (local library -> Bilibili URL/BV -> Bilibili search via yt-dlp)
+  2. Auto-locate chorus window (unless --start specified) + extract padded candidate clip
+  3. Separate Vocals & Instrumental via UVR-MDX-NET-Voc_FT.onnx (cached per song+segment)
+  4. Snap cut start/end to natural vocal phrase silence valleys + preserve 0.30s lead-in breath
+  5. Robust F0 auto-pitch estimation (with manual --pitch override)
+  6. Applio RVC inference (RMVPE + ContentVec + protect=0.35, clean_audio=False)
+  7. Envelope cross-correlation time-drift alignment (+-250ms) + studio mix + smooth fade-in/out
+  8. Encode crisp 128k stereo MP3 and print SING_RESULT_JSON:{...}
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+BV_RE = re.compile(r"(BV[0-9A-Za-z]{10})")
+URL_RE = re.compile(r"https?://\S+", re.I)
+AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus")
+
+
+def log(msg: str):
+    print(f"[sing-worker] {msg}", file=sys.stderr, flush=True)
+
+
+def run_ffmpeg(ffmpeg_exe: str, args: list[str]):
+    cmd = [ffmpeg_exe, "-y", "-loglevel", "error", *args]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed ({res.returncode}): {res.stderr.strip()[:300]}")
+
+
+def rms_val(x: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(x * x) + 1e-12))
+
+
+def compute_rms_envelope(mono: np.ndarray, sr: int, hop_sec: float = 0.01) -> np.ndarray:
+    hop = max(1, int(round(sr * hop_sec)))
+    n_blocks = len(mono) // hop
+    if n_blocks <= 0:
+        return np.array([rms_val(mono)], dtype=np.float32)
+    blocks = mono[: n_blocks * hop].reshape(n_blocks, hop)
+    return np.sqrt(np.mean(blocks * blocks, axis=1) + 1e-12).astype(np.float32)
+
+
+def find_local_library_song(query: str, cache_dir: Path) -> tuple[Path | None, str]:
+    lib_dir = cache_dir / "library"
+    if not lib_dir.is_dir():
+        return None, ""
+    q = query.strip()
+    # Direct path check
+    if os.path.isfile(q) and Path(q).suffix.lower() in AUDIO_EXTS:
+        p = Path(q)
+        return p, p.stem
+    q_low = q.lower()
+    best = None
+    for f in sorted(lib_dir.iterdir()):
+        if not f.is_file() or f.suffix.lower() not in AUDIO_EXTS:
+            continue
+        stem_low = f.stem.lower()
+        if stem_low == q_low:
+            return f, f.stem
+        if q_low in stem_low or stem_low in q_low:
+            if best is None or len(f.stem) < len(best.stem):
+                best = f
+    if best is not None:
+        return best, best.stem
+    return None, ""
+
+
+def resolve_and_download_source(query: str, cache_dir: Path, ffmpeg_dir: str) -> tuple[str, str, Path]:
+    """Return (source_id, title, raw_wav_path)."""
+    local_path, local_title = find_local_library_song(query, cache_dir)
+    if local_path is not None:
+        h = hashlib.sha1(f"local:{local_path.name}:{local_path.stat().st_size}".encode("utf-8")).hexdigest()[:12]
+        src_id = f"local_{h}"
+        src_dir = cache_dir / "sources" / src_id
+        src_dir.mkdir(parents=True, exist_ok=True)
+        raw_wav = src_dir / "raw.wav"
+        if not raw_wav.exists():
+            ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe") if os.name == "nt" else os.path.join(ffmpeg_dir, "ffmpeg")
+            run_ffmpeg(ffmpeg_exe, ["-i", str(local_path), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
+        return src_id, local_title, raw_wav
+
+    import yt_dlp
+
+    q = query.strip()
+    bv_m = BV_RE.search(q)
+    url_m = URL_RE.search(q)
+    if bv_m:
+        target = f"https://www.bilibili.com/video/{bv_m.group(1)}"
+        is_search = False
+    elif url_m:
+        target = url_m.group(0).rstrip(".,!?;:）)】》'\"")
+        is_search = False
+    else:
+        target = f"bilisearch6:{q} 原唱"
+        is_search = True
+
+    ydl_opts_info = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extract_flat": False,
+        "socket_timeout": 20,
+    }
+
+    chosen_url = target
+    chosen_id = ""
+    chosen_title = q
+
+    with yt_dlp.YoutubeDL(ydl_opts_info) as ydl:
+        info = ydl.extract_info(target, download=False)
+        if is_search:
+            entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+            if not entries:
+                raise RuntimeError(f"未在 B 站搜到歌曲: {q}")
+
+            def score_entry(e: dict) -> float:
+                dur = float(e.get("duration") or 0)
+                title = str(e.get("title") or "")
+                sc = 0.0
+                # Prefer typical full song length (90s..420s)
+                if 90 <= dur <= 420:
+                    sc += 50.0
+                elif 50 <= dur <= 600:
+                    sc += 25.0
+                else:
+                    sc -= 40.0
+                if any(k in title for k in ("原唱", "官方", "MV", "完整版", "主题曲", "纯享", "高音质", "Hi-Res")):
+                    sc += 20.0
+                if any(k in title for k in ("合集", "串烧", "1小时", "循环", "教学", "钢琴", "纯音乐", "伴奏", "翻唱教学", "鬼畜")):
+                    sc -= 35.0
+                views = float(e.get("view_count") or 0)
+                if views > 0:
+                    sc += min(20.0, np.log10(views + 1.0) * 3.0)
+                return sc
+
+            entries.sort(key=score_entry, reverse=True)
+            pick = entries[0]
+            chosen_url = pick.get("webpage_url") or pick.get("url") or ""
+            chosen_id = str(pick.get("id") or "")
+            chosen_title = str(pick.get("title") or q)
+            if not chosen_url and chosen_id.startswith("BV"):
+                chosen_url = f"https://www.bilibili.com/video/{chosen_id}"
+        else:
+            chosen_url = info.get("webpage_url") or target
+            chosen_id = str(info.get("id") or "")
+            chosen_title = str(info.get("title") or q)
+
+    bv_clean = BV_RE.search(chosen_id) or BV_RE.search(chosen_url)
+    if bv_clean:
+        src_id = bv_clean.group(1)
+    else:
+        src_id = "url_" + hashlib.sha1(chosen_url.encode("utf-8")).hexdigest()[:12]
+
+    src_dir = cache_dir / "sources" / src_id
+    src_dir.mkdir(parents=True, exist_ok=True)
+    raw_wav = src_dir / "raw.wav"
+    meta_path = src_dir / "source_meta.json"
+
+    if raw_wav.exists() and raw_wav.stat().st_size > 10000:
+        if meta_path.exists():
+            try:
+                m = json.loads(meta_path.read_text(encoding="utf-8"))
+                chosen_title = m.get("title") or chosen_title
+            except Exception:
+                pass
+        log(f"Reusing cached source {src_id}: {chosen_title}")
+        return src_id, chosen_title, raw_wav
+
+    log(f"Downloading {src_id} ({chosen_title}) ...")
+    tmp_tpl = str(src_dir / "dl.%(ext)s")
+    dl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "format": "bestaudio/best",
+        "outtmpl": tmp_tpl,
+        "ffmpeg_location": ffmpeg_dir,
+        "socket_timeout": 25,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "wav",
+                "preferredquality": "0",
+            }
+        ],
+    }
+    with yt_dlp.YoutubeDL(dl_opts) as ydl:
+        ydl.download([chosen_url])
+
+    dl_wav = src_dir / "dl.wav"
+    if not dl_wav.exists():
+        # Find any produced wav
+        wavs = list(src_dir.glob("dl*.wav"))
+        if not wavs:
+            raise RuntimeError(f"yt-dlp 下载完成但未生成音频文件: {chosen_url}")
+        dl_wav = wavs[0]
+
+    ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe") if os.name == "nt" else os.path.join(ffmpeg_dir, "ffmpeg")
+    run_ffmpeg(ffmpeg_exe, ["-i", str(dl_wav), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
+    try:
+        dl_wav.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    meta_path.write_text(
+        json.dumps({"source_id": src_id, "title": chosen_title, "url": chosen_url}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return src_id, chosen_title, raw_wav
+
+
+def find_auto_chorus_start(raw_wav: Path, target_dur: float) -> tuple[float, float]:
+    """Locate the first strong chorus energy window while skipping pure instrumental intro/outro."""
+    audio, sr = sf.read(str(raw_wav), dtype="float32")
+    mono = audio.mean(axis=1) if audio.ndim == 2 else audio
+    total_dur = len(mono) / sr
+    if total_dur <= target_dur + 4.0:
+        return 0.0, total_dur
+
+    # 100ms RMS envelope
+    env = compute_rms_envelope(mono, sr, hop_sec=0.1)
+    win_frames = max(10, int(round(target_dur / 0.1)))
+    if len(env) <= win_frames:
+        return 0.0, total_dur
+
+    # Cumulative sum for fast moving average energy
+    csum = np.concatenate([[0.0], np.cumsum(env, dtype=np.float64)])
+    win_energy = (csum[win_frames:] - csum[:-win_frames]) / win_frames
+
+    # Search mainly in 15%..68% of song (first/main chorus, usually cleanest solo vocal before final dense outro)
+    lo = int(round(len(win_energy) * 0.14))
+    hi = max(lo + 1, int(round(len(win_energy) * 0.68)))
+    sub = win_energy[lo:hi]
+    best_idx = lo + int(np.argmax(sub))
+    # Back up slightly (2.5s) to prefer catching chorus lead-in phrase
+    cand_start = max(0.0, best_idx * 0.1 - 2.5)
+    cand_start = min(cand_start, max(0.0, total_dur - target_dur))
+    return cand_start, total_dur
+
+
+def snap_to_vocal_phrases(vocals_wav: Path, offset_in_pad: float, target_dur: float) -> tuple[float, float]:
+    """
+    Snap start/end to real vocal phrase boundaries (silence valleys in separated vocals),
+    preserving 0.30s lead-in breath before the first sung syllable and 0.45s tail reverb/breath.
+    """
+    audio, sr = sf.read(str(vocals_wav), dtype="float32")
+    mono = audio.mean(axis=1) if audio.ndim == 2 else audio
+    pad_dur = len(mono) / sr
+    if pad_dur <= target_dur + 0.5:
+        return 0.0, pad_dur
+
+    env = compute_rms_envelope(mono, sr, hop_sec=0.01)
+    peak_env = float(np.percentile(env, 95)) + 1e-6
+    db = 20.0 * np.log10(env / peak_env + 1e-6)
+    # Voiced frame mask (> -26 dB relative to vocal 95th percentile)
+    voiced = db > -26.0
+
+    # Find vocal phrase onsets: transition from >=120ms silence to >=150ms voiced
+    onsets = []
+    offsets = []
+    n = len(voiced)
+    i = 0
+    while i < n:
+        if voiced[i]:
+            j = i
+            while j < n and voiced[j]:
+                j += 1
+            if j - i >= 15:  # >= 150ms voiced
+                # Check preceding silence >= 120ms (or start of clip)
+                sil_before = 0
+                k = i - 1
+                while k >= 0 and not voiced[k] and sil_before < 25:
+                    sil_before += 1
+                    k -= 1
+                if i == 0 or sil_before >= 12:
+                    onsets.append(i * 0.01)
+                offsets.append(j * 0.01)
+            i = j
+        else:
+            i += 1
+
+    # Snap start to nearest phrase onset within [offset_in_pad - 4.0, offset_in_pad + 4.5]
+    cand_starts = [t for t in onsets if offset_in_pad - 4.0 <= t <= offset_in_pad + 4.5]
+    if cand_starts:
+        best_onset = min(cand_starts, key=lambda t: abs(t - offset_in_pad))
+        # Preserve 0.30s lead-in breath before phrase onset!
+        cut_start = max(0.0, best_onset - 0.30)
+    else:
+        # Fallback: lowest-energy valley near offset_in_pad
+        c = int(round(offset_in_pad / 0.01))
+        lo = max(0, c - 250)
+        hi = min(len(env) - 1, c + 250)
+        best_v = lo + int(np.argmin(env[lo : hi + 1]))
+        cut_start = max(0.0, best_v * 0.01)
+
+    desired_end = min(pad_dur, cut_start + target_dur)
+    # Snap end to a phrase offset within [desired_end - 4.0, desired_end + 4.5]
+    cand_ends = [t for t in offsets if desired_end - 4.0 <= t <= min(pad_dur - 0.2, desired_end + 4.5)]
+    if cand_ends:
+        best_offset = min(cand_ends, key=lambda t: abs(t - desired_end))
+        # Preserve 0.45s vocal tail/breath/reverb!
+        cut_end = min(pad_dur, best_offset + 0.45)
+    else:
+        c = int(round(desired_end / 0.01))
+        lo = max(int(round((cut_start + 12.0) / 0.01)), c - 250)
+        hi = min(len(env) - 1, c + 250)
+        if lo < hi:
+            best_v = lo + int(np.argmin(env[lo : hi + 1]))
+            cut_end = min(pad_dur, best_v * 0.01)
+        else:
+            cut_end = desired_end
+
+    if cut_end - cut_start < 12.0:
+        cut_start = max(0.0, min(offset_in_pad, pad_dur - target_dur))
+        cut_end = min(pad_dur, cut_start + target_dur)
+
+    return cut_start, cut_end
+
+
+def estimate_auto_pitch(vocals_wav: Path) -> tuple[int, float]:
+    """
+    Conservative F0 median estimation on clearly voiced frames:
+    Only shift +12 when clearly male chest register (median < 175Hz and p65 < 220Hz).
+    Ambiguous falsetto/duet/female voices stay conservatively at 0.
+    """
+    import librosa
+
+    audio, sr = sf.read(str(vocals_wav), dtype="float32")
+    mono = audio.mean(axis=1) if audio.ndim == 2 else audio
+    if sr != 16000:
+        mono = librosa.resample(mono, orig_sr=sr, target_sr=16000)
+        sr = 16000
+
+    f0 = librosa.yin(mono, fmin=70, fmax=650, sr=sr, frame_length=1024, hop_length=256)
+    rms = librosa.feature.rms(y=mono, frame_length=1024, hop_length=256)[0]
+    n = min(len(f0), len(rms))
+    f0 = f0[:n]
+    rms = rms[:n]
+
+    peak = float(np.percentile(rms, 95)) + 1e-6
+    valid = (rms > peak * 0.12) & (f0 > 75) & (f0 < 620)
+    vals = f0[valid]
+    if len(vals) < 20:
+        return 0, 0.0
+
+    med = float(np.median(vals))
+    p65 = float(np.percentile(vals, 65))
+    if med < 175.0 and p65 < 220.0:
+        return 12, med
+    return 0, med
+
+
+def separate_stems(pad_wav: Path, out_dir: Path, uvr_model: str, uvr_dir: Path) -> tuple[Path, Path]:
+    from audio_separator.separator import Separator
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sep = Separator(
+        output_dir=str(out_dir),
+        output_format="wav",
+        model_file_dir=str(uvr_dir),
+    )
+    sep.load_model(model_filename=uvr_model)
+    out_files = sep.separate(str(pad_wav))
+    voc_path = None
+    inst_path = None
+    for f in out_files:
+        p = Path(f) if os.path.isabs(f) else out_dir / f
+        low = p.name.lower()
+        if "(vocals)" in low:
+            voc_path = p
+        elif "(instrumental)" in low:
+            inst_path = p
+    if not voc_path or not inst_path:
+        raise RuntimeError(f"UVR 分离输出不完整: {out_files}")
+    return voc_path, inst_path
+
+
+def run_rvc_inference(
+    applio_dir: Path,
+    in_wav: Path,
+    out_wav: Path,
+    pth_path: Path,
+    index_path: str,
+    pitch: int,
+    index_rate: float,
+    protect: float,
+):
+    prev_cwd = os.getcwd()
+    os.chdir(str(applio_dir))
+    if str(applio_dir) not in sys.path:
+        sys.path.insert(0, str(applio_dir))
+    try:
+        import core
+
+        core.run_infer_script(
+            pitch=int(pitch),
+            index_rate=float(index_rate),
+            volume_envelope=0.75,
+            protect=float(protect),
+            f0_method="rmvpe",
+            input_path=str(in_wav),
+            output_path=str(out_wav),
+            pth_path=str(pth_path),
+            index_path=str(index_path or ""),
+            split_audio=False,
+            f0_autotune=False,
+            f0_autotune_strength=1.0,
+            proposed_pitch=False,
+            proposed_pitch_threshold=155.0,
+            clean_audio=False,
+            clean_strength=0.5,
+            export_format="WAV",
+            embedder_model="contentvec",
+            embedder_model_custom=None,
+            formant_shifting=False,
+            formant_qfrency=1.0,
+            formant_timbre=1.0,
+            sid=0,
+            post_process=False,
+        )
+    finally:
+        os.chdir(prev_cwd)
+
+    if not out_wav.exists() or out_wav.stat().st_size < 1000:
+        raise RuntimeError("RVC 推理未生成有效输出音频")
+
+
+def align_vocal_drift(orig_v: np.ndarray, rvc_v: np.ndarray, sr: int, max_lag_ms: float = 250.0) -> tuple[np.ndarray, float]:
+    """
+    Align RVC output vocal to original vocal via FFT cross-correlation of 5ms RMS envelopes.
+    Fixes micro time-drift / padding latency introduced by RVC inference.
+    """
+    orig_m = orig_v.mean(axis=1) if orig_v.ndim == 2 else orig_v
+    rvc_m = rvc_v.mean(axis=1) if rvc_v.ndim == 2 else rvc_v
+
+    hop_sec = 0.005  # 5ms resolution
+    e1 = compute_rms_envelope(orig_m, sr, hop_sec=hop_sec)
+    e2 = compute_rms_envelope(rvc_m, sr, hop_sec=hop_sec)
+    n = min(len(e1), len(e2))
+    if n < 40:
+        return rvc_v, 0.0
+
+    a = e1[:n] - float(np.mean(e1[:n]))
+    b = e2[:n] - float(np.mean(e2[:n]))
+    max_lag_frames = int(round((max_lag_ms / 1000.0) / hop_sec))
+    max_lag_frames = min(max_lag_frames, n // 4)
+
+    # Direct normalized correlation over [-max_lag_frames, +max_lag_frames]
+    # lag > 0 means rvc_v is delayed relative to orig_v (need to shift rvc_v left by lag)
+    best_lag = 0
+    best_score = -1e18
+    for lag in range(-max_lag_frames, max_lag_frames + 1):
+        if lag >= 0:
+            s = float(np.dot(a[: n - lag], b[lag:]))
+        else:
+            k = -lag
+            s = float(np.dot(a[k:], b[: n - k]))
+        if s > best_score:
+            best_score = s
+            best_lag = lag
+
+    lag_ms = best_lag * hop_sec * 1000.0
+    lag_samples = int(round((lag_ms / 1000.0) * sr))
+    if lag_samples == 0:
+        return rvc_v, 0.0
+
+    out = np.zeros_like(rvc_v)
+    L = len(rvc_v)
+    if lag_samples > 0:
+        # rvc is late -> shift left
+        if lag_samples < L:
+            out[: L - lag_samples] = rvc_v[lag_samples:]
+    else:
+        # rvc is early -> shift right
+        shift = -lag_samples
+        if shift < L:
+            out[shift:] = rvc_v[: L - shift]
+    return out, lag_ms
+
+
+def mix_and_encode_mp3(
+    orig_voc_path: Path,
+    rvc_voc_path: Path,
+    inst_path: Path,
+    out_mp3_path: Path,
+    ffmpeg_exe: str,
+) -> tuple[float, float]:
+    orig_v, _ = sf.read(str(orig_voc_path), dtype="float32")
+    inst, sr_i = sf.read(str(inst_path), dtype="float32")
+
+    with tempfile.TemporaryDirectory(prefix="sing_mix_") as tmp_dir:
+        tmp_wet = Path(tmp_dir) / "rvc_wet.wav"
+        tmp_mix = Path(tmp_dir) / "mixed.wav"
+        # Resample RVC vocal to instrumental sample rate + gentle sub-85Hz cleanup + subtle studio sheen
+        run_ffmpeg(
+            ffmpeg_exe,
+            [
+                "-i",
+                str(rvc_voc_path),
+                "-ar",
+                str(sr_i),
+                "-ac",
+                "2",
+                "-af",
+                "highpass=f=85,aecho=0.8:0.88:35|70:0.16|0.09",
+                "-c:a",
+                "pcm_s16le",
+                str(tmp_wet),
+            ],
+        )
+        rvc_v, _ = sf.read(str(tmp_wet), dtype="float32")
+
+        if inst.ndim == 1:
+            inst = np.stack([inst, inst], axis=1)
+        if rvc_v.ndim == 1:
+            rvc_v = np.stack([rvc_v, rvc_v], axis=1)
+        if orig_v.ndim == 1:
+            orig_v = np.stack([orig_v, orig_v], axis=1)
+
+        n = min(len(inst), len(rvc_v), len(orig_v))
+        inst = inst[:n]
+        rvc_v = rvc_v[:n]
+        orig_v = orig_v[:n]
+
+        # Envelope cross-correlation alignment (+-250ms)
+        rvc_aligned, align_ms = align_vocal_drift(orig_v, rvc_v, sr_i, max_lag_ms=250.0)
+
+        # Match RVC vocal loudness to original separated vocal (+0.8dB slight presence)
+        gain = (rms_val(orig_v) / max(rms_val(rvc_aligned), 1e-6)) * 1.10
+        gain = min(max(gain, 0.35), 4.0)
+        mixed = inst * 0.92 + rvc_aligned * gain
+
+        # Smooth fade-in (0.6s) + fade-out (1.5s)
+        fade_in_n = min(int(round(0.6 * sr_i)), n // 6)
+        fade_out_n = min(int(round(1.5 * sr_i)), n // 4)
+        if fade_in_n > 0:
+            ramp_in = np.linspace(0.0, 1.0, fade_in_n, dtype=np.float32)[:, None]
+            mixed[:fade_in_n] *= ramp_in
+        if fade_out_n > 0:
+            ramp_out = np.linspace(1.0, 0.0, fade_out_n, dtype=np.float32)[:, None]
+            mixed[-fade_out_n:] *= ramp_out
+
+        # Soft peak limiter (zero digital clipping)
+        peak = float(np.max(np.abs(mixed)))
+        if peak > 0.95:
+            mixed = mixed * (0.95 / peak)
+
+        sf.write(str(tmp_mix), mixed, sr_i, subtype="PCM_16")
+        out_mp3_path.parent.mkdir(parents=True, exist_ok=True)
+        run_ffmpeg(
+            ffmpeg_exe,
+            [
+                "-i",
+                str(tmp_mix),
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "128k",
+                str(out_mp3_path),
+            ],
+        )
+        return n / sr_i, align_ms
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Autonomous RVC Singing Cover Pipeline")
+    parser.add_argument("--query", required=True, help="Song title, Bilibili URL/BV, or local filename")
+    parser.add_argument("--applio-dir", required=True, help="Path to Applio root directory")
+    parser.add_argument("--pth-path", required=True, help="Path to RVC .pth model")
+    parser.add_argument("--index-path", default="", help="Path to RVC .index file")
+    parser.add_argument("--cache-dir", required=True, help="Shared song cache directory")
+    parser.add_argument("--out-mp3", required=True, help="Output MP3 file path")
+    parser.add_argument("--start", type=float, default=-1.0, help="Optional start seconds (<0 for auto chorus)")
+    parser.add_argument("--dur", type=float, default=35.0, help="Target duration seconds (15..55)")
+    parser.add_argument("--pitch", default="auto", help="'auto' or integer semitones (-12..12)")
+    parser.add_argument("--index-rate", type=float, default=0.72)
+    parser.add_argument("--protect", type=float, default=0.35)
+    parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
+    parser.add_argument("--uvr-dir", default="")
+    args = parser.parse_args()
+
+    t0 = time.time()
+    applio_dir = Path(args.applio_dir).resolve()
+    cache_dir = Path(args.cache_dir).resolve()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    pth_path = Path(args.pth_path).resolve()
+    if not pth_path.exists():
+        raise FileNotFoundError(f"RVC 模型文件不存在: {pth_path}")
+
+    uvr_dir = Path(args.uvr_dir).resolve() if args.uvr_dir else (applio_dir / "rvc" / "models" / "uvr")
+    ffmpeg_exe = str(applio_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+    if not os.path.exists(ffmpeg_exe):
+        ffmpeg_exe = shutil.which("ffmpeg") or "ffmpeg"
+    ffmpeg_dir = os.path.dirname(ffmpeg_exe) or str(applio_dir)
+
+    # Ensure ffmpeg is on PATH for audio-separator / pydub / yt-dlp
+    os.environ["PATH"] = f"{ffmpeg_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
+    target_dur = max(15.0, min(55.0, float(args.dur)))
+
+    # 1. Resolve & download/locate source audio
+    src_id, title, raw_wav = resolve_and_download_source(args.query, cache_dir, ffmpeg_dir)
+
+    # 2. Check segment stem cache
+    start_key = "auto" if args.start < 0 else f"s{int(round(args.start))}"
+    seg_key = f"{src_id}_{start_key}_d{int(round(target_dur))}"
+    seg_dir = cache_dir / "stems" / seg_key
+    voc_final = seg_dir / "vocals.wav"
+    inst_final = seg_dir / "instrumental.wav"
+    seg_meta_path = seg_dir / "meta.json"
+
+    cache_hit = False
+    if voc_final.exists() and inst_final.exists() and voc_final.stat().st_size > 10000:
+        cache_hit = True
+        log(f"Stem cache HIT: {seg_key}")
+    else:
+        seg_dir.mkdir(parents=True, exist_ok=True)
+        if args.start < 0:
+            cand_start, total_dur = find_auto_chorus_start(raw_wav, target_dur)
+        else:
+            info = sf.info(str(raw_wav))
+            total_dur = info.duration
+            cand_start = max(0.0, min(float(args.start), max(0.0, total_dur - 15.0)))
+
+        pad_before = 5.0
+        pad_after = 5.0
+        pad_start = max(0.0, cand_start - pad_before)
+        pad_end = min(total_dur, cand_start + target_dur + pad_after)
+        offset_in_pad = cand_start - pad_start
+
+        log(f"Extracting padded window [{pad_start:.1f}s..{pad_end:.1f}s] for UVR separation...")
+        with tempfile.TemporaryDirectory(prefix="sing_uvr_") as tmp_uvr:
+            tmp_uvr_path = Path(tmp_uvr)
+            pad_wav = tmp_uvr_path / "pad.wav"
+            run_ffmpeg(
+                ffmpeg_exe,
+                [
+                    "-ss",
+                    f"{pad_start:.3f}",
+                    "-to",
+                    f"{pad_end:.3f}",
+                    "-i",
+                    str(raw_wav),
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(pad_wav),
+                ],
+            )
+            voc_pad, inst_pad = separate_stems(pad_wav, tmp_uvr_path, args.uvr_model, uvr_dir)
+            cut_s, cut_e = snap_to_vocal_phrases(voc_pad, offset_in_pad, target_dur)
+            log(f"Phrase-aligned cut inside pad: [{cut_s:.2f}s..{cut_e:.2f}s] (len={cut_e - cut_s:.2f}s)")
+
+            run_ffmpeg(
+                ffmpeg_exe,
+                ["-ss", f"{cut_s:.3f}", "-to", f"{cut_e:.3f}", "-i", str(voc_pad), "-c:a", "pcm_s16le", str(voc_final)],
+            )
+            run_ffmpeg(
+                ffmpeg_exe,
+                ["-ss", f"{cut_s:.3f}", "-to", f"{cut_e:.3f}", "-i", str(inst_pad), "-c:a", "pcm_s16le", str(inst_final)],
+            )
+            seg_meta_path.write_text(
+                json.dumps(
+                    {
+                        "source_id": src_id,
+                        "title": title,
+                        "abs_start": round(pad_start + cut_s, 2),
+                        "abs_end": round(pad_start + cut_e, 2),
+                        "duration": round(cut_e - cut_s, 2),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+    # 3. Resolve pitch (manual override vs conservative F0 auto-detect)
+    pitch_arg = str(args.pitch or "auto").strip().lower()
+    detected_f0 = 0.0
+    if pitch_arg == "auto" or pitch_arg == "":
+        pitch_used, detected_f0 = estimate_auto_pitch(voc_final)
+        log(f"Auto pitch: median_f0={detected_f0:.1f}Hz -> pitch={pitch_used:+d}")
+    else:
+        pitch_used = max(-12, min(12, int(round(float(pitch_arg)))))
+        log(f"Manual pitch override: pitch={pitch_used:+d}")
+
+    # 4. Run Applio RVC inference
+    with tempfile.TemporaryDirectory(prefix="sing_rvc_") as tmp_rvc:
+        rvc_out = Path(tmp_rvc) / "rvc_out.wav"
+        t_rvc = time.time()
+        run_rvc_inference(
+            applio_dir=applio_dir,
+            in_wav=voc_final,
+            out_wav=rvc_out,
+            pth_path=pth_path,
+            index_path=args.index_path,
+            pitch=pitch_used,
+            index_rate=args.index_rate,
+            protect=args.protect,
+        )
+        rvc_sec = time.time() - t_rvc
+        log(f"RVC inference finished in {rvc_sec:.2f}s")
+
+        # 5. Align time drift + mix with original instrumental + smooth fade + encode MP3
+        out_mp3 = Path(args.out_mp3).resolve()
+        final_dur, align_ms = mix_and_encode_mp3(voc_final, rvc_out, inst_final, out_mp3, ffmpeg_exe)
+
+    result = {
+        "ok": True,
+        "source_id": src_id,
+        "title": title,
+        "duration_sec": round(final_dur, 2),
+        "pitch_used": pitch_used,
+        "detected_f0_hz": round(detected_f0, 1),
+        "align_ms": round(align_ms, 1),
+        "cache_hit": cache_hit,
+        "rvc_sec": round(rvc_sec, 2),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "out_mp3": str(out_mp3),
+    }
+    print("SING_RESULT_JSON:" + json.dumps(result, ensure_ascii=True), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        err = {"ok": False, "error": str(exc)}
+        print("SING_RESULT_JSON:" + json.dumps(err, ensure_ascii=True), flush=True)
+        sys.exit(1)

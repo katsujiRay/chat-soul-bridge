@@ -501,6 +501,30 @@
     "archiveMaxTotalMB": 50
   },
 
+  "sing": {
+    "_comment": "【17.8 自主点歌翻唱引擎（src/sing.js + scripts/sing_pipeline.py，本地 Applio RVC）】支持歌名搜索/B站链接/本地曲库，自动定位高潮并对齐人声乐句起点（保留0.3s换气垫片+平滑淡入淡出），支持手动 pitch 覆盖与混音前包络互相关防时漂；后台异步翻唱不卡聊，带跨Bot全局显卡单队列锁与共享曲库缓存(state/songs/)；默认 ownerOnly=true 防群友刷屏烤卡",
+    "enabled": false,
+    "applioDir": "D:\\Applio",
+    "pythonBin": "",
+    "pthPath": "",
+    "indexPath": "",
+    "cacheDir": "",
+    "uvrModel": "UVR-MDX-NET-Voc_FT.onnx",
+    "defaultDurationSec": 35,
+    "indexRate": 0.72,
+    "protect": 0.35,
+    "timeoutMs": 240000,
+    "ownerOnly": true,
+    "privateEnabled": true,
+    "groupEnabled": false,
+    "allowedGroups": [],
+    "cooldownMs": 120000,
+    "dailyMaxSongs": 12,
+    "archiveEnabled": true,
+    "archiveMaxFiles": 60,
+    "archiveMaxTotalMB": 80
+  },
+
   "mediaArchive": {
     "_comment": "【18. 图片记忆归档（state/media/）】enabled=收图/画图自动本地归档防 图片外链过期; autoCaption=发完回复后异步补写简短图注进 memory.db 供 chat_recall 搜图; captionModel=可选轻量视觉模型ID(留空复用当前模型); maxFiles/maxTotalMB=LRU 自动清理上限",
     "enabled": true,

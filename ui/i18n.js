@@ -500,6 +500,7 @@ export const SECTION_DICT = {
   emotion: { icon: '💖', zh: '好感度与即时心情系统', en: 'Affection & Mood Engine' },
   expression: { icon: '😜', zh: '表情包与小黄脸表达引擎', en: 'Stickers & Face Expression' },
   tts: { icon: '🎙️', zh: '自主情绪语音合成（TTS）', en: 'Autonomous Emotion Voice (TTS)' },
+  sing: { icon: '🎤', zh: '自主点歌翻唱（本地 RVC）', en: 'Autonomous RVC Singing' },
   slang: { icon: '🔥', zh: '本地梗库与三层嗅梗', en: 'Local Slang & Auto-Sniff' },
   video: { icon: '🎬', zh: '短视频多模态抽帧与转写', en: 'Video Frame Sampling & ASR' },
   imageGen: { icon: '🎨', zh: 'AI 画图配置', en: 'AI Image Generation' },
@@ -535,6 +536,14 @@ export const PATH_FIELD_DICT = {
   'tts.maxChars': { zh: '单条语音最大字数上限', en: 'Max Speech Chars' },
   'tts.cooldownMs': { zh: '语音发送时间冷却 (ms)', en: 'Voice Cooldown (ms)' },
   'tts.timeoutMs': { zh: '语音合成请求超时 (ms)', en: 'Synthesis Timeout (ms)' },
+  'sing.privateEnabled': { zh: '允许私聊点歌翻唱', en: 'Enable Singing in Private Chat' },
+  'sing.groupEnabled': { zh: '允许白名单小群点歌翻唱', en: 'Enable Singing in Allowed Groups' },
+  'sing.allowedGroups': { zh: '允许点歌翻唱的群号白名单', en: 'Singing-Allowed Group IDs' },
+  'sing.cooldownMs': { zh: '单会话点歌冷却 (ms)', en: 'Per-Chat Singing Cooldown (ms)' },
+  'sing.timeoutMs': { zh: '单首翻唱最大超时 (ms)', en: 'Singing Render Timeout (ms)' },
+  'sing.archiveEnabled': { zh: '自动归档翻唱成品 (state/sing/)', en: 'Archive Rendered Covers' },
+  'sing.archiveMaxFiles': { zh: '翻唱归档最多保留首数', en: 'Max Archived Covers' },
+  'sing.archiveMaxTotalMB': { zh: '翻唱归档最大占用空间 (MB)', en: 'Max Cover Archive Size (MB)' },
 };
 
 // 全量配置键中英双语字典（100% 覆盖 config.example.json 全部 277+ 键）
@@ -828,6 +837,18 @@ export const FIELD_DICT = {
   archiveEnabled: { zh: '自动归档发出的语音 (state/voice/)', en: 'Archive Sent Voice Files' },
   archiveMaxFiles: { zh: '语音归档最多保留条数', en: 'Max Archived Voice Files' },
   archiveMaxTotalMB: { zh: '语音归档最大占用空间 (MB)', en: 'Max Voice Archive Size (MB)' },
+
+  // sing
+  applioDir: { zh: 'Applio 安装目录', en: 'Applio Install Directory' },
+  pthPath: { zh: 'RVC 音色权重路径 (.pth)', en: 'RVC Model Path (.pth)' },
+  indexPath: { zh: 'RVC 特征索引路径 (.index)', en: 'RVC Index Path (.index)' },
+  cacheDir: { zh: '共享曲库与伴奏缓存目录（留空自动）', en: 'Shared Song Cache Directory' },
+  uvrModel: { zh: 'UVR 人声分离模型文件名', en: 'UVR Vocal Separation Model' },
+  defaultDurationSec: { zh: '默认翻唱高潮时长 (秒)', en: 'Default Cover Duration (sec)' },
+  indexRate: { zh: 'RVC 音色索引权重 (0-1)', en: 'RVC Index Rate (0-1)' },
+  protect: { zh: '清辅音与换气声保护 (0-0.5)', en: 'Breath & Consonant Protect (0-0.5)' },
+  ownerOnly: { zh: '仅主人可触发点歌（防群友烤卡）', en: 'Owner-Only Song Requests' },
+  dailyMaxSongs: { zh: '每日最大翻唱首数上限', en: 'Daily Max Songs' },
 
   // mediaArchive
   autoCaption: { zh: '后台自动为归档原图生成图注', en: 'Auto-Caption Archived Images' },
