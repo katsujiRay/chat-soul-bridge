@@ -221,10 +221,19 @@ def search_bilibili_song(query: str, session) -> tuple[str, str, str]:
         for tok in q_tokens:
             if tok in title_low:
                 sc += 18.0
-        if any(k in title for k in ("原唱", "官方", "MV", "完整版", "主题曲", "纯享", "高音质", "Hi-Res", "无损")):
+        if any(k in title for k in ("原唱", "官方", "Official", "Official Music Video", "MV", "完整版", "主题曲", "纯享", "高音质", "Hi-Res", "无损")):
             sc += 18.0
-        if any(k in title for k in ("合集", "串烧", "1小时", "循环", "教学", "钢琴", "纯音乐", "伴奏", "翻唱教学", "鬼畜", "伴奏版", "卡拉OK")):
-            sc -= 40.0
+        if any(
+            k in title
+            for k in (
+                "合集", "串烧", "1小时", "循环", "教学", "钢琴", "纯音乐", "伴奏", "翻唱教学",
+                "鬼畜", "伴奏版", "卡拉OK", "AI翻唱", "AI MV", "AI音乐", "大忽悠", "恶搞",
+                "整活", "二创", "赵本山", "雷军", "丁真", "唢呐", "DJ版", "蹦野迪", "填词",
+            )
+        ):
+            sc -= 60.0
+        if "翻唱" in title and "原唱" not in title:
+            sc -= 25.0
         views = float(it.get("play") or 0)
         if views > 0:
             sc += min(22.0, float(np.log10(views + 1.0)) * 3.2)
@@ -549,6 +558,7 @@ def run_rvc_inference(
     pitch: int,
     index_rate: float,
     protect: float,
+    volume_envelope: float = 0.25,
 ):
     prev_cwd = os.getcwd()
     os.chdir(str(applio_dir))
@@ -560,7 +570,7 @@ def run_rvc_inference(
         core.run_infer_script(
             pitch=int(pitch),
             index_rate=float(index_rate),
-            volume_envelope=0.75,
+            volume_envelope=float(volume_envelope),
             protect=float(protect),
             f0_method="rmvpe",
             input_path=str(in_wav),
@@ -738,8 +748,9 @@ def main():
     parser.add_argument("--start", type=float, default=-1.0, help="Optional start seconds (<0 for auto chorus)")
     parser.add_argument("--dur", type=float, default=35.0, help="Target duration seconds (15..55)")
     parser.add_argument("--pitch", default="auto", help="'auto' or integer semitones (-12..12)")
-    parser.add_argument("--index-rate", type=float, default=0.72)
-    parser.add_argument("--protect", type=float, default=0.35)
+    parser.add_argument("--index-rate", type=float, default=0.35)
+    parser.add_argument("--volume-envelope", type=float, default=0.25)
+    parser.add_argument("--protect", type=float, default=0.42)
     parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
     parser.add_argument("--uvr-dir", default="")
     parser.add_argument("--cookies-file", default="", help="Optional Netscape cookies.txt or raw Cookie line")
@@ -866,6 +877,7 @@ def main():
             pitch=pitch_used,
             index_rate=args.index_rate,
             protect=args.protect,
+            volume_envelope=args.volume_envelope,
         )
         rvc_sec = time.time() - t_rvc
         log(f"RVC inference finished in {rvc_sec:.2f}s")

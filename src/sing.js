@@ -49,7 +49,8 @@ export function isOwnerSingWindowActive(chatKey, nowMs = Date.now()) {
 export function appendSingDebugLog(line) {
   try {
     const rt = getBotRuntime();
-    const dir = rt?.stateDir || path.join(CODE_ROOT || process.cwd(), 'state');
+    const baseRoot = rt?.dataRoot || CODE_ROOT || process.cwd();
+    const dir = path.join(baseRoot, 'state');
     fs.mkdirSync(dir, { recursive: true });
     const ts = new Date().toISOString();
     fs.appendFileSync(path.join(dir, 'sing.log'), `[${ts}] ${String(line || '').trim()}\n`, 'utf8');
@@ -298,7 +299,7 @@ export function archiveSentSong({
   if (!buffer || singConfig?.archiveEnabled === false) return null;
   try {
     const rt = getBotRuntime();
-    const dir = path.join(rt.stateDir, 'sing');
+    const dir = path.join(rt?.dataRoot || CODE_ROOT || process.cwd(), 'state', 'sing');
     fs.mkdirSync(dir, { recursive: true });
 
     const safeChat = String(chatKey || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -376,8 +377,9 @@ export async function runSingCover({
   const defaultCookies = path.join(sharedDir, 'bilibili_cookies.txt');
   const cookiesFile = configuredCookies || (fs.existsSync(defaultCookies) ? defaultCookies : '');
   const effDur = Math.max(15, Math.min(55, Number(durationSec || singConfig.defaultDurationSec || 35)));
-  const indexRate = Number.isFinite(Number(singConfig.indexRate)) ? Number(singConfig.indexRate) : 0.72;
-  const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.35;
+  const indexRate = Number.isFinite(Number(singConfig.indexRate)) ? Number(singConfig.indexRate) : 0.35;
+  const volumeEnvelope = Number.isFinite(Number(singConfig.volumeEnvelope)) ? Number(singConfig.volumeEnvelope) : 0.25;
+  const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.42;
   const uvrModel = String(singConfig.uvrModel || 'UVR-MDX-NET-Voc_FT.onnx').trim();
   const timeoutMs = Math.max(30000, Number(singConfig.timeoutMs ?? 240000));
 
@@ -401,6 +403,7 @@ export async function runSingCover({
       '--dur', String(effDur),
       '--pitch', String(pitch || 'auto'),
       '--index-rate', String(indexRate),
+      '--volume-envelope', String(volumeEnvelope),
       '--protect', String(protect),
       '--uvr-model', uvrModel,
       ...(cookiesFile ? ['--cookies-file', cookiesFile] : []),

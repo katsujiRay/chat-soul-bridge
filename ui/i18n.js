@@ -860,8 +860,9 @@ export const FIELD_DICT = {
   cookiesFile: { zh: '可选 B 站 Cookie 文件路径（留空自动探测 state/bilibili_cookies.txt）', en: 'Optional Bilibili Cookies File' },
   uvrModel: { zh: 'UVR 人声分离模型文件名', en: 'UVR Vocal Separation Model' },
   defaultDurationSec: { zh: '默认翻唱高潮时长 (秒)', en: 'Default Cover Duration (sec)' },
-  indexRate: { zh: 'RVC 音色索引权重 (0-1)', en: 'RVC Index Rate (0-1)' },
-  protect: { zh: '清辅音与换气声保护 (0-0.5)', en: 'Breath & Consonant Protect (0-0.5)' },
+  indexRate: { zh: 'RVC 音色索引权重 (0-1，唱歌推荐 0.3~0.45 防劈音)', en: 'RVC Index Rate (0-1, 0.3-0.45 for singing)' },
+  volumeEnvelope: { zh: '响度包络融合比例 (0-1，唱歌推荐 0.25 更顺滑)', en: 'RMS Volume Envelope Mix (0-1)' },
+  protect: { zh: '清辅音与换气声保护 (0-0.5，推荐 0.42)', en: 'Breath & Consonant Protect (0-0.5)' },
   ownerOnly: { zh: '仅主人可触发点歌（防群友烤卡）', en: 'Owner-Only Song Requests' },
   dailyMaxSongs: { zh: '每日最大翻唱首数上限', en: 'Daily Max Songs' },
 
