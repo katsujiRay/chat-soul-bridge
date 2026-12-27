@@ -19,13 +19,42 @@ import { CODE_ROOT, getBotRuntime } from './runtime.js';
 
 const SING_DIRECTIVE_RE = /\[sing\s*[:：=]\s*([^\]]+?)\]/gi;
 const SING_INTENT_RE =
-  /(?:唱一首|唱首歌|唱段|唱一段|给我唱|来一首|来首歌|点歌|翻唱|唱这个|唱这首|唱歌给我|听你唱|唱一下|开嗓|BV[0-9A-Za-z]{10}|bilibili\.com\/video|b23\.tv\/)/i;
+  /(?:唱一首|唱首歌|唱段|唱一段|给我唱|来一首|来首歌|点歌|翻唱|唱这个|唱这首|唱歌给我|听你唱|唱一下|开嗓|再来一首|换一首|重唱|开唱|唱吧|接着唱|继续唱|BV[0-9A-Za-z]{10}|bilibili\.com\/video|b23\.tv\/)/i;
 
 const SING_GPU_STALE_LOCK_MS = 300000; // 5 分钟死锁自动自愈
+const OWNER_SING_WINDOW_MS = 300000; // 主人在群里点歌后 5 分钟内授权同群多只 Bot 接力开唱
 
 const lastSingAtByChat = new Map();
+const lastOwnerSingAuthAt = new Map();
 let dailySingDate = '';
 let dailySingCount = 0;
+
+export function hasSingIntentText(text) {
+  return SING_INTENT_RE.test(String(text || '').trim());
+}
+
+/** 记录主人在该会话发起点歌/甩链的时间，给予 5 分钟接力开唱授权窗（解决两只 Bot 斗嘴抢麦时触发者非主人被误拦的问题） */
+export function markOwnerSingAuthorized(chatKey, nowMs = Date.now()) {
+  const key = String(chatKey || '');
+  if (key) lastOwnerSingAuthAt.set(key, nowMs);
+}
+
+export function isOwnerSingWindowActive(chatKey, nowMs = Date.now()) {
+  const key = String(chatKey || '');
+  const ts = lastOwnerSingAuthAt.get(key) || 0;
+  return ts > 0 && nowMs - ts <= OWNER_SING_WINDOW_MS;
+}
+
+/** 将翻唱全链路关键事件与失败原因持久化写入当前 Bot 的 state/sing.log，方便随时排障 */
+export function appendSingDebugLog(line) {
+  try {
+    const rt = getBotRuntime();
+    const dir = rt?.stateDir || path.join(CODE_ROOT || process.cwd(), 'state');
+    fs.mkdirSync(dir, { recursive: true });
+    const ts = new Date().toISOString();
+    fs.appendFileSync(path.join(dir, 'sing.log'), `[${ts}] ${String(line || '').trim()}\n`, 'utf8');
+  } catch {}
+}
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -433,15 +462,20 @@ export async function runSingCover({
 
     if (!res.ok) {
       log(`[sing] 翻唱失败 (${cleanQuery}): ${res.error}`);
+      appendSingDebugLog(`FAIL query="${cleanQuery}" err=${res.error}`);
       return { ok: false, error: res.error };
     }
 
     const buffer = fs.readFileSync(tmpOut);
     if (!buffer || buffer.length < 2000) {
+      appendSingDebugLog(`FAIL query="${cleanQuery}" err=empty_mp3`);
       return { ok: false, error: '生成的翻唱音频为空' };
     }
 
     const meta = res.meta || {};
+    appendSingDebugLog(
+      `OK query="${cleanQuery}" title="${meta.title || cleanQuery}" dur=${meta.duration_sec}s pitch=${meta.pitch_used} align=${meta.align_ms}ms cache=${meta.cache_hit} rvc=${meta.rvc_sec}s total=${meta.elapsed_sec}s bytes=${buffer.length}`
+    );
     return {
       ok: true,
       buffer,

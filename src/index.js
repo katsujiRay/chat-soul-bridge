@@ -147,10 +147,14 @@ import {
   unmuteVoiceForChat,
 } from './tts.js';
 import {
+  appendSingDebugLog,
   archiveSentSong,
   decideSingHint,
   extractInlineSingDirective,
+  hasSingIntentText,
+  isOwnerSingWindowActive,
   isSingAllowedInScene,
+  markOwnerSingAuthorized,
   neutralizeIncomingSingTag,
   recordSingSent,
   runSingCover,
@@ -293,11 +297,13 @@ async function rawSendOneBot(action, payload) {
   if (config.snowluma.accessToken) {
     headers.Authorization = `Bearer ${config.snowluma.accessToken}`;
   }
+  const hasRecord =
+    Array.isArray(payload?.message) && payload.message.some((seg) => seg && seg.type === 'record');
   const res = await fetch(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(hasRecord ? 45000 : 15000),
   });
   if (!res.ok) {
     throw new Error(`OneBot HTTP ${res.status}: ${await res.text()}`);
@@ -947,6 +953,8 @@ function sanitizeReplyForHistory(text) {
 function dispatchAsyncSingCover(event, chatKey, singDirective, botName) {
   if (!singDirective?.active || !singDirective.query) return;
   const q = singDirective.query;
+  const startMsg = `START chat=${chatKey} query="${q}" start=${singDirective.startSec >= 0 ? singDirective.startSec + 's' : 'auto'} dur=${singDirective.durationSec || config.sing?.defaultDurationSec || 35}s pitch=${singDirective.pitch}`;
+  appendSingDebugLog(startMsg);
   log(
     `[sing] 接单异步翻唱 ${chatKey}: "${q}" (start=${singDirective.startSec >= 0 ? singDirective.startSec + 's' : 'auto'}, dur=${singDirective.durationSec || config.sing?.defaultDurationSec || 35}s, pitch=${singDirective.pitch})`
   );
@@ -988,6 +996,7 @@ function dispatchAsyncSingCover(event, chatKey, singDirective, botName) {
         }
       } catch (sendErr) {
         if (busId) finalizeVoiceBusEntry(busId, { status: 'failed' });
+        appendSingDebugLog(`SEND_ERR chat=${chatKey} song="${songLabel}" err=${sendErr?.message || sendErr}`);
         log(`[sing] 发送唱歌语音条失败 (${chatKey}, "${songLabel}"): ${sendErr?.message || sendErr}`);
         return;
       }
@@ -2601,6 +2610,9 @@ async function handleMessage(event) {
   if (event.message_type === 'group' && isOwnerMsg) {
     lastOwnerGroupSpeakAt.set(String(event.group_id), Date.now());
   }
+  if (isOwnerMsg && config.sing?.enabled === true && rawTextForTrigger && hasSingIntentText(rawTextForTrigger)) {
+    markOwnerSingAuthorized(chatKey);
+  }
   if (isOwnerMsg && config.tts?.enabled === true && rawTextForTrigger) {
     const muteRes = handleOwnerVoiceMuteCommand(chatKey, rawTextForTrigger, {
       isOwner: true,
@@ -3161,7 +3173,13 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       }
 
       // 仅在检测到点歌/唱歌意图且场景、权限与冷却允许时按需注入 1 行唱歌轻提示（平时 0 字节）
-      const isOwnerSenderNow = Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId);
+      const compiledHasOwner =
+        Boolean(config.ownerId) &&
+        compiled.items.some((it) => String(it?.userId || '') === String(config.ownerId));
+      const isOwnerSenderNow =
+        (Boolean(config.ownerId) && String(event.user_id) === String(config.ownerId)) ||
+        compiledHasOwner ||
+        isOwnerSingWindowActive(chatKey);
       if (config.sing?.enabled === true) {
         const singHint = decideSingHint({
           chatKey,
