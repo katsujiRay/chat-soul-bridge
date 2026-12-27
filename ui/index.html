@@ -101,6 +101,28 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+
+  <div id="saveNoticeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveNoticeTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title-wrap">
+          <span id="saveNoticeIcon" class="modal-icon">🔄</span>
+          <h3 id="saveNoticeTitle" class="modal-title">保存成功</h3>
+        </div>
+        <button id="saveNoticeClose" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="saveNoticeBadge" class="restart-pill restart-pill-warn">需要重启 Bot 生效</div>
+        <p id="saveNoticeDesc" class="modal-desc"></p>
+        <div id="saveNoticeTags" class="modal-tags hidden"></div>
+        <p id="saveNoticeTip" class="modal-tip"></p>
+      </div>
+      <div class="modal-foot">
+        <button id="saveNoticeOk" class="btn btn-primary" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="/app.js"></script>
 </body>
 </html>

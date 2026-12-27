@@ -104,6 +104,70 @@ function showToast(msg, type = 'ok') {
   showToast._t = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 
+function getChangedTopSections(prevJsonStr, nextObj) {
+  try {
+    const prev = prevJsonStr ? JSON.parse(prevJsonStr) : {};
+    const next = nextObj || {};
+    const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+    const changed = [];
+    for (const k of keys) {
+      if (k.startsWith('_comment')) continue;
+      if (JSON.stringify(prev[k]) !== JSON.stringify(next[k])) {
+        changed.push(k);
+      }
+    }
+    return changed;
+  } catch {
+    return [];
+  }
+}
+
+function closeSaveNoticeModal() {
+  $('saveNoticeModal')?.classList.add('hidden');
+}
+
+function showSaveNoticeModal({ needsRestart = true, kind = 'config', changedSections = [] } = {}) {
+  const modal = $('saveNoticeModal');
+  if (!modal) return;
+  const iconEl = $('saveNoticeIcon');
+  const titleEl = $('saveNoticeTitle');
+  const badgeEl = $('saveNoticeBadge');
+  const descEl = $('saveNoticeDesc');
+  const tagsEl = $('saveNoticeTags');
+  const tipEl = $('saveNoticeTip');
+  const okBtn = $('saveNoticeOk');
+
+  if (iconEl) iconEl.textContent = needsRestart ? '🔄' : '✅';
+  if (titleEl) titleEl.textContent = t('saveModalTitle');
+  if (badgeEl) {
+    badgeEl.textContent = needsRestart ? t('saveModalRestartBadge') : t('saveModalHotBadge');
+    badgeEl.className = `restart-pill ${needsRestart ? 'restart-pill-warn' : 'restart-pill-ok'}`;
+  }
+  if (descEl) {
+    descEl.textContent = kind === 'env' ? t('saveModalEnvDesc') : t('saveModalConfigDesc');
+  }
+  if (tagsEl) {
+    tagsEl.innerHTML = '';
+    if (changedSections.length > 0) {
+      for (const secKey of changedSections.slice(0, 8)) {
+        const meta = getSectionMeta(secKey);
+        const span = document.createElement('span');
+        span.className = 'modal-tag';
+        span.textContent = `${meta.icon} ${meta.title}`;
+        tagsEl.appendChild(span);
+      }
+      tagsEl.classList.remove('hidden');
+    } else {
+      tagsEl.classList.add('hidden');
+    }
+  }
+  if (tipEl) tipEl.textContent = t('saveModalHotTip');
+  if (okBtn) okBtn.textContent = t('saveModalOkBtn');
+
+  modal.classList.remove('hidden');
+  okBtn?.focus();
+}
+
 async function api(pathname, { method = 'GET', body } = {}) {
   const headers = { 'X-UI-Token': UI_TOKEN };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -2046,6 +2110,7 @@ async function saveCurrent() {
       updateDirtyIndicator();
       renderContent();
       showToast(t('envSavedToast'));
+      showSaveNoticeModal({ needsRestart: true, kind: 'env', changedSections: [] });
       return;
     }
 
@@ -2061,10 +2126,12 @@ async function saveCurrent() {
       rawMode = true;
     }
 
+    const prevConfigStr = state.originalConfigStr;
     const res = await api(`/api/config?bot=${encodeURIComponent(state.currentBotId)}`, {
       method: 'POST',
       body: { config: configToSave, rawMode },
     });
+    const changedSections = getChangedTopSections(prevConfigStr, res.config);
     state.config = res.config;
     state.originalConfigStr = JSON.stringify(state.config);
     state.rawJsonText = JSON.stringify(state.config, null, 2);
@@ -2072,6 +2139,7 @@ async function saveCurrent() {
     updateDirtyIndicator();
     renderContent();
     showToast(t('configSavedToast'));
+    showSaveNoticeModal({ needsRestart: true, kind: 'config', changedSections });
     runAutoProbe({ silent: true });
   } catch (err) {
     showToast(t('saveFailedToast', { err: err.message }), 'err');
@@ -2093,6 +2161,17 @@ async function init() {
 
   setLang(getLang());
   applyStaticI18n();
+
+  $('saveNoticeOk')?.addEventListener('click', closeSaveNoticeModal);
+  $('saveNoticeClose')?.addEventListener('click', closeSaveNoticeModal);
+  $('saveNoticeModal')?.addEventListener('click', (e) => {
+    if (e.target === $('saveNoticeModal')) closeSaveNoticeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('saveNoticeModal')?.classList.contains('hidden')) {
+      closeSaveNoticeModal();
+    }
+  });
 
   $('langBtn')?.addEventListener('click', () => {
     toggleLang();
