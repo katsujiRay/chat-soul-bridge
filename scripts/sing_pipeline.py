@@ -28,6 +28,7 @@ import numpy as np
 import soundfile as sf
 
 BV_RE = re.compile(r"(BV[0-9A-Za-z]{10})")
+YT_URL_RE = re.compile(r"(?:https?://)?(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?[^\s]*v=|shorts/|embed/)|youtu\.be/)([0-9A-Za-z_-]{11})", re.I)
 URL_RE = re.compile(r"https?://\S+", re.I)
 AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus")
 
@@ -100,14 +101,16 @@ def parse_bili_duration(raw) -> float:
 
 def fetch_bilibili_session(cookies_file: str = ""):
     """
-    Create a requests.Session for Bilibili:
-      1. If cookies_file exists (Netscape cookies.txt or raw Cookie header line), load it first.
-      2. Always top up missing buvid3/buvid4 from Bilibili anonymous SPI endpoint so search avoids HTTP 412.
+    Create a direct (no-proxy) requests.Session for Bilibili:
+      1. Bypasses local HTTP/SOCKS proxy (trust_env=False) so domestic Bilibili API/CDN never stalls behind a foreign proxy.
+      2. If cookies_file exists (Netscape cookies.txt or raw Cookie header line), load it first.
+      3. Always top up missing buvid3/buvid4 from Bilibili anonymous SPI endpoint so search avoids HTTP 412.
     Returns (session, cookie_header_str, netscape_cookiefile_or_empty).
     """
     import requests
 
     s = requests.Session()
+    s.trust_env = False
     s.headers.update(
         {
             "User-Agent": (
@@ -248,84 +251,216 @@ def search_bilibili_song(query: str, session) -> tuple[str, str, str]:
     return bvid, title, url
 
 
-def resolve_and_download_source(
-    query: str, cache_dir: Path, ffmpeg_dir: str, cookies_file: str = ""
-) -> tuple[str, str, Path]:
-    """Return (source_id, title, raw_wav_path)."""
-    ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe") if os.name == "nt" else os.path.join(ffmpeg_dir, "ffmpeg")
-    local_path, local_title = find_local_library_song(query, cache_dir)
-    if local_path is not None:
-        h = hashlib.sha1(f"local:{local_path.name}:{local_path.stat().st_size}".encode("utf-8")).hexdigest()[:12]
-        src_id = f"local_{h}"
-        src_dir = cache_dir / "sources" / src_id
-        src_dir.mkdir(parents=True, exist_ok=True)
-        raw_wav = src_dir / "raw.wav"
-        if not raw_wav.exists():
-            run_ffmpeg(ffmpeg_exe, ["-i", str(local_path), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
-        return src_id, local_title, raw_wav
-
+def search_youtube_song(query: str) -> tuple[str, str, str]:
+    """
+    Search YouTube for official studio audio via yt-dlp flat search (fast, no cookies needed).
+    Prefers '- Topic' / Official Audio / Official MV and filters out 1h loops, nightcore, karaoke, and parodies.
+    """
     import yt_dlp
 
-    q = query.strip()
-    session, bili_cookie_header, netscape_cookiefile = fetch_bilibili_session(cookies_file)
-    http_headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Referer": "https://www.bilibili.com/",
+    clean_q = re.sub(r"[《》「」『』【】\"']", " ", query).strip()
+    q_low = clean_q.lower()
+    wants_live = any(k in q_low for k in ("live", "现场", "演唱会", "concert"))
+    wants_cover = any(k in q_low for k in ("翻唱", "cover", "女版", "男版", "ai"))
+    wants_dj = any(k in q_low for k in ("dj", "remix", "sped up", "1.15x", "1.2x", "nightcore"))
+
+    search_queries = [f"ytsearch8:{clean_q} official audio", f"ytsearch8:{clean_q}"]
+    entries = []
+    last_err = ""
+
+    flat_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": "in_playlist",
+        "noplaylist": True,
+        "socket_timeout": 12,
     }
-    if bili_cookie_header:
-        http_headers["Cookie"] = bili_cookie_header
+    for sq in search_queries:
+        try:
+            with yt_dlp.YoutubeDL(flat_opts) as ydl:
+                info = ydl.extract_info(sq, download=False)
+            cand = [e for e in ((info or {}).get("entries") or []) if isinstance(e, dict) and e.get("id")]
+            if cand:
+                entries = cand
+                break
+        except Exception as exc:
+            last_err = str(exc)
 
-    bv_m = BV_RE.search(q)
-    url_m = URL_RE.search(q)
-    chosen_url = ""
-    chosen_id = ""
-    chosen_title = q
+    if not entries:
+        raise RuntimeError(f"未在 YouTube 搜到歌曲「{query}」({last_err or '无结果'})")
 
-    if bv_m:
-        chosen_id = bv_m.group(1)
-        chosen_url = f"https://www.bilibili.com/video/{chosen_id}"
-    elif url_m:
-        raw_url = url_m.group(0).rstrip(".,!?;:）)】》'\"")
-        # Resolve b23.tv short URLs automatically
-        if "b23.tv" in raw_url.lower():
+    q_tokens = [t.lower() for t in re.split(r"\s+", clean_q) if len(t) >= 1]
+
+    def score_yt(it: dict) -> float:
+        dur = float(it.get("duration") or 0)
+        title = str(it.get("title") or "").strip()
+        channel = str(it.get("channel") or it.get("uploader") or "").strip()
+        t_low = title.lower()
+        c_low = channel.lower()
+        sc = 0.0
+
+        if 90 <= dur <= 420:
+            sc += 55.0
+        elif 50 <= dur <= 600:
+            sc += 25.0
+        elif dur > 0:
+            sc -= 50.0
+
+        for tok in q_tokens:
+            if tok in t_low or tok in c_low:
+                sc += 18.0
+
+        if channel.endswith("- Topic") or " - topic" in c_low:
+            sc += 34.0
+        if any(k in t_low for k in ("official audio", "official music video", "official mv", "official video", "原唱", "完整版", "主题曲", "纯享", "高音质", "hi-res", "无损")):
+            sc += 20.0
+        if any(k in c_low for k in ("vevo", "official", "records", "music", "entertainment")):
+            sc += 10.0
+
+        bad_always = (
+            "1 hour", "10 hour", "1小时", "循环", "合集", "串烧", "medley",
+            "karaoke", "卡拉ok", "instrumental", "伴奏", "纯音乐", "off vocal",
+            "piano", "钢琴", "guitar", "吉他", "tutorial", "教学", "reaction",
+            "8d audio", "slowed", "reverb", "bass boosted", "鬼畜", "恶搞", "整活",
+        )
+        if any(k in t_low for k in bad_always):
+            sc -= 65.0
+        if not wants_dj and any(k in t_low for k in ("dj", "remix", "sped up", "nightcore", "mashup")):
+            sc -= 55.0
+        if not wants_live and any(k in t_low for k in ("live", "concert", "现场", "演唱会", "fancam")):
+            sc -= 24.0
+        if not wants_cover and any(k in t_low for k in ("cover", "翻唱", "ai cover", "ai翻唱")):
+            sc -= 30.0
+
+        views = float(it.get("view_count") or 0)
+        if views > 0:
+            sc += min(20.0, float(np.log10(views + 1.0)) * 2.8)
+        return sc
+
+    entries.sort(key=score_yt, reverse=True)
+    pick = entries[0]
+    vid = str(pick.get("id") or "").strip()
+    title = str(pick.get("title") or query).strip()
+    url = f"https://www.youtube.com/watch?v={vid}"
+    log(
+        f"YouTube search matched: {vid} (dur={pick.get('duration')}s, ch={pick.get('channel') or pick.get('uploader')}) -> {title}"
+    )
+    return f"yt_{vid}", title, url
+
+
+def _score_bili_cdn_url(u: str) -> tuple[int, str]:
+    """Rank Bilibili CDN URLs so official UPOS mirrors always win over flaky PCDN (mcdn/szbdyd)."""
+    low = str(u or "").lower()
+    if any(bad in low for bad in ("mcdn.bilivideo", "szbdyd.com", "pcdn")):
+        return (3, low)
+    if "upos-sz-mirror" in low or "upos-hz-mirror" in low:
+        return (0, low)
+    if "upos-" in low or "bilivideo.com" in low or "bilivideo.cn" in low:
+        return (1, low)
+    return (2, low)
+
+
+def download_bilibili_audio_direct(bvid: str, session, dst_path: Path) -> tuple[str, Path]:
+    """
+    Download Bilibili DASH audio directly via Bilibili playurl API,
+    strictly preferring official UPOS CDN mirrors over flaky mcdn/PCDN nodes (and bypassing foreign proxy).
+    Returns (title, downloaded_audio_path).
+    """
+    vr = session.get(
+        "https://api.bilibili.com/x/web-interface/view",
+        params={"bvid": bvid},
+        timeout=10,
+    )
+    vr.raise_for_status()
+    vj = vr.json()
+    if vj.get("code") != 0:
+        raise RuntimeError(f"Bilibili view API error: {vj.get('code')} {vj.get('message')}")
+    vdata = vj.get("data") or {}
+    cid = vdata.get("cid")
+    title = str(vdata.get("title") or bvid).strip()
+    if not cid:
+        raise RuntimeError(f"Bilibili view API missing cid for {bvid}")
+
+    pr = session.get(
+        "https://api.bilibili.com/x/player/playurl",
+        params={"bvid": bvid, "cid": cid, "fnval": 16, "qn": 80, "fourk": 1},
+        timeout=10,
+    )
+    pr.raise_for_status()
+    pj = pr.json()
+    if pj.get("code") != 0:
+        raise RuntimeError(f"Bilibili playurl API error: {pj.get('code')} {pj.get('message')}")
+    dash = ((pj.get("data") or {}).get("dash") or {})
+    audio_tracks = [a for a in (dash.get("audio") or []) if isinstance(a, dict)]
+    if not audio_tracks:
+        raise RuntimeError(f"Bilibili playurl returned no DASH audio tracks for {bvid}")
+
+    # Sort audio tracks by highest bandwidth/quality first (e.g. 30280 > 30232 > 30216)
+    audio_tracks.sort(key=lambda a: (int(a.get("bandwidth") or 0), int(a.get("id") or 0)), reverse=True)
+
+    cand_urls = []
+    seen = set()
+    for tr in audio_tracks:
+        urls = []
+        for k in ("baseUrl", "base_url"):
+            if tr.get(k):
+                urls.append(str(tr[k]))
+        for k in ("backupUrl", "backup_url"):
+            bu = tr.get(k)
+            if isinstance(bu, list):
+                urls.extend(str(x) for x in bu if x)
+        for u in urls:
+            if u and u not in seen:
+                seen.add(u)
+                cand_urls.append(u)
+
+    cand_urls.sort(key=_score_bili_cdn_url)
+    if not cand_urls:
+        raise RuntimeError(f"No downloadable Bilibili audio URLs for {bvid}")
+
+    last_err = ""
+    for idx, u in enumerate(cand_urls[:8]):
+        host = re.sub(r"^https?://([^/]+).*$", r"\1", u)
+        tier = _score_bili_cdn_url(u)[0]
+        try:
+            log(f"Bilibili direct CDN attempt #{idx + 1} (tier={tier}, host={host}) ...")
+            with session.get(u, stream=True, timeout=(8, 15)) as resp:
+                if resp.status_code not in (200, 206):
+                    last_err = f"HTTP {resp.status_code} ({host})"
+                    continue
+                total = 0
+                with open(dst_path, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=131072):
+                        if chunk:
+                            f.write(chunk)
+                            total += len(chunk)
+                if total > 10000:
+                    log(f"Bilibili direct download OK: {total / 1024:.1f} KiB via {host}")
+                    return title, dst_path
+                last_err = f"file too small ({total}B) from {host}"
+        except Exception as exc:
+            last_err = f"{host}: {exc}"
             try:
-                rr = session.get(raw_url, allow_redirects=True, timeout=10)
-                if rr.url:
-                    raw_url = rr.url
-            except Exception as exc:
-                log(f"b23.tv redirect resolve warning: {exc}")
-        chosen_url = raw_url
-        bv_u = BV_RE.search(chosen_url)
-        if bv_u:
-            chosen_id = bv_u.group(1)
-            chosen_url = f"https://www.bilibili.com/video/{chosen_id}"
-    else:
-        chosen_id, chosen_title, chosen_url = search_bilibili_song(q, session)
-
-    if chosen_id and BV_RE.match(chosen_id):
-        src_id = chosen_id
-    else:
-        src_id = "url_" + hashlib.sha1(chosen_url.encode("utf-8")).hexdigest()[:12]
-
-    src_dir = cache_dir / "sources" / src_id
-    raw_wav = src_dir / "raw.wav"
-    meta_path = src_dir / "source_meta.json"
-
-    if raw_wav.exists() and raw_wav.stat().st_size > 10000:
-        if meta_path.exists():
-            try:
-                m = json.loads(meta_path.read_text(encoding="utf-8"))
-                chosen_title = m.get("title") or chosen_title
+                dst_path.unlink(missing_ok=True)
             except Exception:
                 pass
-        log(f"Reusing cached source {src_id}: {chosen_title}")
-        return src_id, chosen_title, raw_wav
 
-    src_dir.mkdir(parents=True, exist_ok=True)
-    # Download raw audio directly and convert once via our ffmpeg (faster & avoids yt-dlp postprocessor issues)
+    raise RuntimeError(f"Bilibili direct UPOS download failed ({last_err})")
+
+
+def _download_with_ytdlp(
+    url: str,
+    src_dir: Path,
+    ffmpeg_exe: str,
+    raw_wav: Path,
+    *,
+    http_headers: dict | None = None,
+    netscape_cookiefile: str = "",
+    bypass_proxy: bool = False,
+) -> str:
+    """Download pure bestaudio stream via yt-dlp and decode to 44.1kHz stereo WAV."""
+    import yt_dlp
+
     tmp_tpl = str(src_dir / "dl.%(ext)s")
     dl_opts = {
         "quiet": True,
@@ -333,43 +468,119 @@ def resolve_and_download_source(
         "noplaylist": True,
         "format": "bestaudio[ext=m4a]/bestaudio/best",
         "outtmpl": tmp_tpl,
-        "socket_timeout": 25,
-        "retries": 3,
-        "fragment_retries": 3,
-        "http_headers": http_headers,
+        "socket_timeout": 20,
+        "retries": 2,
+        "fragment_retries": 2,
     }
+    if http_headers:
+        dl_opts["http_headers"] = http_headers
     if netscape_cookiefile:
         dl_opts["cookiefile"] = netscape_cookiefile
-    try:
-        log(f"Downloading {src_id} ({chosen_title}) ...")
-        with yt_dlp.YoutubeDL(dl_opts) as ydl:
-            info = ydl.extract_info(chosen_url, download=True)
-            if isinstance(info, dict) and info.get("title"):
-                chosen_title = str(info["title"]).strip() or chosen_title
+    if bypass_proxy:
+        dl_opts["proxy"] = ""
 
-        dl_files = [
-            f
-            for f in sorted(src_dir.glob("dl.*"), key=lambda p: p.stat().st_mtime, reverse=True)
-            if f.is_file() and f.stat().st_size > 1000 and not f.name.endswith(".part")
-        ]
-        if not dl_files:
-            raise RuntimeError(f"yt-dlp 下载完成但未生成有效音频文件: {chosen_url}")
+    fetched_title = ""
+    with yt_dlp.YoutubeDL(dl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        if isinstance(info, dict) and info.get("title"):
+            fetched_title = str(info["title"]).strip()
 
-        dl_audio = dl_files[0]
-        run_ffmpeg(ffmpeg_exe, ["-i", str(dl_audio), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
-        for f in src_dir.glob("dl.*"):
+    dl_files = [
+        f
+        for f in sorted(src_dir.glob("dl.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if f.is_file() and f.stat().st_size > 1000 and not f.name.endswith(".part")
+    ]
+    if not dl_files:
+        raise RuntimeError(f"yt-dlp 下载完成但未生成有效音频文件: {url}")
+
+    run_ffmpeg(ffmpeg_exe, ["-i", str(dl_files[0]), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
+    for f in src_dir.glob("dl.*"):
+        try:
+            f.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return fetched_title
+
+
+def _finalize_cached_source(src_id: str, title: str, url: str, cache_dir: Path) -> tuple[Path, Path, bool, str]:
+    src_dir = cache_dir / "sources" / src_id
+    raw_wav = src_dir / "raw.wav"
+    meta_path = src_dir / "source_meta.json"
+    if raw_wav.exists() and raw_wav.stat().st_size > 10000:
+        if meta_path.exists():
             try:
-                f.unlink(missing_ok=True)
+                m = json.loads(meta_path.read_text(encoding="utf-8"))
+                title = m.get("title") or title
             except Exception:
                 pass
+        log(f"Reusing cached source {src_id}: {title}")
+        return src_dir, raw_wav, True, title
+    src_dir.mkdir(parents=True, exist_ok=True)
+    return src_dir, raw_wav, False, title
+
+
+def _resolve_local_source(query: str, cache_dir: Path, ffmpeg_exe: str) -> tuple[str, str, Path] | None:
+    q_clean = re.sub(r"^local\s*[:：]\s*", "", query.strip(), flags=re.I)
+    local_path, local_title = find_local_library_song(q_clean, cache_dir)
+    if local_path is None:
+        return None
+    h = hashlib.sha1(f"local:{local_path.name}:{local_path.stat().st_size}".encode("utf-8")).hexdigest()[:12]
+    src_id = f"local_{h}"
+    src_dir = cache_dir / "sources" / src_id
+    src_dir.mkdir(parents=True, exist_ok=True)
+    raw_wav = src_dir / "raw.wav"
+    if not raw_wav.exists():
+        run_ffmpeg(ffmpeg_exe, ["-i", str(local_path), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
+    log(f"Local library matched: {local_path.name}")
+    return src_id, local_title, raw_wav
+
+
+def _download_bilibili_source(
+    bvid: str, chosen_title: str, chosen_url: str, cache_dir: Path, ffmpeg_exe: str, session, bili_cookie_header: str, netscape_cookiefile: str
+) -> tuple[str, str, Path]:
+    src_id = bvid
+    src_dir, raw_wav, hit, title = _finalize_cached_source(src_id, chosen_title, chosen_url, cache_dir)
+    if hit:
+        return src_id, title, raw_wav
+
+    meta_path = src_dir / "source_meta.json"
+    dl_m4s = src_dir / "dl.m4s"
+    try:
+        try:
+            direct_title, audio_file = download_bilibili_audio_direct(bvid, session, dl_m4s)
+            if direct_title:
+                title = direct_title
+            run_ffmpeg(ffmpeg_exe, ["-i", str(audio_file), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(raw_wav)])
+            dl_m4s.unlink(missing_ok=True)
+        except Exception as direct_err:
+            log(f"Bilibili UPOS direct fallback to yt-dlp (no-proxy): {direct_err}")
+            http_headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Referer": "https://www.bilibili.com/",
+            }
+            if bili_cookie_header:
+                http_headers["Cookie"] = bili_cookie_header
+            yt_title = _download_with_ytdlp(
+                chosen_url,
+                src_dir,
+                ffmpeg_exe,
+                raw_wav,
+                http_headers=http_headers,
+                netscape_cookiefile=netscape_cookiefile,
+                bypass_proxy=True,
+            )
+            if yt_title:
+                title = yt_title
 
         meta_path.write_text(
-            json.dumps({"source_id": src_id, "title": chosen_title, "url": chosen_url}, ensure_ascii=False, indent=2),
+            json.dumps({"source_id": src_id, "title": title, "url": chosen_url, "provider": "bilibili"}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        return src_id, chosen_title, raw_wav
+        return src_id, title, raw_wav
     except Exception:
-        # Clean up incomplete files so broken partial downloads never poison the cache
         for f in src_dir.glob("dl.*"):
             try:
                 f.unlink(missing_ok=True)
@@ -381,6 +592,138 @@ def resolve_and_download_source(
             except Exception:
                 pass
         raise
+
+
+def _download_youtube_source(src_id: str, chosen_title: str, chosen_url: str, cache_dir: Path, ffmpeg_exe: str) -> tuple[str, str, Path]:
+    src_dir, raw_wav, hit, title = _finalize_cached_source(src_id, chosen_title, chosen_url, cache_dir)
+    if hit:
+        return src_id, title, raw_wav
+
+    meta_path = src_dir / "source_meta.json"
+    try:
+        log(f"Downloading YouTube pure audio {src_id} ({title}) ...")
+        yt_title = _download_with_ytdlp(chosen_url, src_dir, ffmpeg_exe, raw_wav, bypass_proxy=False)
+        if yt_title:
+            title = yt_title
+        meta_path.write_text(
+            json.dumps({"source_id": src_id, "title": title, "url": chosen_url, "provider": "youtube"}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return src_id, title, raw_wav
+    except Exception:
+        for f in src_dir.glob("dl.*"):
+            try:
+                f.unlink(missing_ok=True)
+            except Exception:
+                pass
+        if not raw_wav.exists():
+            try:
+                src_dir.rmdir()
+            except Exception:
+                pass
+        raise
+
+
+def resolve_and_download_source(
+    query: str,
+    cache_dir: Path,
+    ffmpeg_dir: str,
+    cookies_file: str = "",
+    source_priority: str = "youtube_first",
+) -> tuple[str, str, Path]:
+    """
+    Resolve & download song audio to 44.1kHz stereo WAV.
+    - Explicit file path / `local:...` -> local library immediately
+    - Explicit YouTube URL -> YouTube pure audio (bestaudio)
+    - Explicit Bilibili BV / URL / b23.tv -> Bilibili official UPOS direct CDN (anti-PCDN, no-proxy)
+    - Explicit other URL -> yt-dlp pure audio
+    - Plain song title -> follows source_priority:
+        * youtube_first (default): YouTube -> Bilibili (UPOS) -> Local library
+        * bilibili_first: Bilibili (UPOS) -> YouTube -> Local library
+        * local_first: Local library -> YouTube -> Bilibili (UPOS)
+    """
+    ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe") if os.name == "nt" else os.path.join(ffmpeg_dir, "ffmpeg")
+    q = query.strip()
+
+    # 0. Explicit local file path or `local:` prefix always resolves directly
+    if os.path.isfile(q) or re.match(r"^local\s*[:：]", q, re.I):
+        loc = _resolve_local_source(q, cache_dir, ffmpeg_exe)
+        if loc is not None:
+            return loc
+
+    # 1. Explicit YouTube URL
+    yt_m = YT_URL_RE.search(q)
+    if yt_m:
+        vid = yt_m.group(1)
+        return _download_youtube_source(f"yt_{vid}", q, f"https://www.youtube.com/watch?v={vid}", cache_dir, ffmpeg_exe)
+
+    # 2. Explicit Bilibili BV or URL (including b23.tv short links)
+    bv_m = BV_RE.search(q)
+    url_m = URL_RE.search(q)
+    if bv_m or (url_m and any(d in url_m.group(0).lower() for d in ("bilibili.com", "b23.tv"))):
+        session, bili_cookie_header, netscape_cookiefile = fetch_bilibili_session(cookies_file)
+        if bv_m:
+            bvid = bv_m.group(1)
+            chosen_url = f"https://www.bilibili.com/video/{bvid}"
+        else:
+            raw_url = url_m.group(0).rstrip(".,!?;:）)】》'\"")
+            if "b23.tv" in raw_url.lower():
+                try:
+                    rr = session.get(raw_url, allow_redirects=True, timeout=10)
+                    if rr.url:
+                        raw_url = rr.url
+                except Exception as exc:
+                    log(f"b23.tv redirect resolve warning: {exc}")
+            bv_u = BV_RE.search(raw_url)
+            if not bv_u:
+                raise RuntimeError(f"无法从 B 站链接提取 BV 号: {raw_url}")
+            bvid = bv_u.group(1)
+            chosen_url = f"https://www.bilibili.com/video/{bvid}"
+        return _download_bilibili_source(
+            bvid, q, chosen_url, cache_dir, ffmpeg_exe, session, bili_cookie_header, netscape_cookiefile
+        )
+
+    # 3. Other direct URL (e.g., SoundCloud)
+    if url_m:
+        raw_url = url_m.group(0).rstrip(".,!?;:）)】》'\"")
+        src_id = "url_" + hashlib.sha1(raw_url.encode("utf-8")).hexdigest()[:12]
+        return _download_youtube_source(src_id, q, raw_url, cache_dir, ffmpeg_exe)
+
+    # 4. Plain song query: route according to source_priority
+    prio = str(source_priority or "youtube_first").strip().lower()
+    if prio == "bilibili_first":
+        order = ("bilibili", "youtube", "local")
+    elif prio == "local_first":
+        order = ("local", "youtube", "bilibili")
+    else:
+        order = ("youtube", "bilibili", "local")
+
+    errors = []
+    for provider in order:
+        if provider == "local":
+            loc = _resolve_local_source(q, cache_dir, ffmpeg_exe)
+            if loc is not None:
+                return loc
+            errors.append("local: 未匹配到本地曲库")
+        elif provider == "youtube":
+            try:
+                yt_id, yt_title, yt_url = search_youtube_song(q)
+                return _download_youtube_source(yt_id, yt_title, yt_url, cache_dir, ffmpeg_exe)
+            except Exception as exc:
+                log(f"YouTube provider failed for '{q}', trying next source: {exc}")
+                errors.append(f"youtube: {exc}")
+        elif provider == "bilibili":
+            try:
+                session, bili_cookie_header, netscape_cookiefile = fetch_bilibili_session(cookies_file)
+                bvid, b_title, b_url = search_bilibili_song(q, session)
+                return _download_bilibili_source(
+                    bvid, b_title, b_url, cache_dir, ffmpeg_exe, session, bili_cookie_header, netscape_cookiefile
+                )
+            except Exception as exc:
+                log(f"Bilibili provider failed for '{q}', trying next source: {exc}")
+                errors.append(f"bilibili: {exc}")
+
+    raise RuntimeError(f"所有音乐源均未能获取歌曲「{q}」: " + " | ".join(errors))
 
 
 def find_auto_chorus_start(raw_wav: Path, target_dur: float) -> tuple[float, float]:
@@ -754,6 +1097,12 @@ def main():
     parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
     parser.add_argument("--uvr-dir", default="")
     parser.add_argument("--cookies-file", default="", help="Optional Netscape cookies.txt or raw Cookie line")
+    parser.add_argument(
+        "--source-priority",
+        default="youtube_first",
+        choices=["youtube_first", "bilibili_first", "local_first"],
+        help="Search source fallback order for plain song queries",
+    )
     args = parser.parse_args()
 
     t0 = time.time()
@@ -776,7 +1125,9 @@ def main():
     target_dur = max(15.0, min(55.0, float(args.dur)))
 
     # 1. Resolve & download/locate source audio
-    src_id, title, raw_wav = resolve_and_download_source(args.query, cache_dir, ffmpeg_dir, args.cookies_file)
+    src_id, title, raw_wav = resolve_and_download_source(
+        args.query, cache_dir, ffmpeg_dir, args.cookies_file, args.source_priority
+    )
 
     # 2. Check segment stem cache
     start_key = "auto" if args.start < 0 else f"s{int(round(args.start))}"

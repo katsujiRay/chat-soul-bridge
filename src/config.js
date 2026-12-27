@@ -355,6 +355,7 @@ export const DEFAULT_CONFIG = {
     pthPath: '',
     indexPath: '',
     cacheDir: '',
+    sourcePriority: 'youtube_first',
     cookiesFile: '',
     uvrModel: 'UVR-MDX-NET-Voc_FT.onnx',
     defaultDurationSec: 35,

@@ -40,6 +40,7 @@ const SELECT_OPTIONS = {
   'llm.thinkingLevel': ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
   'autoRecall.mode': ['http_only', 'always', 'persistent_only', 'off'],
   'autoMemory.mode': ['http_only', 'always', 'persistent_only', 'off'],
+  'sing.sourcePriority': ['youtube_first', 'bilibili_first', 'local_first'],
   'timeline.bridgeMode': ['http_only', 'always', 'persistent_only', 'off'],
   'tts.format': ['mp3', 'wav'],
 };

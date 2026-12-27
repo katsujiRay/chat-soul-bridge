@@ -19,7 +19,7 @@ import { CODE_ROOT, getBotRuntime } from './runtime.js';
 
 const SING_DIRECTIVE_RE = /\[sing\s*[:：=]\s*([^\]]+?)\]/gi;
 const SING_INTENT_RE =
-  /(?:唱一首|唱首歌|唱段|唱一段|给我唱|来一首|来首歌|点歌|翻唱|唱这个|唱这首|唱歌给我|听你唱|唱一下|开嗓|再来一首|换一首|重唱|开唱|唱吧|接着唱|继续唱|BV[0-9A-Za-z]{10}|bilibili\.com\/video|b23\.tv\/)/i;
+  /(?:唱一首|唱首歌|唱段|唱一段|给我唱|来一首|来首歌|点歌|翻唱|唱这个|唱这首|唱歌给我|听你唱|唱一下|开嗓|再来一首|换一首|重唱|开唱|唱吧|接着唱|继续唱|BV[0-9A-Za-z]{10}|bilibili\.com\/video|b23\.tv\/|youtube\.com\/watch|youtu\.be\/|music\.youtube\.com\/)/i;
 
 const SING_GPU_STALE_LOCK_MS = 300000; // 5 分钟死锁自动自愈
 const OWNER_SING_WINDOW_MS = 300000; // 主人在群里点歌后 5 分钟内授权同群多只 Bot 接力开唱
@@ -239,8 +239,8 @@ export function decideSingHint({
   const defaultDur = Math.max(15, Math.min(55, Number(singConfig?.defaultDurationSec ?? 35)));
   return (
     `【唱歌能力可用】你真的能用自己的声线翻唱带伴奏的高潮片段（约${defaultDur}秒，支持中/日/英等外语歌）！` +
-    `如果愿意唱，先用自然口语回一句（比如“稍等半分钟我开个嗓~”），并在回复末尾加上 [sing:歌名或B站链接]` +
-    `（如对方指定了起点或升降调，可写成 [sing:歌名或BV号|start=0:42|pitch=+12]；默认自动找副歌与判调）。` +
+    `如果愿意唱，先用自然口语回一句（比如“稍等半分钟我开个嗓~”），并在回复末尾加上 [sing:歌名或YouTube/B站链接]` +
+    `（如对方指定了起点或升降调，可写成 [sing:歌名或链接|start=0:42|pitch=+12]；默认自动找副歌与判调）。` +
     `系统会立刻先发你的文字，后台约半分钟唱完自动发出语音条；切勿只用纯文字假装唱歌或瞎写歌词凑数。`
   );
 }
@@ -381,6 +381,9 @@ export async function runSingCover({
   const volumeEnvelope = Number.isFinite(Number(singConfig.volumeEnvelope)) ? Number(singConfig.volumeEnvelope) : 0.25;
   const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.42;
   const uvrModel = String(singConfig.uvrModel || 'UVR-MDX-NET-Voc_FT.onnx').trim();
+  const sourcePriority = ['youtube_first', 'bilibili_first', 'local_first'].includes(String(singConfig.sourcePriority || '').trim())
+    ? String(singConfig.sourcePriority).trim()
+    : 'youtube_first';
   const timeoutMs = Math.max(30000, Number(singConfig.timeoutMs ?? 240000));
 
   const lock = await acquireSingGpuLock({ sharedRoot, waitTimeoutMs: Math.min(timeoutMs, 120000) });
@@ -406,6 +409,7 @@ export async function runSingCover({
       '--volume-envelope', String(volumeEnvelope),
       '--protect', String(protect),
       '--uvr-model', uvrModel,
+      '--source-priority', sourcePriority,
       ...(cookiesFile ? ['--cookies-file', cookiesFile] : []),
     ];
 
