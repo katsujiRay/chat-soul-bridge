@@ -13,6 +13,7 @@ Pipeline:
 """
 import argparse
 import hashlib
+import http.cookiejar
 import json
 import os
 import re
@@ -97,8 +98,13 @@ def parse_bili_duration(raw) -> float:
         return 0.0
 
 
-def fetch_bilibili_session():
-    """Create a requests.Session with fresh anonymous buvid3/buvid4 cookies from Bilibili SPI (avoids HTTP 412)."""
+def fetch_bilibili_session(cookies_file: str = ""):
+    """
+    Create a requests.Session for Bilibili:
+      1. If cookies_file exists (Netscape cookies.txt or raw Cookie header line), load it first.
+      2. Always top up missing buvid3/buvid4 from Bilibili anonymous SPI endpoint so search avoids HTTP 412.
+    Returns (session, cookie_header_str, netscape_cookiefile_or_empty).
+    """
     import requests
 
     s = requests.Session()
@@ -113,21 +119,56 @@ def fetch_bilibili_session():
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         }
     )
-    buvid3 = ""
-    buvid4 = ""
-    try:
-        r0 = s.get("https://api.bilibili.com/x/frontend/finger/spi", timeout=10)
-        if r0.status_code == 200:
-            data = r0.json().get("data") or {}
-            buvid3 = str(data.get("b_3") or "")
-            buvid4 = str(data.get("b_4") or "")
-            if buvid3:
-                s.cookies.set("buvid3", buvid3, domain=".bilibili.com")
-            if buvid4:
-                s.cookies.set("buvid4", buvid4, domain=".bilibili.com")
-    except Exception as exc:
-        log(f"Bilibili SPI cookie fetch warning: {exc}")
-    return s, buvid3, buvid4
+
+    netscape_path = ""
+    raw_cookie_pairs = {}
+    cf = Path(cookies_file).expanduser() if cookies_file else None
+    if cf and cf.is_file() and cf.stat().st_size > 10:
+        try:
+            jar = http.cookiejar.MozillaCookieJar(str(cf))
+            jar.load(ignore_discard=True, ignore_expires=True)
+            for c in jar:
+                s.cookies.set(c.name, c.value, domain=c.domain or ".bilibili.com", path=c.path or "/")
+                raw_cookie_pairs[c.name] = c.value
+            if raw_cookie_pairs:
+                netscape_path = str(cf)
+                log(f"Loaded Bilibili Netscape cookies file ({len(raw_cookie_pairs)} keys)")
+        except Exception:
+            # Fallback: allow a plain single-line `SESSDATA=...; buvid3=...` header file
+            try:
+                txt = cf.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+                txt = re.sub(r"^cookie\s*:\s*", "", txt, flags=re.I)
+                for part in txt.split(";"):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        k, v = k.strip(), v.strip()
+                        if k and v:
+                            s.cookies.set(k, v, domain=".bilibili.com")
+                            raw_cookie_pairs[k] = v
+                if raw_cookie_pairs:
+                    log(f"Loaded Bilibili raw Cookie header file ({len(raw_cookie_pairs)} keys)")
+            except Exception as exc:
+                log(f"Bilibili cookies file parse warning (falling back to anonymous SPI): {exc}")
+
+    # Top up buvid3/buvid4 via anonymous SPI if not already provided
+    if "buvid3" not in raw_cookie_pairs:
+        try:
+            r0 = s.get("https://api.bilibili.com/x/frontend/finger/spi", timeout=10)
+            if r0.status_code == 200:
+                data = r0.json().get("data") or {}
+                b3 = str(data.get("b_3") or "")
+                b4 = str(data.get("b_4") or "")
+                if b3:
+                    s.cookies.set("buvid3", b3, domain=".bilibili.com")
+                    raw_cookie_pairs["buvid3"] = b3
+                if b4 and "buvid4" not in raw_cookie_pairs:
+                    s.cookies.set("buvid4", b4, domain=".bilibili.com")
+                    raw_cookie_pairs["buvid4"] = b4
+        except Exception as exc:
+            log(f"Bilibili SPI cookie fetch warning: {exc}")
+
+    cookie_header = "; ".join(f"{k}={v}" for k, v in raw_cookie_pairs.items())
+    return s, cookie_header, netscape_path
 
 
 def search_bilibili_song(query: str, session) -> tuple[str, str, str]:
@@ -198,7 +239,9 @@ def search_bilibili_song(query: str, session) -> tuple[str, str, str]:
     return bvid, title, url
 
 
-def resolve_and_download_source(query: str, cache_dir: Path, ffmpeg_dir: str) -> tuple[str, str, Path]:
+def resolve_and_download_source(
+    query: str, cache_dir: Path, ffmpeg_dir: str, cookies_file: str = ""
+) -> tuple[str, str, Path]:
     """Return (source_id, title, raw_wav_path)."""
     ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe") if os.name == "nt" else os.path.join(ffmpeg_dir, "ffmpeg")
     local_path, local_title = find_local_library_song(query, cache_dir)
@@ -215,8 +258,7 @@ def resolve_and_download_source(query: str, cache_dir: Path, ffmpeg_dir: str) ->
     import yt_dlp
 
     q = query.strip()
-    session, buvid3, buvid4 = fetch_bilibili_session()
-    bili_cookie_header = "; ".join([p for p in (f"buvid3={buvid3}" if buvid3 else "", f"buvid4={buvid4}" if buvid4 else "") if p])
+    session, bili_cookie_header, netscape_cookiefile = fetch_bilibili_session(cookies_file)
     http_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -287,6 +329,8 @@ def resolve_and_download_source(query: str, cache_dir: Path, ffmpeg_dir: str) ->
         "fragment_retries": 3,
         "http_headers": http_headers,
     }
+    if netscape_cookiefile:
+        dl_opts["cookiefile"] = netscape_cookiefile
     try:
         log(f"Downloading {src_id} ({chosen_title}) ...")
         with yt_dlp.YoutubeDL(dl_opts) as ydl:
@@ -698,6 +742,7 @@ def main():
     parser.add_argument("--protect", type=float, default=0.35)
     parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
     parser.add_argument("--uvr-dir", default="")
+    parser.add_argument("--cookies-file", default="", help="Optional Netscape cookies.txt or raw Cookie line")
     args = parser.parse_args()
 
     t0 = time.time()
@@ -720,7 +765,7 @@ def main():
     target_dur = max(15.0, min(55.0, float(args.dur)))
 
     # 1. Resolve & download/locate source audio
-    src_id, title, raw_wav = resolve_and_download_source(args.query, cache_dir, ffmpeg_dir)
+    src_id, title, raw_wav = resolve_and_download_source(args.query, cache_dir, ffmpeg_dir, args.cookies_file)
 
     # 2. Check segment stem cache
     start_key = "auto" if args.start < 0 else f"s{int(round(args.start))}"

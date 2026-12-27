@@ -372,6 +372,9 @@ export async function runSingCover({
 
   const sharedDir = getSharedSingStateDir(sharedRoot);
   const cacheDir = String(singConfig.cacheDir || '').trim() || path.join(sharedDir, 'songs');
+  const configuredCookies = String(singConfig.cookiesFile || '').trim();
+  const defaultCookies = path.join(sharedDir, 'bilibili_cookies.txt');
+  const cookiesFile = configuredCookies || (fs.existsSync(defaultCookies) ? defaultCookies : '');
   const effDur = Math.max(15, Math.min(55, Number(durationSec || singConfig.defaultDurationSec || 35)));
   const indexRate = Number.isFinite(Number(singConfig.indexRate)) ? Number(singConfig.indexRate) : 0.72;
   const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.35;
@@ -400,6 +403,7 @@ export async function runSingCover({
       '--index-rate', String(indexRate),
       '--protect', String(protect),
       '--uvr-model', uvrModel,
+      ...(cookiesFile ? ['--cookies-file', cookiesFile] : []),
     ];
 
     const res = await new Promise((resolve) => {

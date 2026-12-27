@@ -355,6 +355,7 @@ export const DEFAULT_CONFIG = {
     pthPath: '',
     indexPath: '',
     cacheDir: '',
+    cookiesFile: '',
     uvrModel: 'UVR-MDX-NET-Voc_FT.onnx',
     defaultDurationSec: 35,
     indexRate: 0.72,

@@ -843,6 +843,7 @@ export const FIELD_DICT = {
   pthPath: { zh: 'RVC 音色权重路径 (.pth)', en: 'RVC Model Path (.pth)' },
   indexPath: { zh: 'RVC 特征索引路径 (.index)', en: 'RVC Index Path (.index)' },
   cacheDir: { zh: '共享曲库与伴奏缓存目录（留空自动）', en: 'Shared Song Cache Directory' },
+  cookiesFile: { zh: '可选 B 站 Cookie 文件路径（留空自动探测 state/bilibili_cookies.txt）', en: 'Optional Bilibili Cookies File' },
   uvrModel: { zh: 'UVR 人声分离模型文件名', en: 'UVR Vocal Separation Model' },
   defaultDurationSec: { zh: '默认翻唱高潮时长 (秒)', en: 'Default Cover Duration (sec)' },
   indexRate: { zh: 'RVC 音色索引权重 (0-1)', en: 'RVC Index Rate (0-1)' },
