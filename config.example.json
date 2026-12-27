@@ -382,9 +382,13 @@
   },
 
   "tools": {
-    "_comment": "【15. 联网检索工具开关】webSearch=内置免费网页搜索与正文抓取(推荐保持 true); googleSearch=Gemini 原生搜索工具(免费层级无配额，付费用户可改 true)",
+    "_comment": "【15. 工具与智能路由开关】webSearch=内置免费网页搜索与正文抓取(推荐保持 true); googleSearch=Gemini 原生搜索工具; smartRouter=复用免费小模型(helperLlm)按近期聊天记录判工具意图; dynamicFilter=按路由结果动态裁剪每轮暴露的工具数量(30+瘦身至8~13个，显著提升轻量模型调工具命中率); nudgeEnabled=按需注入1行顺手工具轻提示; routerTimeoutMs=小模型路由超时熔断毫秒数",
     "googleSearch": false,
-    "webSearch": true
+    "webSearch": true,
+    "smartRouter": true,
+    "dynamicFilter": true,
+    "nudgeEnabled": true,
+    "routerTimeoutMs": 2200
   },
 
   "imageGen": {

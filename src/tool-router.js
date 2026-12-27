@@ -1,0 +1,451 @@
+/**
+ * 智能工具路由与动态瘦身引擎（src/tool-router.js）
+ *
+ * 目标：解决轻量/对话向模型（如 deepseek-flash）面对 30+ 个工具 Schema 时产生
+ * 「工具注意力稀释 / 懒得挑工具 / 想不起来用互动工具」的问题。
+ *
+ * 三段式架构（与 autoRecall 并行执行，几乎零额外感知延迟）：
+ *   1. 硬事件与明确意图嗅探（0ms）：收图、网页链接、合并转发、明确画图/自拍/待办/日记/翻旧账/查资料关键词直接命中；
+ *   2. 免费小模型语义路由（复用 config.helperLlm，如智谱 glm-4-flash）：读最近 4~6 条聊天记录 + 当前消息，
+ *      捕捉隐晦语境意图，只输出 `NONE` 或 1~2 个工具桶代号（硬超时熔断 2.2s，超时静默降级不卡主模型）；
+ *   3. 冷却闸门 + 严肃场景静音 + 动态工具瘦身：
+ *      - 输出 `allowedToolNames`（核心常驻工具 + 本轮命中工具桶），把 30+ 工具精准压到 8~13 个；
+ *      - 输出最多 1 行精炼的 `【本轮顺手工具参考】` 轻提示，只提醒不强制，100% 保留角色自主权。
+ */
+
+export const CORE_ALWAYS_TOOLS = [
+  'web_search',
+  'chat_recall',
+  'chat_mood_adjust',
+  'chat_affection_adjust',
+  'memory_save',
+  'chat_todo',
+  'chat_impression_update',
+  'chat_slang_learn',
+];
+
+const URL_NON_MEDIA_RE = /https?:\/\/(?!(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com))\S+/i;
+const SERIOUS_RE = /(?:报错|崩溃|异常|stack\s*trace|生病|发烧|住院|难过|难受|焦虑|抑郁|分手|吵架|去世|求助|急事|帮帮我|救命.*bug|怎么修)/i;
+
+const EXPLICIT_PATTERNS = {
+  draw: /(?:画一张|画个|帮我画|给我画|生图|画幅|画只|画出来|画一幅|画成)/i,
+  self_img: /(?:长什么样|长啥样|看看你|发张自拍|自拍照|你什么样子|立绘|人设图|三视图|发张照片)/i,
+  recall: /(?:上次|之前|前几天|还记得|答应过|跟你说过|刚才群里|之前聊|翻翻记录|查查记录)/i,
+  todo: /(?:提醒我|记个待办|记一下待办|加个待办|晚点喊我|别忘了|待办清单|有什么待办|做完了.*待办)/i,
+  diary: /(?:写进日记|记进日记|记到日记|写篇日记|看看.*日记|翻.*日记|写了什么日记)/i,
+  search: /(?:天气|多少钱|股价|汇率|攻略|什么梗|啥梗|啥意思|什么意思|查一下|搜一下|帮我查|帮我搜|最新消息|新闻|谁演的|哪里买)/i,
+  forward: /(?:转发给|转给|打包转|去群里说|帮我带句话|打个小报告|合并转发)/i,
+  poke: /(?:戳一戳|戳我|戳一下|拍一拍)/i,
+  memory: /(?:记在小本本|记小本本|记住我|记住他|记住她|别忘.*偏好|忘了.*小本本|改一下印象)/i,
+};
+
+const TOOL_BUCKETS = {
+  search: {
+    desc: '需要联网查实时信息/攻略/百科/陌生网络热梗，或读取消息里的网页链接',
+    tools: ['web_search', 'web_fetch', 'chat_slang_learn'],
+    playful: false,
+    cooldownMs: 0,
+    nudge: ({ hasWebUrl }) =>
+      hasWebUrl
+        ? '对方发了网页链接，可先用 web_fetch 读正文再聊'
+        : '涉及不确定事实或新梗，可先用 web_search 查准（查懂新梗顺手 chat_slang_learn 记下）',
+  },
+  recall: {
+    desc: '对方提到过去聊过的事、熟人、旧图片、或需要翻查历史记录/今日群总结/人物印象',
+    tools: [
+      'chat_recall',
+      'chat_summary_read',
+      'get_recent_messages',
+      'chat_impression_read',
+      'chat_view_memory_image',
+      'memory_list',
+      'diary_read',
+    ],
+    playful: false,
+    cooldownMs: 0,
+    nudge: () => '涉及过往记忆或旧话题，可先调 chat_recall / chat_summary_read / chat_impression_read 查准再接',
+  },
+  draw: {
+    desc: '对方明确或隐晦想看你画一张图、生成某个场景/造型/二次元画面',
+    tools: ['chat_draw_image', 'get_self_image'],
+    playful: false,
+    cooldownMs: 0,
+    nudge: () => '对方想看画面或让你画图，可直接调 chat_draw_image 画出来发（别用纯文字假装发图）',
+  },
+  self_img: {
+    desc: '对方好奇你长什么样、想看你的形象照/自拍/立绘',
+    tools: ['get_self_image', 'send_self_image'],
+    playful: false,
+    cooldownMs: 0,
+    nudge: () => '对方想看你的样子，可直接调 send_self_image 发你的人设参考图',
+  },
+  meme: {
+    desc: '对方发了搞笑图片适合顺手偷图收藏，或你想主动翻库发表情包/贴纸斗图',
+    tools: ['meme_list', 'meme_send', 'meme_save', 'chat_list_stickers', 'chat_send_sticker'],
+    playful: true,
+    cooldownMs: 5 * 60 * 1000,
+    nudge: ({ hasImages }) =>
+      hasImages
+        ? '对方发了图，如果觉得搞笑好用可顺手调 meme_save 偷进自己表情包库'
+        : '气氛合适时可顺手用 meme_list / meme_send 或 [meme:名字] 配张表情包',
+  },
+  poke: {
+    desc: '轻松互怼、撒娇、调侃或叫你名字时，很适合俏皮地戳对方一下',
+    tools: ['chat_send_poke'],
+    playful: true,
+    cooldownMs: 10 * 60 * 1000,
+    nudge: () => '气氛轻松俏皮，可顺手调 chat_send_poke 轻轻戳对方一下增加互动感',
+  },
+  diary: {
+    desc: '聊到特别值得纪念/感动/委屈的大事适合记一笔日记，或对方想听你翻日记',
+    tools: ['diary_write', 'diary_read'],
+    playful: false,
+    cooldownMs: 4 * 60 * 60 * 1000,
+    nudge: ({ rawText }) =>
+      /(?:看|翻|读|写了什么).*日记/.test(String(rawText || ''))
+        ? '可调 diary_read 翻看以前写过的日记'
+        : '这件事挺值得记住，可顺手调 diary_write 用自己口吻简短记一笔日记',
+  },
+  todo: {
+    desc: '对方让你提醒某事、约定待办、完成或查询待办清单',
+    tools: ['chat_todo', 'get_current_time'],
+    playful: false,
+    cooldownMs: 0,
+    nudge: () => '涉及提醒或约定事项，可顺手调 chat_todo 记下/核对/划掉',
+  },
+  memory: {
+    desc: '对方透露了重要长期偏好/人际关系/雷区，或明确让你记在小本本里',
+    tools: ['memory_save', 'memory_list', 'memory_delete', 'chat_impression_read', 'chat_impression_update'],
+    playful: false,
+    cooldownMs: 0,
+    nudge: () => '涉及重要偏好或熟人变化，可顺手调 memory_save 或 chat_impression_update 记牢',
+  },
+  forward: {
+    desc: '需要展开/打包转发聊天记录，或群里出现爆笑名场面且主人不在场适合私聊打小报告',
+    tools: [
+      'chat_forward_messages',
+      'chat_get_forward_msg',
+      'chat_dm_owner',
+      'chat_send_to_group',
+      'chat_reply_message',
+    ],
+    playful: false,
+    cooldownMs: 20 * 60 * 1000,
+    nudge: ({ isGroup, isOwnerPrivate, hasForwardTag }) => {
+      if (hasForwardTag) return '消息含合并转发，如需细看可调 chat_get_forward_msg';
+      if (isGroup) return '群里热闹或需搬运记录，可顺手调 chat_dm_owner / chat_forward_messages 给主人分享';
+      if (isOwnerPrivate) return '如需跨群带话或转发记录，可调 chat_send_to_group / chat_forward_messages';
+      return '如需引用或转发记录，可用 chat_reply_message / chat_forward_messages';
+    },
+  },
+  mood: {
+    desc: '对方说了让你明显开心、感动、害羞、生气、委屈或拉近/拉远关系的话',
+    tools: ['chat_mood_adjust', 'chat_affection_adjust'],
+    playful: false,
+    cooldownMs: 5 * 60 * 1000,
+    nudge: ({ isOwnerPrivate }) =>
+      isOwnerPrivate
+        ? '如果真有情绪起伏或走心互动，记得顺手调 chat_mood_adjust / chat_affection_adjust'
+        : '如果真有明显情绪起伏，记得顺手调 chat_mood_adjust 更新心情',
+  },
+};
+
+const nudgeCooldownMap = new Map();
+
+function getCooldownKey(chatKey, bucket) {
+  return `${String(chatKey || '')}::${bucket}`;
+}
+
+function isOnCooldown(chatKey, bucket, cooldownMs, nowMs) {
+  if (!cooldownMs || cooldownMs <= 0) return false;
+  const last = nudgeCooldownMap.get(getCooldownKey(chatKey, bucket)) || 0;
+  return last > 0 && nowMs - last < cooldownMs;
+}
+
+function markCooldown(chatKey, bucket, nowMs) {
+  nudgeCooldownMap.set(getCooldownKey(chatKey, bucket), nowMs);
+}
+
+/** 根据当前会话权限与开关，筛选本会话真正可用的工具桶列表 */
+function getEligibleBuckets({
+  isGroup = false,
+  isOwnerPrivate = false,
+  isTrustedGroup = false,
+  hasImageGen = false,
+  hasReferenceImages = false,
+  webSearchEnabled = true,
+  enableEmotion = true,
+  enableTodos = true,
+  hasOwner = false,
+  ownerRecentlySpokeInGroup = false,
+}) {
+  const canPrivateMemory = isOwnerPrivate || isTrustedGroup;
+  const eligible = [];
+
+  if (webSearchEnabled) eligible.push('search');
+  eligible.push('recall');
+  if (hasImageGen) eligible.push('draw');
+  if (hasReferenceImages) eligible.push('self_img');
+  eligible.push('meme');
+  eligible.push('poke');
+  if (canPrivateMemory) {
+    eligible.push('diary');
+    if (enableTodos) eligible.push('todo');
+    eligible.push('memory');
+  }
+  // 群里主人刚说过话时，不诱导打小报告；其余场景保留 forward 能力
+  if (isOwnerPrivate || (isGroup && hasOwner && !ownerRecentlySpokeInGroup)) {
+    eligible.push('forward');
+  }
+  if (enableEmotion && canPrivateMemory) {
+    eligible.push('mood');
+  }
+
+  return eligible;
+}
+
+/** 第一层：0ms 硬事件与明确关键词检测 */
+function detectHardBuckets({ rawText, hasImages, hasWebUrl, hasForwardTag, eligibleSet }) {
+  const hits = new Set();
+  const text = String(rawText || '').trim();
+
+  if (hasWebUrl && eligibleSet.has('search')) hits.add('search');
+  if (hasForwardTag && eligibleSet.has('forward')) hits.add('forward');
+  if (hasImages && eligibleSet.has('meme')) hits.add('meme');
+
+  if (text) {
+    for (const [bucket, re] of Object.entries(EXPLICIT_PATTERNS)) {
+      if (eligibleSet.has(bucket) && re.test(text)) {
+        hits.add(bucket);
+      }
+    }
+  }
+  return [...hits];
+}
+
+/** 第二层：复用免费小模型（如 glm-4-flash）按近期聊天上下文判工具桶 */
+async function classifyWithHelperLlm({
+  helperClient,
+  helperModel,
+  recentMessages = [],
+  rawText = '',
+  senderName = '',
+  isGroup = false,
+  eligibleBuckets = [],
+  timeoutMs = 2200,
+}) {
+  if (!helperClient?.quickText || eligibleBuckets.length === 0) {
+    return { ok: false, buckets: [] };
+  }
+
+  const menu = eligibleBuckets
+    .map((k) => `- ${k}: ${TOOL_BUCKETS[k]?.desc || k}`)
+    .join('\n');
+
+  const hist = (Array.isArray(recentMessages) ? recentMessages : [])
+    .slice(-5)
+    .map((m) => `[${m.sender || '用户'}]: ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 90)}`)
+    .join('\n');
+
+  const prompt =
+    `你是聊天机器人的「工具使用意图路由器」。请根据最近聊天记录和最新消息，判断机器人这轮回复是否明显适合调用下列工具桶。\n` +
+    `严格规则：\n` +
+    `1. 日常寒暄、问吃啥/在干嘛、随便唠嗑、普通哈哈大笑、简短附和，一律只回复 NONE！不要过度联想。\n` +
+    `2. 只有存在明显对应需求时才挑 1~2 个代号：例如真要查实时信息/新梗(search)、追问过去聊过的事(recall)、想看某个画面/让你画图(draw)、好奇你长相(self_img)、明确撒娇挑逗叫你互动(poke)、明确托付待办(todo)、重大情绪波动或委屈感动(mood/diary)。\n` +
+    `3. 只输出 NONE 或英文代号（多个用英文逗号隔开），严禁输出任何解释。\n` +
+    `示例：\n` +
+    `- "中午吃啥呀，好饿" -> NONE\n` +
+    `- "哈哈哈太离谱了" -> NONE\n` +
+    `- "真想看看你戴兔耳朵端奶茶的样子" -> draw\n` +
+    `- "大肥鱼又摸鱼啦，快过来给我捏捏脸" -> poke\n\n` +
+    `【当前场景】${isGroup ? '群聊' : '私聊'}\n` +
+    `【可用工具桶】\n${menu}\n\n` +
+    `【最近聊天】\n${hist || '（无）'}\n` +
+    `【最新消息】\n[${senderName || '对方'}]: ${String(rawText || '').replace(/\s+/g, ' ').slice(0, 260)}\n\n` +
+    `输出：`;
+
+  try {
+    const raw = await helperClient.quickText(prompt, {
+      preferredModel: helperModel || '',
+      maxTokens: 24,
+      timeoutMs: Math.max(800, Number(timeoutMs) || 2200),
+    });
+    const cleaned = String(raw || '').trim();
+    if (!cleaned) return { ok: false, buckets: [] };
+    if (/^NONE\b/i.test(cleaned)) return { ok: true, buckets: [] };
+
+    const eligibleSet = new Set(eligibleBuckets);
+    const tokens = cleaned
+      .toLowerCase()
+      .replace(/[^a-z0-9_,\s]/g, ' ')
+      .split(/[\s,]+/)
+      .filter(Boolean);
+
+    const picked = [];
+    for (const tok of tokens) {
+      if (eligibleSet.has(tok) && !picked.includes(tok)) {
+        picked.push(tok);
+        if (picked.length >= 2) break;
+      }
+    }
+    return { ok: true, buckets: picked };
+  } catch {
+    return { ok: false, buckets: [] };
+  }
+}
+
+/**
+ * 执行单轮工具路由与动态瘦身：
+ * - 返回 `allowedToolNames`（Set 或 null）：当 `dynamicFilter=true` 且路由成功时，把工具列表压到核心 + 命中桶；
+ * - 返回 `nudgeHint`（string）：当 `nudgeEnabled=true` 且命中工具通过冷却/严肃校验时，返回最多 1 行轻提示。
+ */
+export async function routeToolsForTurn({
+  chatKey = '',
+  rawText = '',
+  senderName = '',
+  recentMessages = [],
+  images = [],
+  isGroup = false,
+  isOwnerPrivate = false,
+  isTrustedGroup = false,
+  hasOwner = false,
+  ownerRecentlySpokeInGroup = false,
+  hasImageGen = false,
+  hasReferenceImages = false,
+  toolsConfig = {},
+  enableEmotion = true,
+  enableTodos = true,
+  helperClient = null,
+  helperModel = '',
+} = {}) {
+  const t0 = Date.now();
+  const smartRouterEnabled = toolsConfig?.smartRouter !== false;
+  const dynamicFilterEnabled = toolsConfig?.dynamicFilter !== false;
+  const nudgeEnabled = toolsConfig?.nudgeEnabled !== false;
+  const webSearchEnabled = toolsConfig?.webSearch !== false;
+
+  if (!smartRouterEnabled && !dynamicFilterEnabled && !nudgeEnabled) {
+    return {
+      usedLlm: false,
+      llmBuckets: [],
+      hardBuckets: [],
+      activeBuckets: [],
+      allowedToolNames: null,
+      nudgeHint: '',
+      elapsedMs: 0,
+    };
+  }
+
+  const eligibleBuckets = getEligibleBuckets({
+    isGroup,
+    isOwnerPrivate,
+    isTrustedGroup,
+    hasImageGen,
+    hasReferenceImages,
+    webSearchEnabled,
+    enableEmotion,
+    enableTodos,
+    hasOwner,
+    ownerRecentlySpokeInGroup,
+  });
+  const eligibleSet = new Set(eligibleBuckets);
+
+  const textStr = String(rawText || '').trim();
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const hasWebUrl = URL_NON_MEDIA_RE.test(textStr);
+  const hasForwardTag = /\[合并转发/.test(textStr);
+  const isSerious = SERIOUS_RE.test(textStr);
+
+  const hardBuckets = detectHardBuckets({
+    rawText: textStr,
+    hasImages,
+    hasWebUrl,
+    hasForwardTag,
+    eligibleSet,
+  });
+
+  let usedLlm = false;
+  let llmBuckets = [];
+  if (smartRouterEnabled && helperClient?.quickText && textStr) {
+    const llmRes = await classifyWithHelperLlm({
+      helperClient,
+      helperModel,
+      recentMessages,
+      rawText: textStr,
+      senderName,
+      isGroup,
+      eligibleBuckets,
+      timeoutMs: toolsConfig?.routerTimeoutMs ?? 2200,
+    });
+    usedLlm = llmRes.ok;
+    llmBuckets = llmRes.buckets;
+  }
+
+  // 合并硬规则命中 + 小模型语义命中（硬规则优先排序）
+  const activeBuckets = [];
+  for (const b of [...hardBuckets, ...llmBuckets]) {
+    if (eligibleSet.has(b) && !activeBuckets.includes(b)) {
+      activeBuckets.push(b);
+    }
+  }
+
+  // 构建动态瘦身白名单：仅在 dynamicFilter 开启且至少有小模型或硬规则完成判定时启用，超时降级时返回 null 保留全量
+  let allowedToolNames = null;
+  if (dynamicFilterEnabled && (usedLlm || hardBuckets.length > 0)) {
+    allowedToolNames = new Set(CORE_ALWAYS_TOOLS);
+    for (const b of activeBuckets) {
+      for (const toolName of TOOL_BUCKETS[b]?.tools || []) {
+        allowedToolNames.add(toolName);
+      }
+    }
+    // 合并转发与网页链接始终开放对应读取工具
+    if (hasForwardTag) allowedToolNames.add('chat_get_forward_msg');
+    if (hasWebUrl) allowedToolNames.add('web_fetch');
+  }
+
+  // 构建最多 2 条的精炼顺手提示（严格受冷却阀与严肃场景约束）
+  let nudgeHint = '';
+  if (nudgeEnabled && activeBuckets.length > 0) {
+    const nowMs = Date.now();
+    const tips = [];
+    const hardSet = new Set(hardBuckets);
+    const ctxObj = { rawText: textStr, hasImages, hasWebUrl, hasForwardTag, isGroup, isOwnerPrivate };
+
+    for (const b of activeBuckets) {
+      if (tips.length >= 2) break;
+      const spec = TOOL_BUCKETS[b];
+      if (!spec || typeof spec.nudge !== 'function') continue;
+
+      const isExplicitHard = hardSet.has(b) && EXPLICIT_PATTERNS[b]?.test(textStr);
+      // 严肃报错/难过场景自动静音非明确请求的玩乐类轻推
+      if (isSerious && spec.playful && !isExplicitHard) continue;
+      // 非明确关键词触发的桶受冷却闸门约束（防止变成多动症）
+      if (!isExplicitHard && isOnCooldown(chatKey, b, spec.cooldownMs, nowMs)) continue;
+
+      // 收到图片触发的 meme_save 仅 35% 概率顺手提一句，避免每发一张图都偷
+      if (b === 'meme' && hasImages && !isExplicitHard && !llmBuckets.includes('meme')) {
+        if (Math.random() > 0.35) continue;
+      }
+
+      const tip = spec.nudge(ctxObj);
+      if (tip) {
+        tips.push(tip);
+        if (spec.cooldownMs > 0) markCooldown(chatKey, b, nowMs);
+      }
+    }
+
+    if (tips.length > 0) {
+      nudgeHint = `【本轮顺手工具参考】${tips.join('；')}。（觉得自然合适就顺手用，不需要就直接聊，绝不硬凑）`;
+    }
+  }
+
+  return {
+    usedLlm,
+    llmBuckets,
+    hardBuckets,
+    activeBuckets,
+    allowedToolNames,
+    nudgeHint,
+    elapsedMs: Date.now() - t0,
+  };
+}

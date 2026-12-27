@@ -128,6 +128,7 @@ import {
   removeTodosByIds,
 } from './todos.js';
 import { buildTools, createToolExecutor, freeWebSearch, selectToolsForContext } from './tools.js';
+import { routeToolsForTurn } from './tool-router.js';
 import {
   archiveSentVoice,
   decideVoiceHint,
@@ -436,6 +437,7 @@ function getToolsForChat(chatKey, toolContext = {}) {
     enableEmotion: config.emotion?.enabled !== false,
     enableTodos: config.todos?.enabled !== false,
     enableSlang: config.slang?.enabled !== false,
+    allowedToolNames: toolContext?.routedToolNames || null,
   });
 }
 
@@ -3002,25 +3004,56 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         contextPrefix += bridgeBlock;
       }
 
-      // 毫秒级关键词 + 免费向量语义联想召回（默认仅对 sessionMode === 'http' 无状态模型生效，绝不污染长连接，且不写入 context.db）
-      if (text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)) {
-        const personaInfo = getPersona();
-        const prevMsgs = getRecentMessages(chatKey, 3).slice(0, -1);
-        const fallbackContextText = prevMsgs.map((m) => m.text).join(' ');
-        const recallBlock = await buildAutoRecallBlockAsync({
-          rawText: text,
-          fallbackContextText,
-          chatKey,
-          sessionMode: llm.sessionMode,
-          autoRecallConfig: config.autoRecall,
-          ownerId: config.ownerId,
-          trustedGroups: config.memoryPrivacy?.trustedGroups || [],
-          privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
-          extraStopwords: [personaInfo.name, ...(personaInfo.keywords || [])],
-        });
-        if (recallBlock) {
-          contextPrefix += recallBlock;
-        }
+      // 并行执行：① 毫秒级关键词 + 向量语义联想召回；② 免费小模型（helperLlm）工具意图路由与动态工具瘦身
+      const personaInfoForTurn = getPersona();
+      const hasRefImgsForTurn =
+        listPersonaReferenceImages(personaInfoForTurn.referencePath, path.dirname(personaPath)).length > 0;
+      const recentForRouter = getRecentMessages(chatKey, 6).slice(0, -1);
+      const ownerLastGroupTs =
+        event.message_type === 'group' ? lastOwnerGroupSpeakAt.get(String(event.group_id)) || 0 : 0;
+      const ownerRecentlySpokeInGroup =
+        event.message_type === 'group' &&
+        (String(event.user_id) === String(config.ownerId || '') ||
+          (ownerLastGroupTs > 0 && Date.now() - ownerLastGroupTs < 10 * 60 * 1000));
+
+      const recallPromise =
+        text && shouldRunAutoRecall(config.autoRecall, llm.sessionMode)
+          ? buildAutoRecallBlockAsync({
+              rawText: text,
+              fallbackContextText: recentForRouter.slice(-2).map((m) => m.text).join(' '),
+              chatKey,
+              sessionMode: llm.sessionMode,
+              autoRecallConfig: config.autoRecall,
+              ownerId: config.ownerId,
+              trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+              privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
+              extraStopwords: [personaInfoForTurn.name, ...(personaInfoForTurn.keywords || [])],
+            })
+          : Promise.resolve('');
+
+      const routerPromise = routeToolsForTurn({
+        chatKey,
+        rawText: rawTextForTrigger || text,
+        senderName,
+        recentMessages: recentForRouter,
+        images,
+        isGroup: event.message_type === 'group',
+        isOwnerPrivate,
+        isTrustedGroup,
+        hasOwner: Boolean(config.ownerId),
+        ownerRecentlySpokeInGroup,
+        hasImageGen: imageGenConfig.enabled === true,
+        hasReferenceImages: hasRefImgsForTurn,
+        toolsConfig: config.tools,
+        enableEmotion: config.emotion?.enabled !== false,
+        enableTodos: config.todos?.enabled !== false,
+        helperClient: helperLlm.enabled ? helperLlm.client : null,
+        helperModel: helperLlm.enabled ? helperLlm.model : '',
+      });
+
+      const [recallBlock, toolRoute] = await Promise.all([recallPromise, routerPromise]);
+      if (recallBlock) {
+        contextPrefix += recallBlock;
       }
 
       const presentIds = [...new Set(compiled.items.map((it) => it.userId).filter(Boolean))];
@@ -3217,6 +3250,15 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         }
       }
 
+      if (toolRoute?.nudgeHint) {
+        contextPrefix += `\n${toolRoute.nudgeHint}`;
+      }
+      if (toolRoute?.activeBuckets?.length > 0 || toolRoute?.allowedToolNames) {
+        const bucketsDesc = toolRoute.activeBuckets?.length ? toolRoute.activeBuckets.join(',') : 'NONE';
+        const slimDesc = toolRoute.allowedToolNames ? `${toolRoute.allowedToolNames.size}个` : '全量';
+        log(`[tool-router] ${chatKey} 路由=[${bucketsDesc}] (${toolRoute.usedLlm ? '小模型' : '规则'}, ${toolRoute.elapsedMs}ms, 暴露工具=${slimDesc})`);
+      }
+
       const currentLine =
         compiled.items.length > 1
           ? event.message_type === 'group'
@@ -3270,6 +3312,7 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       const toolContext = {
         chatKey,
         event,
+        routedToolNames: toolRoute?.allowedToolNames || null,
         markDirectSent: (sentText) => {
           directSent = true;
           if (sentText) toolContext.directSentText = sentText;

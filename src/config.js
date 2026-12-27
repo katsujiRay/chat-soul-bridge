@@ -283,6 +283,10 @@ export const DEFAULT_CONFIG = {
   tools: {
     googleSearch: false,
     webSearch: true,
+    smartRouter: true,
+    dynamicFilter: true,
+    nudgeEnabled: true,
+    routerTimeoutMs: 2200,
   },
   imageGen: {
     enabled: false,

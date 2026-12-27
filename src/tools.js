@@ -1066,6 +1066,7 @@ export function selectToolsForContext(
     enableEmotion = true,
     enableTodos = true,
     enableSlang = true,
+    allowedToolNames = null,
   } = {}
 ) {
   const trustedSet = new Set((trustedGroups || []).map(String));
@@ -1117,7 +1118,11 @@ export function selectToolsForContext(
     hidden.add('chat_todo');
   }
 
-  return allTools.filter((t) => !t?.name || !hidden.has(t.name));
+  const baseList = allTools.filter((t) => !t?.name || !hidden.has(t.name));
+  if (allowedToolNames instanceof Set && allowedToolNames.size > 0) {
+    return baseList.filter((t) => !t?.name || allowedToolNames.has(t.name));
+  }
+  return baseList;
 }
 
 export function createToolExecutor({

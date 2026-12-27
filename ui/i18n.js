@@ -809,6 +809,10 @@ export const FIELD_DICT = {
   // tools
   googleSearch: { zh: '启用 Google 原生联网搜索', en: 'Google Search Grounding' },
   webSearch: { zh: '启用通用联网搜索工具', en: 'Web Search Tool' },
+  smartRouter: { zh: '启用免费小模型智能工具路由 (helperLlm)', en: 'Enable Helper LLM Smart Tool Router' },
+  dynamicFilter: { zh: '启用动态工具瘦身（按需精选暴露工具）', en: 'Dynamic Tool Schema Filtering' },
+  nudgeEnabled: { zh: '启用当轮顺手工具轻提示（不强制调用）', en: 'Contextual Tool Nudge Hints' },
+  routerTimeoutMs: { zh: '小模型工具路由超时熔断 (ms)', en: 'Tool Router Timeout (ms)' },
 
   // impressions
   injectMaxUsers: { zh: '每轮最多注入人物印象数', en: 'Max Injected Users' },

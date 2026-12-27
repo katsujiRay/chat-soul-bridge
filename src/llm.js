@@ -450,11 +450,15 @@ function createOpenAICompatibleClient({
         return typeof msg.content === 'string' ? msg.content.trim() : '';
       }
 
-      working.push({
+      const assistantToolMsg = {
         role: 'assistant',
         content: msg.content || '',
         tool_calls: toolCalls,
-      });
+      };
+      if (typeof msg.reasoning_content === 'string') {
+        assistantToolMsg.reasoning_content = msg.reasoning_content;
+      }
+      working.push(assistantToolMsg);
 
       for (const tc of toolCalls) {
         let parsedArgs = {};
