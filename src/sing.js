@@ -379,12 +379,22 @@ export async function runSingCover({
   const effDur = Math.max(15, Math.min(55, Number(durationSec || singConfig.defaultDurationSec || 35)));
   const indexRate = Number.isFinite(Number(singConfig.indexRate)) ? Number(singConfig.indexRate) : 0.35;
   const volumeEnvelope = Number.isFinite(Number(singConfig.volumeEnvelope)) ? Number(singConfig.volumeEnvelope) : 0.25;
-  const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.42;
+  const protect = Number.isFinite(Number(singConfig.protect)) ? Number(singConfig.protect) : 0.33;
   const uvrModel = String(singConfig.uvrModel || 'UVR-MDX-NET-Voc_FT.onnx').trim();
+  const karaokeModel =
+    singConfig.karaokeModel === undefined ? 'UVR_MDXNET_KARA_2.onnx' : String(singConfig.karaokeModel || '').trim();
+  const backingGain = Number.isFinite(Number(singConfig.backingGain)) ? Number(singConfig.backingGain) : 0.82;
+  const targetF0Hz = Number.isFinite(Number(singConfig.targetF0Hz)) && Number(singConfig.targetF0Hz) > 80
+    ? Number(singConfig.targetF0Hz)
+    : 355;
   const sourcePriority = ['youtube_first', 'bilibili_first', 'local_first'].includes(String(singConfig.sourcePriority || '').trim())
     ? String(singConfig.sourcePriority).trim()
     : 'youtube_first';
-  const timeoutMs = Math.max(30000, Number(singConfig.timeoutMs ?? 240000));
+  const baseTimeoutMs = Math.max(60000, Number(singConfig.timeoutMs ?? 300000));
+  const dynamicTimeoutMs = /roformer/i.test(karaokeModel)
+    ? Math.max(baseTimeoutMs, Math.round((150 + effDur * 4.0) * 1000))
+    : Math.max(baseTimeoutMs, Math.round((120 + effDur * 2.5) * 1000));
+  const timeoutMs = dynamicTimeoutMs;
 
   const lock = await acquireSingGpuLock({ sharedRoot, waitTimeoutMs: Math.min(timeoutMs, 120000) });
   if (!lock.ok) {
@@ -409,6 +419,9 @@ export async function runSingCover({
       '--volume-envelope', String(volumeEnvelope),
       '--protect', String(protect),
       '--uvr-model', uvrModel,
+      '--karaoke-model', karaokeModel,
+      '--backing-gain', String(backingGain),
+      '--target-f0-hz', String(targetF0Hz),
       '--source-priority', sourcePriority,
       ...(cookiesFile ? ['--cookies-file', cookiesFile] : []),
     ];

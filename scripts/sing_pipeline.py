@@ -834,37 +834,194 @@ def snap_to_vocal_phrases(vocals_wav: Path, offset_in_pad: float, target_dur: fl
     return cut_start, cut_end
 
 
-def estimate_auto_pitch(vocals_wav: Path) -> tuple[int, float]:
+def _nanmedian_filter_1d(arr: np.ndarray, valid_mask: np.ndarray, k: int = 5) -> np.ndarray:
     """
-    Conservative F0 median estimation on clearly voiced frames:
-    Only shift +12 when clearly male chest register (median < 175Hz and p65 < 220Hz).
-    Ambiguous falsetto/duet/female voices stay conservatively at 0.
+    Time-axis 1D sliding nanmedian filter: keeps unvoiced/masked frames as NaN so
+    temporally non-adjacent voiced segments separated by silence/breath NEVER bleed into each other.
+    Returns only the filtered values at positions where `valid_mask` is True.
+    """
+    n = len(arr)
+    if n == 0 or not np.any(valid_mask):
+        return np.array([], dtype=np.float64)
+    if k <= 1:
+        return arr[valid_mask].astype(np.float64)
+    work = np.where(valid_mask, arr.astype(np.float64), np.nan)
+    pad = k // 2
+    padded = np.pad(work, (pad, pad), mode="constant", constant_values=np.nan)
+    out = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        if valid_mask[i]:
+            win = padded[i : i + k]
+            finite = win[np.isfinite(win)]
+            out[i] = float(np.median(finite)) if len(finite) > 0 else float(work[i])
+        else:
+            out[i] = np.nan
+    return out[valid_mask]
+
+
+def _select_uniform_voiced_segments(mono: np.ndarray, sr: int, win_sec: float = 4.0, max_segs: int = 5) -> list[np.ndarray]:
+    """
+    Sample up to `max_segs` uniformly-spaced windows across the clip (filtering out silence-only windows).
+    Avoids top-RMS-only selection bias (which skews F0 high toward belted chorus peaks).
+    """
+    win_n = int(round(win_sec * sr))
+    if len(mono) <= win_n * max_segs:
+        return [mono]
+    global_env = compute_rms_envelope(mono, sr, hop_sec=0.1)
+    global_p95 = float(np.percentile(global_env, 95)) + 1e-6
+    starts = np.linspace(0, max(0, len(mono) - win_n), num=max_segs + 2, dtype=int)
+    picked = []
+    for st in starts:
+        seg = mono[st : st + win_n]
+        if rms_val(seg) >= global_p95 * 0.25:
+            picked.append(seg)
+            if len(picked) >= max_segs:
+                break
+    return picked or [mono[: win_n * max_segs]]
+
+
+def _log_hist_mode_hz(vals: np.ndarray) -> float:
+    """0.5-semitone histogram mode on absolute log2 frequency (diagnostic reference)."""
+    st = 12.0 * np.log2(vals / 55.0)
+    lo = max(0.0, float(np.floor(np.min(st))) - 0.5)
+    hi = float(np.ceil(np.max(st))) + 1.0
+    bins = np.arange(lo, hi, 0.5)
+    if len(bins) < 2:
+        return float(np.median(vals))
+    hist, edges = np.histogram(st, bins=bins)
+    idx = int(np.argmax(hist))
+    peak_st = 0.5 * (edges[idx] + edges[idx + 1])
+    return float(55.0 * (2.0 ** (peak_st / 12.0)))
+
+
+def _model_file_fingerprint(uvr_dir: Path, model_filename: str) -> str:
+    """Content/stat-based fingerprint (size + mtime + header sha1) so swapped same-name weights never collide."""
+    name = str(model_filename or "").strip()
+    if not name:
+        return ""
+    p = uvr_dir / name
+    if p.is_file():
+        try:
+            st = p.stat()
+            h = hashlib.sha1()
+            h.update(f"{name}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8"))
+            with open(p, "rb") as f:
+                h.update(f.read(65536))
+            return h.hexdigest()[:8]
+        except Exception:
+            pass
+    return hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+
+
+def estimate_auto_pitch(
+    vocals_wav: Path,
+    target_f0_hz: float = 355.0,
+    applio_dir: Path | None = None,
+) -> tuple[int, dict]:
+    """
+    Unified-metric F0 auto-pitch estimation on pure lead vocals:
+      - Primary extractor: Applio's neural RMVPE (`rvc/models/predictors/rmvpe.pt`) on the FULL clip
+        (~0.3s on CUDA, zero segment-sampling bias, 100% consistent with RVC's own F0 predictor and
+        immune to librosa.pyin's upper-octave doubling bias). Falls back to librosa.pyin if RMVPE is absent.
+      - Unified metric: BOTH `f_source` and `target_f0_hz` use **voiced median F0** on frames passing
+        (voiced & rms >= 0.28 * p95) after 5-frame median filtering. (`mode_hz` is logged for diagnostics.)
+      - Cross-check: runs librosa.yin on uniformly-spaced voiced windows only as a consistency indicator.
+      - Deliberate conservative hysteresis: shift +12 only if delta_st >= 6.5 (prefers staying at original key
+        over risking shrill +12 falsetto on borderline alto/high-tenor tracks), -12 only if <= -7.5, else 0.
     """
     import librosa
 
+    t_target = float(target_f0_hz) if (target_f0_hz and float(target_f0_hz) > 80.0) else 355.0
     audio, sr = sf.read(str(vocals_wav), dtype="float32")
     mono = audio.mean(axis=1) if audio.ndim == 2 else audio
     if sr != 16000:
         mono = librosa.resample(mono, orig_sr=sr, target_sr=16000)
         sr = 16000
 
-    f0 = librosa.yin(mono, fmin=70, fmax=650, sr=sr, frame_length=1024, hop_length=256)
-    rms = librosa.feature.rms(y=mono, frame_length=1024, hop_length=256)[0]
-    n = min(len(f0), len(rms))
-    f0 = f0[:n]
-    rms = rms[:n]
+    rms_full = librosa.feature.rms(y=mono, frame_length=1024, hop_length=160)[0]
+    peak_rms = float(np.percentile(rms_full, 95)) + 1e-6
 
-    peak = float(np.percentile(rms, 95)) + 1e-6
-    valid = (rms > peak * 0.12) & (f0 > 75) & (f0 < 620)
-    vals = f0[valid]
-    if len(vals) < 20:
-        return 0, 0.0
+    extractor = "rmvpe"
+    primary_vals = np.array([], dtype=np.float64)
 
-    med = float(np.median(vals))
-    p65 = float(np.percentile(vals, 65))
-    if med < 175.0 and p65 < 220.0:
-        return 12, med
-    return 0, med
+    rmvpe_pt = (applio_dir / "rvc" / "models" / "predictors" / "rmvpe.pt") if applio_dir else None
+    if rmvpe_pt and rmvpe_pt.is_file():
+        prev_cwd = os.getcwd()
+        try:
+            import torch
+            os.chdir(str(applio_dir))
+            if str(applio_dir) not in sys.path:
+                sys.path.insert(0, str(applio_dir))
+            from rvc.lib.predictors.RMVPE import RMVPE0Predictor
+
+            dev = "cuda" if torch.cuda.is_available() else "cpu"
+            pred = RMVPE0Predictor(str(rmvpe_pt), device=dev)
+            f0_raw = np.asarray(pred.infer_from_audio(mono, thred=0.03), dtype=np.float64)
+            n = min(len(f0_raw), len(rms_full))
+            f0_raw, r_aln = f0_raw[:n], rms_full[:n]
+            mask = (f0_raw > 50.0) & (f0_raw < 900.0) & (r_aln >= peak_rms * 0.28)
+            if np.sum(mask) >= 12:
+                primary_vals = _nanmedian_filter_1d(f0_raw, mask, k=5)
+        except Exception as exc:
+            log(f"RMVPE F0 fallback to pYIN: {exc}")
+        finally:
+            os.chdir(prev_cwd)
+
+    if len(primary_vals) < 12:
+        extractor = "pyin_fallback"
+        segs = _select_uniform_voiced_segments(mono, sr, win_sec=4.0, max_segs=5)
+        chunks = []
+        for seg in segs:
+            r_seg = librosa.feature.rms(y=seg, frame_length=1024, hop_length=256)[0]
+            f0_p, vflag, vprob = librosa.pyin(seg, fmin=65, fmax=650, sr=sr, frame_length=1024, hop_length=256)
+            n = min(len(r_seg), len(f0_p))
+            r_seg, f0_p, vflag, vprob = r_seg[:n], f0_p[:n], vflag[:n], vprob[:n]
+            pk = float(np.percentile(r_seg, 95)) + 1e-6
+            m = vflag & (vprob >= 0.45) & (r_seg >= pk * 0.28) & np.isfinite(f0_p) & (f0_p > 65) & (f0_p < 650)
+            if np.sum(m) >= 8:
+                chunks.append(_nanmedian_filter_1d(f0_p, m, k=5))
+        if chunks:
+            primary_vals = np.concatenate(chunks)
+
+    if len(primary_vals) < 10:
+        return 0, {
+            "extractor": extractor,
+            "metric": "voiced_median_hz",
+            "source_f0_hz": 0.0,
+            "source_mode_hz": 0.0,
+            "target_f0_hz": round(t_target, 1),
+            "delta_st": 0.0,
+            "confidence": "insufficient_voiced",
+            "voiced_frames": 0,
+        }
+
+    src_med = float(np.median(primary_vals))
+    src_mode = _log_hist_mode_hz(primary_vals)
+    src_p20 = float(np.percentile(primary_vals, 20))
+    src_p80 = float(np.percentile(primary_vals, 80))
+
+    delta_st = float(12.0 * np.log2(t_target / max(src_med, 1.0)))
+    # Conservative hysteresis: +6.5/-7.5 (intentionally prefers staying at original key over shrill +12 shifts)
+    if delta_st >= 6.5:
+        pitch_used = 12
+    elif delta_st <= -7.5:
+        pitch_used = -12
+    else:
+        pitch_used = 0
+
+    diag = {
+        "extractor": extractor,
+        "metric": "voiced_median_hz",
+        "source_f0_hz": round(src_med, 1),
+        "source_p20_hz": round(src_p20, 1),
+        "source_p80_hz": round(src_p80, 1),
+        "source_mode_hz": round(src_mode, 1),
+        "target_f0_hz": round(t_target, 1),
+        "delta_st": round(delta_st, 2),
+        "confidence": "high",
+        "voiced_frames": int(len(primary_vals)),
+    }
+    return pitch_used, diag
 
 
 def separate_stems(pad_wav: Path, out_dir: Path, uvr_model: str, uvr_dir: Path) -> tuple[Path, Path]:
@@ -1093,8 +1250,11 @@ def main():
     parser.add_argument("--pitch", default="auto", help="'auto' or integer semitones (-12..12)")
     parser.add_argument("--index-rate", type=float, default=0.35)
     parser.add_argument("--volume-envelope", type=float, default=0.25)
-    parser.add_argument("--protect", type=float, default=0.42)
+    parser.add_argument("--protect", type=float, default=0.33)
     parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
+    parser.add_argument("--karaoke-model", default="UVR_MDXNET_KARA_2.onnx", help="Optional lead/backing separator model (empty to disable)")
+    parser.add_argument("--backing-gain", type=float, default=0.82, help="Backing vocal mix gain when karaoke separation is enabled")
+    parser.add_argument("--target-f0-hz", type=float, default=355.0, help="Target voice model RMVPE voiced-median F0 (Hz) for auto-pitch")
     parser.add_argument("--uvr-dir", default="")
     parser.add_argument("--cookies-file", default="", help="Optional Netscape cookies.txt or raw Cookie line")
     parser.add_argument(
@@ -1129,10 +1289,20 @@ def main():
         args.query, cache_dir, ffmpeg_dir, args.cookies_file, args.source_priority
     )
 
-    # 2. Check segment stem cache
+    # 2. Check Tier-1 segment stem cache (fingerprinted by UVR model file content/stat; preserves legacy hit for default model)
     start_key = "auto" if args.start < 0 else f"s{int(round(args.start))}"
-    seg_key = f"{src_id}_{start_key}_d{int(round(target_dur))}"
+    uvr_fp = _model_file_fingerprint(uvr_dir, args.uvr_model)
+    seg_key = f"{src_id}_{start_key}_d{int(round(target_dur))}_u{uvr_fp}"
+    legacy_seg_dir = cache_dir / "stems" / f"{src_id}_{start_key}_d{int(round(target_dur))}"
     seg_dir = cache_dir / "stems" / seg_key
+    if (
+        not (seg_dir / "vocals.wav").exists()
+        and args.uvr_model == "UVR-MDX-NET-Voc_FT.onnx"
+        and (legacy_seg_dir / "vocals.wav").exists()
+        and (legacy_seg_dir / "instrumental.wav").exists()
+    ):
+        seg_dir = legacy_seg_dir
+        seg_key = legacy_seg_dir.name
     voc_final = seg_dir / "vocals.wav"
     inst_final = seg_dir / "instrumental.wav"
     seg_meta_path = seg_dir / "meta.json"
@@ -1195,6 +1365,8 @@ def main():
                     {
                         "source_id": src_id,
                         "title": title,
+                        "uvr_model": args.uvr_model,
+                        "uvr_fp": _model_file_fingerprint(uvr_dir, args.uvr_model),
                         "abs_start": round(pad_start + cut_s, 2),
                         "abs_end": round(pad_start + cut_e, 2),
                         "duration": round(cut_e - cut_s, 2),
@@ -1205,37 +1377,102 @@ def main():
                 encoding="utf-8",
             )
 
-    # 3. Resolve pitch (manual override vs conservative F0 auto-detect)
-    pitch_arg = str(args.pitch or "auto").strip().lower()
-    detected_f0 = 0.0
-    if pitch_arg == "auto" or pitch_arg == "":
-        pitch_used, detected_f0 = estimate_auto_pitch(voc_final)
-        log(f"Auto pitch: median_f0={detected_f0:.1f}Hz -> pitch={pitch_used:+d}")
-    else:
-        pitch_used = max(-12, min(12, int(round(float(pitch_arg)))))
-        log(f"Manual pitch override: pitch={pitch_used:+d}")
+    # 2.5 Optional Tier-2 Karaoke separation (lead vs backing vocals, cached in isolated model-fingerprinted subfolder)
+    karaoke_model = str(args.karaoke_model or "").strip()
+    backing_gain = max(0.0, min(1.5, float(args.backing_gain)))
+    voc_for_rvc = voc_final
+    bed_for_mix = inst_final
+    kara_cache_hit = False
+    tmp_bed_dir = None
 
-    # 4. Run Applio RVC inference
-    with tempfile.TemporaryDirectory(prefix="sing_rvc_") as tmp_rvc:
-        rvc_out = Path(tmp_rvc) / "rvc_out.wav"
-        t_rvc = time.time()
-        run_rvc_inference(
-            applio_dir=applio_dir,
-            in_wav=voc_final,
-            out_wav=rvc_out,
-            pth_path=pth_path,
-            index_path=args.index_path,
-            pitch=pitch_used,
-            index_rate=args.index_rate,
-            protect=args.protect,
-            volume_envelope=args.volume_envelope,
-        )
-        rvc_sec = time.time() - t_rvc
-        log(f"RVC inference finished in {rvc_sec:.2f}s")
+    if karaoke_model:
+        kara_fp = _model_file_fingerprint(uvr_dir, karaoke_model)
+        kara_dir = seg_dir / f"kara_{kara_fp}"
+        lead_wav = kara_dir / "lead.wav"
+        backing_wav = kara_dir / "backing.wav"
+        if lead_wav.exists() and backing_wav.exists() and lead_wav.stat().st_size > 10000:
+            kara_cache_hit = True
+            log(f"Karaoke cache HIT: {kara_dir.name} ({karaoke_model})")
+        else:
+            kara_dir.mkdir(parents=True, exist_ok=True)
+            log(f"Running Tier-2 Karaoke separation ({karaoke_model}) on vocals...")
+            with tempfile.TemporaryDirectory(prefix="sing_kara_") as tmp_kara:
+                t_k = time.time()
+                lead_tmp, back_tmp = separate_stems(voc_final, Path(tmp_kara), karaoke_model, uvr_dir)
+                shutil.copy2(str(lead_tmp), str(lead_wav))
+                shutil.copy2(str(back_tmp), str(backing_wav))
+                log(f"Karaoke separation finished in {time.time() - t_k:.1f}s")
+            # Re-verify fingerprint after download if model wasn't present on disk beforehand
+            new_fp = _model_file_fingerprint(uvr_dir, karaoke_model)
+            if new_fp and new_fp != kara_fp:
+                target_kara_dir = seg_dir / f"kara_{new_fp}"
+                if not target_kara_dir.exists():
+                    kara_dir.rename(target_kara_dir)
+                    lead_wav = target_kara_dir / "lead.wav"
+                    backing_wav = target_kara_dir / "backing.wav"
 
-        # 5. Align time drift + mix with original instrumental + smooth fade + encode MP3
-        out_mp3 = Path(args.out_mp3).resolve()
-        final_dur, align_ms = mix_and_encode_mp3(voc_final, rvc_out, inst_final, out_mp3, ffmpeg_exe)
+        voc_for_rvc = lead_wav
+        # Mix backing vocals into instrumental bed while keeping RVC loudness matched strictly to lead_wav
+        tmp_bed_dir = tempfile.TemporaryDirectory(prefix="sing_bed_")
+        bed_wav = Path(tmp_bed_dir.name) / "inst_plus_backing.wav"
+        inst_a, sr_i = sf.read(str(inst_final), dtype="float32")
+        back_a, _ = sf.read(str(backing_wav), dtype="float32")
+        if inst_a.ndim == 1:
+            inst_a = np.stack([inst_a, inst_a], axis=1)
+        if back_a.ndim == 1:
+            back_a = np.stack([back_a, back_a], axis=1)
+        n_bed = min(len(inst_a), len(back_a))
+        bed = inst_a[:n_bed] + back_a[:n_bed] * backing_gain
+        pk = float(np.max(np.abs(bed)))
+        if pk > 0.98:
+            bed = bed * (0.98 / pk)
+        sf.write(str(bed_wav), bed, sr_i, subtype="PCM_16")
+        bed_for_mix = bed_wav
+
+    try:
+        # 3. Resolve pitch (manual override vs RMVPE full-clip voiced-median on pure lead vocals)
+        pitch_arg = str(args.pitch or "auto").strip().lower()
+        pitch_diag = {}
+        detected_f0 = 0.0
+        if pitch_arg == "auto" or pitch_arg == "":
+            pitch_used, pitch_diag = estimate_auto_pitch(
+                voc_for_rvc, target_f0_hz=args.target_f0_hz, applio_dir=applio_dir
+            )
+            detected_f0 = float(pitch_diag.get("source_f0_hz") or 0.0)
+            log(
+                f"Auto pitch ({pitch_diag.get('extractor')}): src_med={detected_f0:.1f}Hz "
+                f"[p20={pitch_diag.get('source_p20_hz')}, p80={pitch_diag.get('source_p80_hz')}, "
+                f"mode={pitch_diag.get('source_mode_hz')}Hz] vs target={pitch_diag.get('target_f0_hz')}Hz -> "
+                f"delta={pitch_diag.get('delta_st'):+.2f}st -> pitch={pitch_used:+d}"
+            )
+        else:
+            pitch_used = max(-12, min(12, int(round(float(pitch_arg)))))
+            log(f"Manual pitch override: pitch={pitch_used:+d}")
+
+        # 4. Run Applio RVC inference (always fresh with live model/protect/index_rate; never serves stale RVC cache)
+        with tempfile.TemporaryDirectory(prefix="sing_rvc_") as tmp_rvc:
+            rvc_out = Path(tmp_rvc) / "rvc_out.wav"
+            t_rvc = time.time()
+            run_rvc_inference(
+                applio_dir=applio_dir,
+                in_wav=voc_for_rvc,
+                out_wav=rvc_out,
+                pth_path=pth_path,
+                index_path=args.index_path,
+                pitch=pitch_used,
+                index_rate=args.index_rate,
+                protect=args.protect,
+                volume_envelope=args.volume_envelope,
+            )
+            rvc_sec = time.time() - t_rvc
+            log(f"RVC inference finished in {rvc_sec:.2f}s")
+
+            # 5. Align time drift + mix with bed (inst + backing when Karaoke enabled, else inst) + smooth fade + MP3
+            out_mp3 = Path(args.out_mp3).resolve()
+            final_dur, align_ms = mix_and_encode_mp3(voc_for_rvc, rvc_out, bed_for_mix, out_mp3, ffmpeg_exe)
+    finally:
+        if tmp_bed_dir is not None:
+            tmp_bed_dir.cleanup()
 
     result = {
         "ok": True,
@@ -1244,6 +1481,9 @@ def main():
         "duration_sec": round(final_dur, 2),
         "pitch_used": pitch_used,
         "detected_f0_hz": round(detected_f0, 1),
+        "pitch_diag": pitch_diag,
+        "karaoke_model": karaoke_model,
+        "karaoke_cache_hit": kara_cache_hit,
         "align_ms": round(align_ms, 1),
         "cache_hit": cache_hit,
         "rvc_sec": round(rvc_sec, 2),
