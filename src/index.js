@@ -968,6 +968,7 @@ function dispatchAsyncSingCover(event, chatKey, singDirective, botName) {
         startSec: singDirective.startSec,
         durationSec: singDirective.durationSec,
         pitch: singDirective.pitch,
+        genre: singDirective.genre,
         singConfig: config.sing,
         log,
       });

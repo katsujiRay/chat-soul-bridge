@@ -119,7 +119,7 @@ export function parseTimeSeconds(raw) {
 export function extractInlineSingDirective(raw) {
   const str = String(raw || '');
   if (!/\[sing\s*[:：=]/i.test(str)) {
-    return { active: false, query: '', startSec: -1, durationSec: 0, pitch: 'auto', text: str.trim() };
+    return { active: false, query: '', startSec: -1, durationSec: 0, pitch: 'auto', genre: '', text: str.trim() };
   }
 
   let active = false;
@@ -127,6 +127,7 @@ export function extractInlineSingDirective(raw) {
   let startSec = -1;
   let durationSec = 0;
   let pitch = 'auto';
+  let genre = '';
 
   const cleaned = str
     .replace(SING_DIRECTIVE_RE, (_, payload) => {
@@ -137,7 +138,7 @@ export function extractInlineSingDirective(raw) {
 
       let songPart = '';
       for (const seg of segments) {
-        const kv = seg.match(/^(start|from|at|dur|duration|len|pitch|key)\s*[:：=]\s*(.+)$/i);
+        const kv = seg.match(/^(start|from|at|dur|duration|len|pitch|key|genre|style)\s*[:：=]\s*(.+)$/i);
         if (kv) {
           const k = kv[1].toLowerCase();
           const v = kv[2].trim();
@@ -154,6 +155,9 @@ export function extractInlineSingDirective(raw) {
               const pv = Number(v);
               if (Number.isFinite(pv)) pitch = String(Math.max(-12, Math.min(12, Math.round(pv))));
             }
+          } else if (k === 'genre' || k === 'style') {
+            const gv = v.toLowerCase();
+            if (['auto', 'fast', 'ballad'].includes(gv)) genre = gv;
           }
           continue;
         }
@@ -184,7 +188,7 @@ export function extractInlineSingDirective(raw) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  return { active, query, startSec, durationSec, pitch, text: cleaned };
+  return { active, query, startSec, durationSec, pitch, genre, text: cleaned };
 }
 
 /** 剥离文本中的 `[sing:...]` 标签（避免污染 context.db 或漏到 QQ） */
@@ -347,6 +351,7 @@ export async function runSingCover({
   startSec = -1,
   durationSec = 0,
   pitch = 'auto',
+  genre = '',
   singConfig = {},
   sharedRoot = '',
   log = () => {},
@@ -383,10 +388,20 @@ export async function runSingCover({
   const uvrModel = String(singConfig.uvrModel || 'UVR-MDX-NET-Voc_FT.onnx').trim();
   const karaokeModel =
     singConfig.karaokeModel === undefined ? 'UVR_MDXNET_KARA_2.onnx' : String(singConfig.karaokeModel || '').trim();
+  const deReverbModel = String(singConfig.deReverbModel || '').trim();
   const backingGain = Number.isFinite(Number(singConfig.backingGain)) ? Number(singConfig.backingGain) : 0.82;
   const targetF0Hz = Number.isFinite(Number(singConfig.targetF0Hz)) && Number(singConfig.targetF0Hz) > 80
     ? Number(singConfig.targetF0Hz)
     : 355;
+  const polishEnabled = singConfig.polishEnabled !== false;
+  const rawGenre = String(genre || singConfig.polishGenre || 'auto').trim().toLowerCase();
+  const polishGenre = ['auto', 'fast', 'ballad'].includes(rawGenre) ? rawGenre : 'auto';
+  const polishLowShelfDb = Number.isFinite(Number(singConfig.polishLowShelfDb))
+    ? Number(singConfig.polishLowShelfDb)
+    : 0.0;
+  const polishReverbWet = Number.isFinite(Number(singConfig.polishReverbWet))
+    ? Number(singConfig.polishReverbWet)
+    : -1;
   const sourcePriority = ['youtube_first', 'bilibili_first', 'local_first'].includes(String(singConfig.sourcePriority || '').trim())
     ? String(singConfig.sourcePriority).trim()
     : 'youtube_first';
@@ -420,8 +435,13 @@ export async function runSingCover({
       '--protect', String(protect),
       '--uvr-model', uvrModel,
       '--karaoke-model', karaokeModel,
+      '--dereverb-model', deReverbModel,
       '--backing-gain', String(backingGain),
       '--target-f0-hz', String(targetF0Hz),
+      '--polish-enabled', polishEnabled ? 'true' : 'false',
+      '--polish-genre', polishGenre,
+      '--polish-low-shelf-db', String(polishLowShelfDb),
+      '--polish-reverb-wet', String(polishReverbWet),
       '--source-priority', sourcePriority,
       ...(cookiesFile ? ['--cookies-file', cookiesFile] : []),
     ];
@@ -497,8 +517,13 @@ export async function runSingCover({
     }
 
     const meta = res.meta || {};
+    const warnings = Array.isArray(meta.warnings) ? meta.warnings.filter(Boolean) : [];
+    if (warnings.length > 0) {
+      log(`[sing] 翻唱告警 (${cleanQuery}): ${warnings.join(' | ')}`);
+    }
+    const polishInfo = meta.polish || {};
     appendSingDebugLog(
-      `OK query="${cleanQuery}" title="${meta.title || cleanQuery}" dur=${meta.duration_sec}s pitch=${meta.pitch_used} align=${meta.align_ms}ms cache=${meta.cache_hit} rvc=${meta.rvc_sec}s total=${meta.elapsed_sec}s bytes=${buffer.length}`
+      `OK query="${cleanQuery}" title="${meta.title || cleanQuery}" dur=${meta.duration_sec}s pitch=${meta.pitch_used} align=${meta.align_ms}ms cache=${meta.cache_hit} polish=${polishInfo.engine || 'off'}(${polishInfo.effective_genre || '-'},wet=${polishInfo.reverb_wet ?? '-'},ls=${polishInfo.low_shelf_db ?? '-'}) rvc=${meta.rvc_sec}s total=${meta.elapsed_sec}s bytes=${buffer.length}${warnings.length ? ` warn="${warnings.join('; ')}"` : ''}`
     );
     return {
       ok: true,
@@ -511,6 +536,8 @@ export async function runSingCover({
       detectedF0Hz: Number(meta.detected_f0_hz || 0),
       alignMs: Number(meta.align_ms || 0),
       cacheHit: Boolean(meta.cache_hit),
+      polish: polishInfo,
+      warnings,
       rvcSec: Number(meta.rvc_sec || 0),
       elapsedSec: Number(meta.elapsed_sec || 0),
     };

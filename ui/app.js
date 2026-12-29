@@ -41,6 +41,7 @@ const SELECT_OPTIONS = {
   'autoRecall.mode': ['http_only', 'always', 'persistent_only', 'off'],
   'autoMemory.mode': ['http_only', 'always', 'persistent_only', 'off'],
   'sing.sourcePriority': ['youtube_first', 'bilibili_first', 'local_first'],
+  'sing.polishGenre': ['auto', 'fast', 'ballad'],
   'sing.karaokeModel': [
     'UVR_MDXNET_KARA_2.onnx',
     'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt',

@@ -2,14 +2,23 @@
 Autonomous RVC Singing Pipeline Worker (scripts/sing_pipeline.py)
 
 Pipeline:
-  1. Resolve song source (local library -> Bilibili URL/BV -> Bilibili search via yt-dlp)
+  1. Resolve song source (YouTube / Bilibili UPOS / local library via configurable priority)
   2. Auto-locate chorus window (unless --start specified) + extract padded candidate clip
-  3. Separate Vocals & Instrumental via UVR-MDX-NET-Voc_FT.onnx (cached per song+segment)
+  3. Tier-1 Vocal/Instrumental separation via UVR-MDX-NET-Voc_FT.onnx (cached per song+segment+model fp)
   4. Snap cut start/end to natural vocal phrase silence valleys + preserve 0.30s lead-in breath
-  5. Robust F0 auto-pitch estimation (with manual --pitch override)
-  6. Applio RVC inference (RMVPE + ContentVec + protect=0.35, clean_audio=False)
-  7. Envelope cross-correlation time-drift alignment (+-250ms) + studio mix + smooth fade-in/out
-  8. Encode crisp 128k stereo MP3 and print SING_RESULT_JSON:{...}
+  5. Optional Tier-2 Karaoke separation via UVR_MDXNET_KARA_2.onnx (lead vs backing; ~10x cleaner than 1-stage)
+  6. Optional De-Reverb (default OFF; only enable stronger models after verifying >= 6 dB inter-phrase pause decay; fail-open)
+  7. Unified RMVPE full-clip voiced-median F0 auto-pitch estimation (with manual --pitch override)
+  8. Applio RVC inference (RMVPE + ContentVec + RefineGAN 32k / HiFi-GAN, protect=0.33, clean_audio=False)
+  9. Pre-polish dry envelope cross-correlation drift alignment (+-250ms)
+ 10. Real-time uncached Pedalboard studio polish (fail-open, fixed order):
+       Highpass(90Hz) -> LowShelf(240Hz, role-configurable 0~+1.5dB) -> Peak(4200Hz, -1.5dB, Q=1.4; NO 7200Hz cut)
+       -> Compressor(-18dB, 2.2:1, attack=15ms, release=120ms)
+       -> Reverb(room=0.22, damp=0.48, wet=0.09 fast / 0.15 ballad, auto-detected or explicit --polish-genre)
+       -> Limiter(-1.0dB)
+     Note: 32k RefineGAN (16kHz Nyquist) sounds clean and balanced in full arrangements, while pure acapella
+     or sparse arrangements may exhibit less 12-15kHz high-frequency airiness.
+ 11. Post-EQ active-RMS loudness matching + studio mix + smooth fade-in/out + 128k stereo MP3
 """
 import argparse
 import hashlib
@@ -46,6 +55,132 @@ def run_ffmpeg(ffmpeg_exe: str, args: list[str]):
 
 def rms_val(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x * x) + 1e-12))
+
+
+def active_rms_val(x: np.ndarray, sr: int) -> float:
+    """Compute active-frame RMS (above -18.4 dB of 95th percentile) so silence/reverb tails don't skew mix gain."""
+    mono = x.mean(axis=1) if x.ndim == 2 else x
+    env = compute_rms_envelope(mono, sr, hop_sec=0.02)
+    if len(env) == 0:
+        return rms_val(x)
+    pk = float(np.percentile(env, 95)) + 1e-6
+    mask = env >= pk * 0.12
+    if int(np.sum(mask)) >= 5:
+        return float(np.sqrt(np.mean(env[mask] ** 2) + 1e-12))
+    return rms_val(x)
+
+
+def classify_track_genre(inst_audio: np.ndarray, sr: int) -> tuple[str, dict]:
+    """
+    Transparent, deterministic fast-vs-ballad accompaniment classifier (~0.1s):
+      - Resamples instrumental bed to 16 kHz mono and computes spectral-flux onset strength (librosa)
+      - Ballads (e.g. Xiyan, Shadolisi): mean_oenv ~0.55-0.60, p90_oenv ~1.1-1.5
+      - Fast/percussive/DJ tracks (e.g. Growl, Pipaqu): mean_oenv ~1.15-1.30, p90_oenv ~3.4-4.3
+      - Classifies as 'fast' if p90_oenv >= 2.2 or mean_oenv >= 0.90, else 'ballad'.
+    Can always be explicitly overridden via --polish-genre fast|ballad or --polish-reverb-wet.
+    """
+    mono = inst_audio.mean(axis=1) if inst_audio.ndim == 2 else inst_audio
+    if len(mono) < sr // 2:
+        return "ballad", {"p90_oenv": 0.0, "mean_oenv": 0.0, "rule": "short_fallback"}
+    try:
+        import librosa
+
+        m16 = librosa.resample(mono.astype(np.float32), orig_sr=sr, target_sr=16000) if sr != 16000 else mono.astype(np.float32)
+        oenv = librosa.onset.onset_strength(y=m16, sr=16000, hop_length=256)
+        mean_oenv = float(np.mean(oenv))
+        p90_oenv = float(np.percentile(oenv, 90))
+        is_fast = (p90_oenv >= 2.2) or (mean_oenv >= 0.90)
+        genre = "fast" if is_fast else "ballad"
+        return genre, {
+            "p90_oenv": round(p90_oenv, 2),
+            "mean_oenv": round(mean_oenv, 2),
+            "rule": "spectral_flux_oenv",
+        }
+    except Exception:
+        # Fallback if librosa unavailable
+        env = compute_rms_envelope(mono, sr, hop_sec=0.02)
+        p95 = float(np.percentile(env, 95)) + 1e-6
+        flux = np.maximum(0.0, np.diff(env))
+        sharp = float(np.sum(flux >= p95 * 0.22)) / max(0.5, len(mono) / float(sr))
+        genre = "fast" if sharp >= 2.2 else "ballad"
+        return genre, {"sharp_onsets_per_sec": round(sharp, 2), "rule": "rms_flux_fallback"}
+
+
+def apply_studio_polish(
+    rvc_stereo: np.ndarray,
+    sr: int,
+    *,
+    enabled: bool = True,
+    low_shelf_db: float = 0.0,
+    reverb_wet: float = 0.12,
+    warnings: list[str] | None = None,
+) -> tuple[np.ndarray, dict]:
+    """
+    Real-time uncached Pedalboard studio vocal polish chain (fail-open, fixed DSP order):
+      1. HighpassFilter(90 Hz)
+      2. LowShelfFilter(240 Hz, gain_db=low_shelf_db, Q=0.707)  [0~+0.5 dB girl/young; +1.0~+1.5 dB mature/male]
+      3. PeakFilter(4200 Hz, -1.5 dB, Q=1.4)                    [NO 7200 Hz cut to protect 32k brightness]
+      4. Compressor(-18 dB, ratio=2.2, attack=15 ms, release=120 ms)
+      5. Reverb(room_size=0.22, damping=0.48, wet_level=reverb_wet, dry_level=1.0 - reverb_wet*0.45, width=0.80)
+      6. Limiter(-1.0 dB, release=60 ms)
+    """
+    meta = {
+        "enabled": bool(enabled),
+        "engine": "bypass",
+        "low_shelf_db": round(float(low_shelf_db), 2),
+        "reverb_wet": round(float(reverb_wet), 3),
+    }
+    if not enabled:
+        return rvc_stereo.astype(np.float32, copy=False), meta
+
+    try:
+        from pedalboard import (
+            Compressor,
+            HighpassFilter,
+            Limiter,
+            LowShelfFilter,
+            PeakFilter,
+            Pedalboard,
+            Reverb,
+        )
+
+        wet = max(0.0, min(0.35, float(reverb_wet)))
+        ls_db = max(-3.0, min(3.0, float(low_shelf_db)))
+        plugins = [HighpassFilter(cutoff_frequency_hz=90.0)]
+        if abs(ls_db) >= 0.05:
+            plugins.append(LowShelfFilter(cutoff_frequency_hz=240.0, gain_db=ls_db, q=0.707))
+        plugins.extend(
+            [
+                PeakFilter(cutoff_frequency_hz=4200.0, gain_db=-1.5, q=1.4),
+                Compressor(threshold_db=-18.0, ratio=2.2, attack_ms=15.0, release_ms=120.0),
+                Reverb(
+                    room_size=0.22,
+                    damping=0.48,
+                    wet_level=wet,
+                    dry_level=max(0.75, 1.0 - wet * 0.45),
+                    width=0.80,
+                ),
+                Limiter(threshold_db=-1.0, release_ms=60.0),
+            ]
+        )
+        board = Pedalboard(plugins)
+        # pedalboard expects (channels, samples) float32
+        x = np.ascontiguousarray(rvc_stereo.T, dtype=np.float32)
+        y = board(x, sr)
+        out = np.ascontiguousarray(y.T, dtype=np.float32)
+        meta["engine"] = "pedalboard"
+        meta["chain"] = (
+            f"HP(90Hz)->LowShelf(240Hz,{ls_db:+.1f}dB)->Peak(4200Hz,-1.5dB,Q1.4)"
+            f"->Comp(-18dB,2.2:1)->Reverb(room=0.22,damp=0.48,wet={wet:.2f})->Limiter(-1dB)"
+        )
+        return out, meta
+    except Exception as exc:
+        msg = f"Pedalboard polish fail-open (bypassed): {exc}"
+        log(msg)
+        if warnings is not None:
+            warnings.append(msg)
+        meta["engine"] = "fail_open_bypass"
+        return rvc_stereo.astype(np.float32, copy=False), meta
 
 
 def compute_rms_envelope(mono: np.ndarray, sr: int, hop_sec: float = 0.01) -> np.ndarray:
@@ -1153,20 +1288,51 @@ def align_vocal_drift(orig_v: np.ndarray, rvc_v: np.ndarray, sr: int, max_lag_ms
     return out, lag_ms
 
 
+def separate_dereverb_stem(voc_wav: Path, out_dir: Path, dereverb_model: str, uvr_dir: Path) -> Path:
+    """Run optional UVR de-reverb model and return the dry/no-reverb output stem."""
+    from audio_separator.separator import Separator
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sep = Separator(
+        output_dir=str(out_dir),
+        output_format="wav",
+        model_file_dir=str(uvr_dir),
+    )
+    sep.load_model(model_filename=dereverb_model)
+    out_files = sep.separate(str(voc_wav))
+    dry_path = None
+    for f in out_files:
+        p = Path(f) if os.path.isabs(f) else out_dir / f
+        low = p.name.lower()
+        if any(k in low for k in ("(no reverb)", "(noreverb)", "(dry)", "(no_reverb)")):
+            dry_path = p
+            break
+    if not dry_path:
+        raise RuntimeError(f"De-reverb 分离未找到无混响干声轨: {out_files}")
+    return dry_path
+
+
 def mix_and_encode_mp3(
     orig_voc_path: Path,
     rvc_voc_path: Path,
     inst_path: Path,
     out_mp3_path: Path,
     ffmpeg_exe: str,
-) -> tuple[float, float]:
+    *,
+    polish_enabled: bool = True,
+    polish_genre: str = "auto",
+    polish_low_shelf_db: float = 0.0,
+    polish_reverb_wet: float = -1.0,
+    warnings: list[str] | None = None,
+) -> tuple[float, float, dict]:
     orig_v, _ = sf.read(str(orig_voc_path), dtype="float32")
     inst, sr_i = sf.read(str(inst_path), dtype="float32")
 
     with tempfile.TemporaryDirectory(prefix="sing_mix_") as tmp_dir:
-        tmp_wet = Path(tmp_dir) / "rvc_wet.wav"
+        tmp_rvc_rs = Path(tmp_dir) / "rvc_44k.wav"
         tmp_mix = Path(tmp_dir) / "mixed.wav"
-        # Resample RVC vocal to instrumental sample rate + gentle sub-85Hz cleanup + subtle studio sheen
+        # Clean resample of RVC output (32k/40k -> instrumental sr_i stereo, NO aecho!)
+        af_args = ["-af", "highpass=f=90"] if not polish_enabled else []
         run_ffmpeg(
             ffmpeg_exe,
             [
@@ -1176,36 +1342,63 @@ def mix_and_encode_mp3(
                 str(sr_i),
                 "-ac",
                 "2",
-                "-af",
-                "highpass=f=85,aecho=0.8:0.88:35|70:0.16|0.09",
+                *af_args,
                 "-c:a",
                 "pcm_s16le",
-                str(tmp_wet),
+                str(tmp_rvc_rs),
             ],
         )
-        rvc_v, _ = sf.read(str(tmp_wet), dtype="float32")
+        rvc_raw, _ = sf.read(str(tmp_rvc_rs), dtype="float32")
 
         if inst.ndim == 1:
             inst = np.stack([inst, inst], axis=1)
-        if rvc_v.ndim == 1:
-            rvc_v = np.stack([rvc_v, rvc_v], axis=1)
+        if rvc_raw.ndim == 1:
+            rvc_raw = np.stack([rvc_raw, rvc_raw], axis=1)
         if orig_v.ndim == 1:
             orig_v = np.stack([orig_v, orig_v], axis=1)
 
-        n = min(len(inst), len(rvc_v), len(orig_v))
+        n = min(len(inst), len(rvc_raw), len(orig_v))
         inst = inst[:n]
-        rvc_v = rvc_v[:n]
+        rvc_raw = rvc_raw[:n]
         orig_v = orig_v[:n]
 
-        # Envelope cross-correlation alignment (+-250ms)
-        rvc_aligned, align_ms = align_vocal_drift(orig_v, rvc_v, sr_i, max_lag_ms=250.0)
+        # 1. Align RVC dry vocal drift BEFORE reverb polish so tails never smear cross-correlation
+        rvc_aligned, align_ms = align_vocal_drift(orig_v, rvc_raw, sr_i, max_lag_ms=250.0)
 
-        # Match RVC vocal loudness to original separated vocal (+0.8dB slight presence)
-        gain = (rms_val(orig_v) / max(rms_val(rvc_aligned), 1e-6)) * 1.10
-        gain = min(max(gain, 0.35), 4.0)
-        mixed = inst * 0.92 + rvc_aligned * gain
+        # 2. Resolve polish genre & reverb wet (explicit override beats auto-classifier)
+        req_genre = str(polish_genre or "auto").strip().lower()
+        auto_genre, genre_diag = classify_track_genre(inst, sr_i)
+        eff_genre = req_genre if req_genre in ("fast", "ballad") else auto_genre
+        default_wet = 0.09 if eff_genre == "fast" else 0.15
+        eff_wet = float(polish_reverb_wet) if (polish_reverb_wet is not None and float(polish_reverb_wet) >= 0.0) else default_wet
 
-        # Smooth fade-in (0.6s) + fade-out (1.5s)
+        # 3. Real-time uncached Pedalboard studio polish (fail-open)
+        rvc_polished, polish_meta = apply_studio_polish(
+            rvc_aligned,
+            sr_i,
+            enabled=polish_enabled,
+            low_shelf_db=polish_low_shelf_db,
+            reverb_wet=eff_wet,
+            warnings=warnings,
+        )
+        polish_meta["requested_genre"] = req_genre
+        polish_meta["effective_genre"] = eff_genre
+        polish_meta["genre_diag"] = genre_diag
+        log(
+            f"Studio polish ({polish_meta['engine']}): genre={eff_genre} (req={req_genre}, "
+            f"p90_oenv={genre_diag.get('p90_oenv')}, mean_oenv={genre_diag.get('mean_oenv')}), "
+            f"low_shelf={polish_low_shelf_db:+.1f}dB, wet={eff_wet:.2f}"
+        )
+
+        # 4. Post-EQ active-RMS loudness matching (prevents EQ/reverb from shifting vocal/bed balance)
+        orig_act_rms = active_rms_val(orig_v, sr_i)
+        rvc_act_rms = active_rms_val(rvc_polished, sr_i)
+        gain = (orig_act_rms / max(rvc_act_rms, 1e-6)) * 1.08
+        gain = min(max(gain, 0.35), 3.5)
+        polish_meta["mix_gain"] = round(gain, 3)
+        mixed = inst * 0.92 + rvc_polished * gain
+
+        # 5. Smooth fade-in (0.6s) + fade-out (1.5s)
         fade_in_n = min(int(round(0.6 * sr_i)), n // 6)
         fade_out_n = min(int(round(1.5 * sr_i)), n // 4)
         if fade_in_n > 0:
@@ -1215,7 +1408,7 @@ def mix_and_encode_mp3(
             ramp_out = np.linspace(1.0, 0.0, fade_out_n, dtype=np.float32)[:, None]
             mixed[-fade_out_n:] *= ramp_out
 
-        # Soft peak limiter (zero digital clipping)
+        # 6. Soft peak limiter (zero digital clipping)
         peak = float(np.max(np.abs(mixed)))
         if peak > 0.95:
             mixed = mixed * (0.95 / peak)
@@ -1234,7 +1427,7 @@ def mix_and_encode_mp3(
                 str(out_mp3_path),
             ],
         )
-        return n / sr_i, align_ms
+        return n / sr_i, align_ms, polish_meta
 
 
 def main():
@@ -1253,8 +1446,17 @@ def main():
     parser.add_argument("--protect", type=float, default=0.33)
     parser.add_argument("--uvr-model", default="UVR-MDX-NET-Voc_FT.onnx")
     parser.add_argument("--karaoke-model", default="UVR_MDXNET_KARA_2.onnx", help="Optional lead/backing separator model (empty to disable)")
+    parser.add_argument(
+        "--dereverb-model",
+        default="",
+        help="Optional pre-RVC de-reverb model (default OFF; only enable stronger models verified to drop inter-phrase pause tail >= 6 dB; fail-open)",
+    )
     parser.add_argument("--backing-gain", type=float, default=0.82, help="Backing vocal mix gain when karaoke separation is enabled")
     parser.add_argument("--target-f0-hz", type=float, default=355.0, help="Target voice model RMVPE voiced-median F0 (Hz) for auto-pitch")
+    parser.add_argument("--polish-enabled", default="true", help="Enable real-time uncached Pedalboard studio polish ('true'/'false')")
+    parser.add_argument("--polish-genre", default="auto", choices=["auto", "fast", "ballad"], help="Reverb wet preset: auto-detected from accompaniment or explicit fast/ballad")
+    parser.add_argument("--polish-low-shelf-db", type=float, default=0.0, help="LowShelf 240Hz dB (0~+0.5 girl/young, +1.0~+1.5 mature/male)")
+    parser.add_argument("--polish-reverb-wet", type=float, default=-1.0, help="Optional manual reverb wet override (0..0.35; <0 uses genre default 0.09/0.15)")
     parser.add_argument("--uvr-dir", default="")
     parser.add_argument("--cookies-file", default="", help="Optional Netscape cookies.txt or raw Cookie line")
     parser.add_argument(
@@ -1429,6 +1631,38 @@ def main():
         sf.write(str(bed_wav), bed, sr_i, subtype="PCM_16")
         bed_for_mix = bed_wav
 
+    warnings_list: list[str] = []
+
+    # 2.8 Optional De-Reverb (default OFF; fail-open with warning propagation)
+    # Gate note: Reverb_HQ_By_FoxJoy only removed ~0.1% energy (-1.15 dB pause decay) at 12.9s cold cost
+    # (6.3s load + 6.6s infer). Only enable a stronger de-reverb model after verifying >= 6 dB pause decay.
+    dereverb_model = str(args.dereverb_model or "").strip()
+    dereverb_cache_hit = False
+    if dereverb_model:
+        try:
+            dr_fp = _model_file_fingerprint(uvr_dir, dereverb_model)
+            src_tag = f"k{_model_file_fingerprint(uvr_dir, karaoke_model)}" if karaoke_model else "raw"
+            dr_dir = seg_dir / f"derev_{src_tag}_{dr_fp}"
+            dr_wav = dr_dir / "lead_derev.wav"
+            if dr_wav.exists() and dr_wav.stat().st_size > 10000:
+                dereverb_cache_hit = True
+                log(f"De-reverb cache HIT: {dr_dir.name} ({dereverb_model})")
+            else:
+                dr_dir.mkdir(parents=True, exist_ok=True)
+                log(f"Running optional De-reverb ({dereverb_model}) on lead vocal...")
+                with tempfile.TemporaryDirectory(prefix="sing_derev_") as tmp_dr:
+                    t_dr = time.time()
+                    dry_tmp = separate_dereverb_stem(voc_for_rvc, Path(tmp_dr), dereverb_model, uvr_dir)
+                    shutil.copy2(str(dry_tmp), str(dr_wav))
+                    log(f"De-reverb finished in {time.time() - t_dr:.1f}s")
+            voc_for_rvc = dr_wav
+        except Exception as dr_exc:
+            warn_msg = f"De-reverb fail-open ({dereverb_model}): {dr_exc}"
+            log(warn_msg)
+            warnings_list.append(warn_msg)
+
+    polish_enabled = str(args.polish_enabled or "true").strip().lower() not in ("0", "false", "no", "off")
+
     try:
         # 3. Resolve pitch (manual override vs RMVPE full-clip voiced-median on pure lead vocals)
         pitch_arg = str(args.pitch or "auto").strip().lower()
@@ -1467,9 +1701,20 @@ def main():
             rvc_sec = time.time() - t_rvc
             log(f"RVC inference finished in {rvc_sec:.2f}s")
 
-            # 5. Align time drift + mix with bed (inst + backing when Karaoke enabled, else inst) + smooth fade + MP3
+            # 5. Align drift + real-time Pedalboard polish + active-RMS mix + smooth fade + MP3
             out_mp3 = Path(args.out_mp3).resolve()
-            final_dur, align_ms = mix_and_encode_mp3(voc_for_rvc, rvc_out, bed_for_mix, out_mp3, ffmpeg_exe)
+            final_dur, align_ms, polish_meta = mix_and_encode_mp3(
+                voc_for_rvc,
+                rvc_out,
+                bed_for_mix,
+                out_mp3,
+                ffmpeg_exe,
+                polish_enabled=polish_enabled,
+                polish_genre=args.polish_genre,
+                polish_low_shelf_db=args.polish_low_shelf_db,
+                polish_reverb_wet=args.polish_reverb_wet,
+                warnings=warnings_list,
+            )
     finally:
         if tmp_bed_dir is not None:
             tmp_bed_dir.cleanup()
@@ -1484,6 +1729,10 @@ def main():
         "pitch_diag": pitch_diag,
         "karaoke_model": karaoke_model,
         "karaoke_cache_hit": kara_cache_hit,
+        "dereverb_model": dereverb_model,
+        "dereverb_cache_hit": dereverb_cache_hit,
+        "polish": polish_meta,
+        "warnings": warnings_list,
         "align_ms": round(align_ms, 1),
         "cache_hit": cache_hit,
         "rvc_sec": round(rvc_sec, 2),

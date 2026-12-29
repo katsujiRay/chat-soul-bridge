@@ -363,12 +363,22 @@ export const DEFAULT_CONFIG = {
     cookiesFile: '',
     uvrModel: 'UVR-MDX-NET-Voc_FT.onnx',
     karaokeModel: 'UVR_MDXNET_KARA_2.onnx',
+    // Default OFF: FoxJoy only dropped inter-phrase pause tails by -1.15 dB at 12.9s cold cost;
+    // only enable a stronger de-reverb model after verifying >= 6 dB pause decay. Fail-open with warning.
+    deReverbModel: '',
     backingGain: 0.82,
     targetF0Hz: 355,
     defaultDurationSec: 35,
     indexRate: 0.35,
     volumeEnvelope: 0.25,
     protect: 0.33,
+    // Uncached real-time Pedalboard studio polish (fail-open):
+    // Highpass(90Hz) -> LowShelf(240Hz, role-configurable) -> Peak(4200Hz, -1.5dB, Q=1.4; no 7200Hz cut)
+    // -> Compressor(-18dB, 2.2:1) -> Reverb(room=0.22, damp=0.48, wet=0.09 fast / 0.15 ballad) -> Limiter(-1dB)
+    polishEnabled: true,
+    polishGenre: 'auto',
+    polishLowShelfDb: 0.0,
+    polishReverbWet: -1,
     timeoutMs: 300000,
     ownerOnly: true,
     privateEnabled: true,
