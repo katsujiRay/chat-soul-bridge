@@ -108,17 +108,17 @@ const TOOL_BUCKETS = {
   },
   todo: {
     desc: '对方让你提醒某事、约定待办、完成或查询待办清单',
-    tools: ['chat_todo', 'get_current_time'],
+    tools: ['chat_todo'],
     playful: false,
     cooldownMs: 0,
-    nudge: () => '涉及提醒或约定事项，可顺手调 chat_todo 记下/核对/划掉',
+    nudge: () => '涉及提醒或约定事项，可顺手调 chat_todo 记下/核对/划掉（上下文已有时间，勿额外调 get_current_time）',
   },
   memory: {
     desc: '对方透露了重要长期偏好/人际关系/雷区，或明确让你记在小本本里',
     tools: ['memory_save', 'memory_list', 'memory_delete', 'chat_impression_read', 'chat_impression_update'],
     playful: false,
     cooldownMs: 0,
-    nudge: () => '涉及重要偏好或熟人变化，可顺手调 memory_save 或 chat_impression_update 记牢',
+    nudge: () => '涉及主人长期稳定偏好可调 memory_save，涉及具体某人的性格/外号/关系变化才调 chat_impression_update',
   },
   forward: {
     desc: '需要展开/打包转发聊天记录，或群里出现爆笑名场面且主人不在场适合私聊打小报告',
@@ -127,15 +127,14 @@ const TOOL_BUCKETS = {
       'chat_get_forward_msg',
       'chat_dm_owner',
       'chat_send_to_group',
-      'chat_reply_message',
     ],
     playful: false,
     cooldownMs: 20 * 60 * 1000,
     nudge: ({ isGroup, isOwnerPrivate, hasForwardTag }) => {
       if (hasForwardTag) return '消息含合并转发，如需细看可调 chat_get_forward_msg';
-      if (isGroup) return '群里热闹或需搬运记录，可顺手调 chat_dm_owner / chat_forward_messages 给主人分享';
-      if (isOwnerPrivate) return '如需跨群带话或转发记录，可调 chat_send_to_group / chat_forward_messages';
-      return '如需引用或转发记录，可用 chat_reply_message / chat_forward_messages';
+      if (isGroup) return '群里热闹时：原样搬运已有消息给主人用 chat_forward_messages(target_type="private")，自己新说一句悄悄话用 chat_dm_owner';
+      if (isOwnerPrivate) return '原样转发记录到群用 chat_forward_messages(target_type="group")，自己带一句新话到群用 chat_send_to_group';
+      return '精准引用某条消息请在回复首行写 [reply:消息ID]，转发已有记录用 chat_forward_messages';
     },
   },
   mood: {
@@ -145,7 +144,7 @@ const TOOL_BUCKETS = {
     cooldownMs: 5 * 60 * 1000,
     nudge: ({ isOwnerPrivate }) =>
       isOwnerPrivate
-        ? '如果真有情绪起伏或走心互动，记得顺手调 chat_mood_adjust / chat_affection_adjust'
+        ? '有真实情绪起伏调 chat_mood_adjust；仅在明显走心/难忘/里程碑或冷落越界时才另调 chat_affection_adjust（普通开心勿双调）'
         : '如果真有明显情绪起伏，记得顺手调 chat_mood_adjust 更新心情',
   },
 };

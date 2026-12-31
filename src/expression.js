@@ -160,6 +160,41 @@ export function buildOneBotMessageWithFaces(text, { replyId = '', enableFace = t
 
 const INLINE_MEME_RE = /\[(?:meme|sticker|表情包)\s*[:：]\s*([^\]]+?)\]/gi;
 
+const INLINE_REPLY_TAG_RE = /\[(?:reply|quote)\s*[:：=＝]\s*(-?\d+)\s*\]/i;
+
+/**
+ * 提取回复首行前 30 字内的首个轻量行内引用指令 `[reply:msg_id]` / `[quote:msg_id]`：
+ * - 仅扫描第一行前 30 字，避免误把正文示例或第 2 条气泡中的字面标签吃掉；
+ * - 仅剥离匹配到的那一个标签，保留正文里其余字面文本；
+ * - 支持全/半角冒号与等号、前后空白、负数 ID 及短语/标点前置。
+ */
+export function extractInlineReplyDirective(raw) {
+  const str = String(raw || '');
+  const nlIdx = str.indexOf('\n');
+  const firstLine = nlIdx >= 0 ? str.slice(0, nlIdx) : str;
+  const m = INLINE_REPLY_TAG_RE.exec(firstLine);
+  if (!m || m.index > 30) {
+    return { replyToMessageId: '', text: str.trim() };
+  }
+  const before = str.slice(0, m.index);
+  const after = str.slice(m.index + m[0].length);
+  let joined;
+  if (!before.trim()) {
+    joined = after.replace(/^[ \t]+/, '');
+  } else if (!after.trim()) {
+    joined = before.replace(/[ \t]+$/, '');
+  } else {
+    const bTrim = before.replace(/[ \t]+$/, '');
+    const aTrim = after.replace(/^[ \t]+/, '');
+    const needSpace = /[A-Za-z0-9]$/.test(bTrim) && /^[A-Za-z0-9]/.test(aTrim);
+    joined = bTrim + (needSpace ? ' ' : '') + aTrim;
+  }
+  return {
+    replyToMessageId: m[1],
+    text: joined.trim(),
+  };
+}
+
 /** 提取文本里的 `[meme:xxx]` 标签（最多 1 张防刷屏），同时返回剥离标签后的干净纯文本 */
 export function extractInlineMemeDirectives(text) {
   const raw = String(text || '');

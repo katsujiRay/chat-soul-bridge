@@ -51,6 +51,7 @@ import {
   decideExpressionHint,
   decideGroupFunShareHint,
   extractInlineMemeDirectives,
+  extractInlineReplyDirective,
   formatIncomingFace,
   recordMemeSent,
   recordOwnerShareSent,
@@ -892,17 +893,6 @@ function splitBurstMessages(text, maxParts = 4, maxChars = 500) {
     return kept;
   }
   return result;
-}
-
-/** 提取模型回复开头的轻量行内引用指令 [reply:msg_id] / [quote:msg_id]（支持负数 ID，全模型零额外轮次通用） */
-function extractInlineReplyDirective(raw) {
-  const str = String(raw || '');
-  const m = str.match(/^\s*\[(?:reply|quote)\s*[:=]\s*(-?\d+)\]\s*/i);
-  if (!m) return { replyToMessageId: '', text: str.trim() };
-  return {
-    replyToMessageId: m[1],
-    text: str.slice(m[0].length).trim(),
-  };
 }
 
 const BUILTIN_CLICHE_ENCYCLOPEDIA_RE =

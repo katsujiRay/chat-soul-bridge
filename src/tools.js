@@ -6,7 +6,7 @@
  *   2. 历史记忆库检索与近期记录（chat_recall / get_recent_messages / get_current_time）
  *   3. 角色形象参考图（get_self_image / send_self_image）
  *   4. 本地表情包百宝箱（meme_list / meme_send / meme_save）
- *   5. Chat 原生互动与跨聊传话（chat_reply_message / chat_dm_owner / chat_send_to_group / chat_send_poke / chat_get_forward_msg / chat_*_stickers）
+ *   5. Chat 原生互动与跨聊传话（chat_dm_owner / chat_send_to_group / chat_send_poke / chat_get_forward_msg / chat_forward_messages / chat_*_stickers）
  *   6. 长期小本本与日记（memory_* / diary_*）
  *
  * 安全设计：
@@ -413,7 +413,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
         type: 'function',
         name: 'web_search',
         description:
-          '联网搜索最新资讯、天气、新闻、热梗、游戏攻略或事实资料。查网络热梗/空耳/黑话时请在 query 里拼接“是什么梗 / 空耳 / 出处 / 萌娘百科”避免搜偏；查懂后闲聊接梗直接吐槽玩梗，禁止背百科报出处。',
+          '【联网搜索】查实时新闻、天气、价格、攻略、百科事实或陌生网络热梗/空耳。什么时候用：需要查公开互联网信息或不懂的梗（查梗请传 intent="meme"）；查完后闲聊接梗直接吐槽玩梗，勿背百科报出处。什么时候不用：查双方以前的聊天记录用 chat_recall；点歌翻唱绝不用本工具，有唱歌权限时用行内 [sing:歌名]。',
         parameters: {
           type: 'object',
           properties: {
@@ -424,7 +424,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
             intent: {
               type: 'string',
               enum: ['general', 'meme'],
-              description: '可选：查网络热梗/空耳/弹幕黑话时填 "meme"，系统会自动拼接“是什么梗 空耳 萌娘百科”。',
+              description: '可选：查网络热梗/空耳/弹幕黑话时填 "meme"，会自动补全查梗词并优先检索萌娘百科。',
             },
           },
           required: ['query'],
@@ -433,13 +433,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       {
         type: 'function',
         name: 'web_fetch',
-        description: '打开并读取一个公开网页链接的正文内容（例如群友发来的文章或搜索结果链接）。',
+        description:
+          '【读网页正文】抓取并读取单个公开 http/https 网页的正文。什么时候用：对方发了文章/文档链接，或需深读 web_search 返回的某条链接正文。什么时候不用：没有具体 URL 时用 web_search；B站/YouTube 唱歌点歌不要抓取网页。',
         parameters: {
           type: 'object',
           properties: {
             url: {
               type: 'string',
-              description: '以 http:// 或 https:// 开头的网页地址。',
+              description: '以 http:// 或 https:// 开头的公开网页地址。',
             },
           },
           required: ['url'],
@@ -452,13 +453,15 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'get_current_time',
-      description: '获取当前的准确日期、星期、时间和时段。',
+      description:
+        '【校准精确时间】获取精确到秒的当前日期、星期与时间。什么时候用：仅当需要精确到秒、跨午夜核对日期或长工具链中途校准时间时调用。什么时候不用：每轮上下文已自带 [当前时间：...]，普通聊天、记待办或问现在几点绝不要多余调用。',
       parameters: { type: 'object', properties: {} },
     },
     {
       type: 'function',
       name: 'chat_recall',
-      description: '从本地 SQLite 历史记忆库（支持全文索引与向量检索）翻查以前聊过的聊天记录或日记。当对方提起“上次”“之前”“还记得吗”或你想确认以前说过什么时调用，不要凭空瞎编。',
+      description:
+        '【搜历史原话】按关键词、发言者或日期跨天检索过往聊天原话（回忆6入口之一）。什么时候用：对方提到“上次/前几天/还记得吗/答应过”或需核实过去某句具体聊天内容。什么时候不用：看刚才几分钟漏掉的连续消息用 get_recent_messages；看今天某群/私聊整体脉络用 chat_summary_read；按时间翻最近完整日记用 diary_read（仅跨多天按关键词搜日记内容才传 source="diary"）；查某人性格档案用 chat_impression_read；看搜出记录里的原图用 chat_view_memory_image。',
       parameters: {
         type: 'object',
         properties: {
@@ -468,11 +471,11 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           scope: {
             type: 'string',
-            description: '可选：只搜私聊填 "private"，只搜群聊填 "group"，不填则全库搜。',
+            description: '可选：只搜私聊填 "private"，只搜群聊填 "group"，留空按当前隐私权限全搜。',
           },
           who: {
             type: 'string',
-            description: '可选：限定某位发言者的 账号。',
+            description: '可选：限定某位发言者的用户 ID。',
           },
           since: {
             type: 'string',
@@ -480,7 +483,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           source: {
             type: 'string',
-            description: '可选："chat"（默认，聊天记录）、"diary"（日记）或 "all"（两边一起搜）。',
+            description: '可选："chat"（默认，聊天原话）、"diary"（仅按关键词跨日记检索）或 "all"。',
           },
           limit: {
             type: 'integer',
@@ -493,13 +496,13 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_summary_read',
       description:
-        '查阅本地今日聊天总结文件（state/summaries.json）。不活跃超 2 小时的群聊（含亲密群）会自动从每轮上下文中撤出正文、仅留 1 行归档路标，但最新总结仍保留在文件里；当对方提起某个安静一段时间的群，或你想快速了解今天各群/私聊的归档总结时调用本工具（严格遵循隐私分区，结果会标明活跃状态与截至时间）。',
+        '【读今日脉络总览】查阅今天各群或私聊的阶段性聊天总结（回忆6入口之一）。什么时候用：对方提起某个安静一段时间的群（看到归档路标）或想快速掌握今天某会话的大致脉络。什么时候不用：查具体某句原话或跨天旧账用 chat_recall；看刚才几分钟逐条消息用 get_recent_messages。',
       parameters: {
         type: 'object',
         properties: {
           group_id: {
             type: 'string',
-            description: '可选：指定要查阅的群号；留空则返回当前场景有权查阅的所有今日总结列表。',
+            description: '可选：指定群号；留空返回当前有权查阅的全部今日总结列表。',
           },
           scope: {
             type: 'string',
@@ -511,7 +514,8 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'get_recent_messages',
-      description: '读取当前群聊或私聊最近收到的聊天记录（含 message_id、发送者、账号、内容），用于了解刚才大家聊了什么或找到要引用的消息。',
+      description:
+        '【看刚才近况】拉取当前会话最近收到的连续消息（含 message_id、发送者与内容，回忆6入口之一）。什么时候用：群里刚刷屏需要补看几分钟内原话，或需要找某条近期消息的 message_id 用于引用/转发。什么时候不用：跨天或按关键词搜旧记录用 chat_recall；看今日归档总结用 chat_summary_read；上下文里已能直接看到所需消息和 msg_id 时不要重复调。',
       parameters: {
         type: 'object',
         properties: {
@@ -524,33 +528,15 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     },
     {
       type: 'function',
-      name: 'chat_reply_message',
-      description: '引用回复某一条具体的 聊天消息。在群里人多、或者要精准回较早的一句话时使用。调用此工具会直接发消息到聊天窗口，不要在最终文本里再重复说一遍同样的话。',
-      parameters: {
-        type: 'object',
-        properties: {
-          message_id: {
-            type: 'string',
-            description: '要引用的消息 message_id（从聊天记录或当前消息里获取）。',
-          },
-          text: {
-            type: 'string',
-            description: '要发送的纯文本回复内容（不要带 Markdown 或动作描写）。',
-          },
-        },
-        required: ['message_id', 'text'],
-      },
-    },
-    {
-      type: 'function',
       name: 'chat_dm_owner',
-      description: '偷偷给主人发一条私聊消息！当群里发生了特别好玩的事、或者你想单独跟主人打小报告/说悄悄话时可以用。别频繁刷屏，真的好玩或有事才发。',
+      description:
+        '【私聊主人新说一句】在群聊中偷偷给主人发一条你自己组织的新私聊消息。什么时候用：群里发生特别好玩的事、想打小报告或有要事单独告诉主人（普通水聊勿打扰）。什么时候不用：要把群里已有消息原样转发或打包给主人时用 chat_forward_messages(target_type="private")；已经在主人私聊窗口时不用。',
       parameters: {
         type: 'object',
         properties: {
           text: {
             type: 'string',
-            description: '要私聊发给主人的纯文本消息（不要带 Markdown 或动作描写）。',
+            description: '要私聊发给主人的纯文本消息（勿带 Markdown 或动作描写）。',
           },
         },
         required: ['text'],
@@ -559,17 +545,18 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_send_to_group',
-      description: '【仅限主人私聊时可用】帮主人把一句话转达/带到指定 群里（例如主人在私聊让你去群里通知事情或替他传话）。不填 group_id 时默认发到主人的信任亲密小群。',
+      description:
+        '【仅限主人私聊：替主人带话到群】帮主人把一段你自己组织的新话转达到指定群里（留空 group_id 默认发到信任亲密小群）。什么时候用：主人在私聊明确让你去群里通知事情或替他传话。什么时候不用：要把已有聊天消息原样转发或打包发到群里时用 chat_forward_messages(target_type="group")。',
       parameters: {
         type: 'object',
         properties: {
           text: {
             type: 'string',
-            description: '要发到群里的纯文本消息（不要带 Markdown 或动作描写）。',
+            description: '要发到群里的纯文本消息（勿带 Markdown 或动作描写）。',
           },
           group_id: {
             type: 'string',
-            description: '可选：目标群号；不填则默认发到信任亲密小群。',
+            description: '可选：目标群号；留空默认发到信任亲密小群。',
           },
         },
         required: ['text'],
@@ -578,13 +565,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_send_poke',
-      description: '给对方发一个 账号 拍一拍（戳一戳），用来回拍或逗熟人玩，别频繁使用。',
+      description:
+        '【拍一拍/戳一戳】给当前会话对象或指定群友发一次戳一戳互动。什么时候用：对方刚戳你、轻松互怼撒娇或对方让你戳一下时。什么时候不用：严肃/低落场景或连续刷屏时勿用。',
       parameters: {
         type: 'object',
         properties: {
           user_id: {
             type: 'string',
-            description: '要戳的 账号；私聊可不填（默认戳当前聊天对象），群聊请填对方 账号。',
+            description: '要戳的用户 ID；私聊可不填（默认戳当前对象），群聊请填对方用户 ID。',
           },
         },
       },
@@ -593,7 +581,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_get_forward_msg',
       description:
-        '读取一条历史 合并转发消息里的具体文字和图片内容（新收到的合并转发系统已自动展开，若翻查旧记录遇到未展开的 [合并转发 id=...] 时调用）。',
+        '【展开旧合并转发】读取一条未展开的历史合并转发消息内的文字与图片。什么时候用：翻旧记录遇到未展开的 [合并转发 id=...] 占位符时。什么时候不用：刚收到的新合并转发系统已自动展开，无需再调。',
       parameters: {
         type: 'object',
         properties: {
@@ -609,7 +597,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_forward_messages',
       description:
-        '帮用户转发聊天消息（支持单条直接转发、按多条 message_id 打包成合并转发卡片，或把多段内容拼成合并转发发送）。默认发到当前会话；在任意群聊中均可单向转发好玩/重要消息给主人私聊，仅在主人私聊中可跨群转发到指定群。',
+        '【转发/打包已有消息】原样转发单条消息、按 message_id 打包多条聊天记录成合并转发卡片，或把整理好的多段内容打包成转发卡片。什么时候用：需要把已有原话转给当前会话、单向搬运群名场面给主人私聊（target_type="private"），或在主人私聊中跨群转发（target_type="group"）。什么时候不用：只是自己组织一句新话发给主人用 chat_dm_owner，替主人带一句新话到群用 chat_send_to_group；只想精准引用回复某条消息直接在回复开头写 [reply:消息ID]。',
       parameters: {
         type: 'object',
         properties: {
@@ -617,34 +605,34 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
             type: 'array',
             items: { type: 'string' },
             description:
-              '可选：要转发的已有消息 message_id 列表（从 get_recent_messages 或 chat_recall 获取；1 条默认直接转发，2 条及以上自动打包合并转发）。',
+              '可选：已有消息的 message_id 列表（1 条默认直接转发，2 条及以上自动打包合并转发）。',
           },
           nodes: {
             type: 'array',
             items: {
               type: 'object',
               properties: {
-                sender_name: { type: 'string', description: '可选：该条节点显示昵称（默认用角色自己名字）。' },
-                sender_id: { type: 'string', description: '可选：该条节点头像账号（默认用机器人自身账号）。' },
-                content: { type: 'string', description: '必填：该条转发节点里的文本内容。' },
+                sender_name: { type: 'string', description: '可选：节点显示昵称（默认角色自己名字）。' },
+                sender_id: { type: 'string', description: '可选：节点头像用户 ID（默认机器人自身 ID）。' },
+                content: { type: 'string', description: '必填：该条转发节点的文本内容。' },
               },
               required: ['content'],
             },
-            description: '可选：自定义合并转发内容节点（适合把整理好的长内容、总结或历史摘录打包成合并转发卡片）。',
+            description: '可选：自定义合并转发内容节点（适合打包多段摘录或长总结）。',
           },
           target_type: {
             type: 'string',
             enum: ['current', 'group', 'private'],
-            description: '可选：转发目标类型，默认 "current"（当前聊天窗口）；跨聊传话可填 "group" 或 "private"。',
+            description: '可选：目标位置，默认 "current"；搬运给主人填 "private"，跨群填 "group"。',
           },
           target_id: {
             type: 'string',
             description:
-              '可选：跨聊转发时的目标群号或 账号（target_type="group" 留空默认发到亲密小群；target_type="private" 留空默认发给主人）。',
+              '可选：跨聊目标群号或用户 ID（target_type="group" 留空默认亲密小群；"private" 留空默认主人）。',
           },
           as_bundle: {
             type: 'boolean',
-            description: '可选：即使只有 1 条 message_id，是否也强制包装成合并转发卡片，默认 false。',
+            description: '可选：仅 1 条 message_id 时是否也强制包成合并转发卡片，默认 false。',
           },
         },
       },
@@ -652,13 +640,15 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'get_self_image',
-      description: '查看自己的人设三视图/参考图（如果已配置），用来确认自己的发色、衣服、装饰等外观细节。',
+      description:
+        '【仅自己查看人设图】让模型自己看一遍角色三视图/参考图以确认发色、服装等外貌细节（不会发到聊天窗口）。什么时候用：需要描述自己长相或画含自己的新图前核对外貌。什么时候不用：要把自己的人设图直接发给对方看时用 send_self_image。',
       parameters: { type: 'object', properties: {} },
     },
     {
       type: 'function',
       name: 'send_self_image',
-      description: '把你自己的形象参考图/三视图发送到当前 聊天里（当对方说“看看你长什么样”“发张你的图/三视图”时使用）。',
+      description:
+        '【发自己的人设参考图】把已有角色立绘/三视图直接发到当前聊天（发图4源之一）。什么时候用：对方说“看看你长什么样/发张自拍/发你的人设图/立绘”。什么时候不用：对方要求按新场景、新动作或新画风现场创作一张图时用 chat_draw_image；发表情包用 [meme:名字] 或 meme_send。',
       parameters: {
         type: 'object',
         properties: {
@@ -672,13 +662,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'meme_list',
-      description: '查看本地表情包文件夹（tools/meme）里存的所有表情包，可按关键词搜索含义/标签/文件名。发表情包前先用它挑一张最应景的。',
+      description:
+        '【查本地表情包库】按情绪/标签检索本地语义表情包并返回文件名，供 meme_send 使用。什么时候用：想主动找一张本地表情包发，但本轮上下文未给出 [meme:名字] 推荐列表时。什么时候不用：上下文已直接给出推荐的 [meme:名字] 时直接行内使用，无需多跑一轮；对方明确只要收藏表情才用 chat_list_stickers。',
       parameters: {
         type: 'object',
         properties: {
           keyword: {
             type: 'string',
-            description: '可选：按情绪、场景或标签筛选（例如 "笑"、"委屈"、"无语"），不填则列出全部。',
+            description: '可选：按情绪、场景或标签筛选（例如 "笑"、"委屈"、"无语"），留空列全部。',
           },
           limit: {
             type: 'integer',
@@ -690,13 +681,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'meme_send',
-      description: '从本地表情包文件夹（tools/meme）里挑选一张表情包发到当前 聊天里（需先用 meme_list 拿到准确的 filename）。接梗、吐槽、卖萌、得意或无语时可以用，别连续刷屏。',
+      description:
+        '【发本地表情包】按准确文件名发送本地语义表情包（发图4源之一，需先从 meme_list 拿到 filename）。什么时候用：已查到合适文件名且适合配图接梗/吐槽时（别连发刷屏）。什么时候不用：上下文已提示推荐名字时优先直接回复末尾写 [meme:名字]（零额外轮次）；画新图用 chat_draw_image；发自己立绘用 send_self_image。',
       parameters: {
         type: 'object',
         properties: {
           filename: {
             type: 'string',
-            description: '表情包文件名（从 meme_list 获取，例如 "委屈.gif"）。',
+            description: '表情包文件名（须从 meme_list 获取，例如 "委屈.gif"）。',
           },
         },
         required: ['filename'],
@@ -705,7 +697,8 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'meme_save',
-      description: '看到别人发了好玩、以后想拿来用的表情包/图片时，把它保存到本地表情包文件夹（tools/meme）并起个好记的名字和说明。',
+      description:
+        '【收藏别人的图进本地表情库】把群友或主人刚发的好玩图片存进本地表情包库并打上名字与标签。什么时候用：对方刚发了搞笑/实用、以后想复用的表情包图片。什么时候不用：普通风景/截图/不想复用的照片不用存；要查看旧记忆原图用 chat_view_memory_image。',
       parameters: {
         type: 'object',
         properties: {
@@ -715,7 +708,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           desc: {
             type: 'string',
-            description: '简短描述这张图是什么画面、适合什么时候用。',
+            description: '简短描述画面内容与适用场景。',
           },
           tags: {
             type: 'array',
@@ -724,7 +717,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           message_id: {
             type: 'string',
-            description: '可选：要保存的图片所在消息的 message_id；不填则默认保存当前会话最新收到的一张图。',
+            description: '可选：目标图片所在消息的 message_id；留空默认保存当前会话最新收到的一张图。',
           },
         },
         required: ['name', 'desc'],
@@ -733,7 +726,8 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_list_stickers',
-      description: '查看机器人 收藏的表情包列表（返回表情包图片 URL 列表）。',
+      description:
+        '【低优先级：查平台收藏表情 URL】查看账号收藏的表情图片 URL 列表（无文字语义描述）。什么时候用：仅当对方明确要求发账号收藏表情，或本地 meme_list 找不到合适图时兜底。什么时候不用：日常斗图/配表情优先用 [meme:名字] 或 meme_list -> meme_send。',
       parameters: {
         type: 'object',
         properties: {
@@ -747,13 +741,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_send_sticker',
-      description: '发送一张 收藏表情包图片（需先从 chat_list_stickers 拿到 URL）。适合接梗、吐槽或卖萌，别刷屏。',
+      description:
+        '【低优先级：发平台收藏表情】按 URL 发送一张账号收藏表情（发图4源中的兜底项，须先调 chat_list_stickers 拿 URL）。什么时候用：仅当对方明确要发收藏表情或本地表情库无合适图时使用。什么时候不用：优先用 [meme:名字] 或 meme_send；画新图用 chat_draw_image；发自己立绘用 send_self_image。',
       parameters: {
         type: 'object',
         properties: {
           url: {
             type: 'string',
-            description: '表情包图片 URL。',
+            description: '从 chat_list_stickers 获取的表情图片 URL。',
           },
         },
         required: ['url'],
@@ -762,17 +757,18 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'memory_save',
-      description: '把值得长期记住的事（例如主人的喜好、约定、群友特点）记进长期小本本，清空会话也不会忘。',
+      description:
+        '【记长期小本本】记录主人或自身长期稳定不变的偏好、忌口、生活习惯、纪念日或核心设定（记事4分法之一）。什么时候用：对方透露了值得跨月长期记住的稳定偏好/习惯/长期设定。什么时候不用：记录某个具体人的性格/关系/外号/雷区用 chat_impression_update；一次性待办/定时提醒/答应办的事用 chat_todo；网络热梗或群黑话用 chat_slang_learn；当天心情故事用 diary_write。',
       parameters: {
         type: 'object',
         properties: {
           key: {
             type: 'string',
-            description: '简短的记忆标题，例如 "主人喜欢的食物" 或 "群友小王的梗"。',
+            description: '简短唯一的记忆标题，例如 "主人忌口" 或 "主人作息习惯"。',
           },
           value: {
             type: 'string',
-            description: '具体要记住的一句话内容。',
+            description: '精炼的一句话长期事实。',
           },
         },
         required: ['key', 'value'],
@@ -781,19 +777,21 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'memory_list',
-      description: '查看长期小本本里记录的所有记忆。',
+      description:
+        '【查长期小本本】列出长期小本本里的全部条目。什么时候用：需要核对或整理已记住的长期偏好条目时。什么时候不用：当前上下文通常已注入小本本摘要，已有信息时勿重复调用；查某个人的人物档案用 chat_impression_read。',
       parameters: { type: 'object', properties: {} },
     },
     {
       type: 'function',
       name: 'memory_delete',
-      description: '删除一条过时或不再需要的长期记忆。',
+      description:
+        '【删长期小本本】删除一条过时或已失效的长期小本本记录。什么时候用：某条长期偏好/设定已过时或主人明确让你忘掉时。什么时候不用：划掉完成的待办用 chat_todo(action="done")；清空某人印象用 chat_impression_update(clear=true)；删梗用 chat_slang_learn(action="delete")。',
       parameters: {
         type: 'object',
         properties: {
           key: {
             type: 'string',
-            description: '要删除的记忆标题。',
+            description: '要删除的长期记忆标题。',
           },
         },
         required: ['key'],
@@ -802,17 +800,18 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_affection_adjust',
-      description: '调整对主人的长期好感度（仅主人私聊，1h冷却，勿报分数）：走心+1/难忘+2/里程碑+3~+5(每周一次)/冷落-2/越界-5/失望-8。',
+      description:
+        '【调长期好感度（仅主人私聊）】调整对主人的长期关系好感（1h 冷却，绝不报分数；情绪2分法之一）。什么时候用：仅在发生明显走心(+1)、难忘(+2)、里程碑(+3~+5，每周限一次)或明显冷落(-2)/越界(-5)/严重失望(-8)时调用。什么时候不用：普通日常闲聊、一般开心或小委屈绝不要调本工具，只调 chat_mood_adjust（切忌日常开心时把两个工具一起调）。',
       parameters: {
         type: 'object',
         properties: {
           delta: {
             type: 'number',
-            description: '变化幅度：走心 +1、难忘 +2、里程碑 +3~+5（每周限一次）；冷落 -2、越界 -5、严重失望 -8（范围 -10~+10）。',
+            description: '变化幅度：走心 +1、难忘 +2、里程碑 +3~+5；冷落 -2、越界 -5、严重失望 -8（范围 -10~+10）。',
           },
           reason: {
             type: 'string',
-            description: '必填：真实具体的原因（为什么好感变了）。',
+            description: '必填：真实具体的原因（为什么长期关系好感变了）。',
           },
         },
         required: ['delta', 'reason'],
@@ -821,7 +820,8 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'chat_mood_adjust',
-      description: '调整当下即时心情（-100~+100，5分钟冷却，会随时间回归并与好感联动）：开心/被哄好传 +10~+40，委屈/低落/生气传 -10~-40，有真实情绪波动就调。',
+      description:
+        '【调当下即时心情】调整此刻的短期情绪值（-100~+100，5分钟冷却，会随时间自然回归；情绪2分法之一）。什么时候用：此刻因聊天内容产生明显开心/被哄好(+10~+40)或委屈/低落/生气(-10~-40)时调用。什么时候不用：平淡无情绪波动的日常寒暄无需调用；涉及长期关系里程碑变动再额外评估 chat_affection_adjust。',
       parameters: {
         type: 'object',
         properties: {
@@ -841,13 +841,13 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'diary_write',
       description:
-        '在你的专属日记文件夹（tools/Diary/YYYY-MM-DD.md）里写一条日记（记录开心、委屈或值得纪念的事，一天写一两次就够，别每轮都写）。',
+        '【写个人日记】用第一人称口吻写一笔当天值得纪念的心情/经历日记（一天最多 1~2 次，睡前系统也会自动总结）。什么时候用：白天遇到特别开心、感动、委屈的大事，或主人明确说“写进日记”。什么时候不用：普通水聊别写；记长期偏好用 memory_save，记一次性待办用 chat_todo，记人物特点用 chat_impression_update。',
       parameters: {
         type: 'object',
         properties: {
           content: {
             type: 'string',
-            description: '用角色自己的口吻写的简短日记内容。',
+            description: '用角色自己口吻写的简短日记内容。',
           },
         },
         required: ['content'],
@@ -856,13 +856,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
     {
       type: 'function',
       name: 'diary_read',
-      description: '从你的专属日记文件夹（tools/Diary）里翻看最近写过的日记。',
+      description:
+        '【按时间翻最近日记】按倒序翻看最近写过的几篇完整个人日记（回忆6入口之一）。什么时候用：对方问你最近写了什么日记，或想回顾近期写过的心情。什么时候不用：查以前聊过的具体对话原话用 chat_recall；跨很久按关键词搜某条历史记录用 chat_recall。',
       parameters: {
         type: 'object',
         properties: {
           limit: {
             type: 'integer',
-            description: '查看最近几条日记，默认 5。',
+            description: '查看最近几篇日记，默认 5。',
           },
         },
       },
@@ -871,17 +872,17 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_impression_read',
       description:
-        '查阅人物完整印象档案与最近演变日志（state/impressions.db，严格按当前群/私聊隐私分区隔离）。触发时机：当本轮输入的 [相关人物印象] 末尾提示「含截断，详调 chat_impression_read」，或你需要确认某人的完整偏好、外号、雷区、关系定位及过往印象变化时调用；留空参数则查阅当前对话人完整档案及本分区熟人目录。',
+        '【查某人完整人物档案】查阅某位熟人/群友的完整性格、关系定位、外号、雷区与近期印象演变（回忆6入口之一）。什么时候用：上下文的 [相关人物印象] 提示被截断，或需要确认某人的完整档案与熟人名单。什么时候不用：上下文注入的简短印象已够用时勿重复调；查某人以前说过哪句原话用 chat_recall。',
       parameters: {
         type: 'object',
         properties: {
           user_id: {
             type: 'string',
-            description: '可选：目标人物的账号（可从消息前缀获取）。',
+            description: '可选：目标人物的用户 ID（可从消息前缀获取）。',
           },
           query: {
             type: 'string',
-            description: '可选：目标人物的昵称、曾用名或简称（例如 "小明"、"阿橘"）。',
+            description: '可选：目标人物的昵称、外号或简称。',
           },
           log_limit: {
             type: 'integer',
@@ -894,21 +895,21 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_impression_update',
       description:
-        '动态增删改熟人与人物印象档案（按 账号存入 state/impressions.db，免改配置即刻热生效，外部群自动隔离不串群）。发现对方明显性格、喜好、外号或主人交代“XX是我朋友/熟人”时调用；传 clear=true 可动态移除熟人关系与印象。平时水聊别频繁调。',
+        '【记/改具体某人的人物印象】按用户 ID 维护熟人或群友的性格、关系定位、外号、喜好与雷区（记事4分法之一）。什么时候用：发现某人有明显新特点/外号/关系变化，或主人明确交代“XX是我朋友/熟人”，或传 clear=true 移除熟人。什么时候不用：上下文已有相同印象或普通水聊时不要重复更新；记录主人自身跨话题生活习惯/长期设定用 memory_save；记群梗用 chat_slang_learn。',
       parameters: {
         type: 'object',
         properties: {
           user_id: {
             type: 'string',
-            description: '目标人物的 账号（可从消息前缀括号内获取；留空默认当前发言人）。',
+            description: '目标人物的用户 ID（可从消息前缀括号内获取；留空默认当前发言人）。',
           },
           impression: {
             type: 'string',
-            description: '新增/更新时填写：精炼的总印象（日常请控制在 80~150 字以内，240 字仅为防腰斩的防呆红线而非目标，严禁凑字数写人物传记）。',
+            description: '新增/更新时填写：精炼总印象（日常控制在 80~150 字以内，严禁凑字数写传记）。',
           },
           relation: {
             type: 'string',
-            description: '可选：简短关系定位（如 发小 / 熟人 / 损友 / 夜猫子群友），会实时体现在对方的身份前缀中。',
+            description: '可选：简短关系定位（如 发小 / 熟人 / 损友 / 夜猫子群友）。',
           },
           tags: {
             type: 'array',
@@ -917,11 +918,11 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           reason: {
             type: 'string',
-            description: '可选：这次更新或移除的原因（记入演变日志，便于日后 chat_impression_read / chat_recall 翻查）。',
+            description: '可选：本次更新或移除的原因。',
           },
           clear: {
             type: 'boolean',
-            description: '可选：传 true 表示动态移除/清空该用户的熟人关系、标签与印象（恢复为普通群友）。',
+            description: '可选：传 true 移除该用户的熟人关系与印象。',
           },
         },
       },
@@ -930,7 +931,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_draw_image',
       description:
-        '现场调用 AI 画图工具生成一张真实图片并直接发送到当前 账号 会话。只有真正需要画图/创作配图时才调用；发图成功后请自然补一句简短评价即可，切勿打字假装“（发送图片）”。',
+        '【AI 现场画新图】按文本描述现场创作一张新图片并直接发到当前会话（发图4源之一）。什么时候用：对方明确让你画一张新画面、新造型、新场景或创作配图（画面含自己时传 use_self_reference=true）。什么时候不用：对方只是要看你已有的人设图/立绘用 send_self_image；发表情包用 [meme:名字] 或 meme_send；绝对禁止打字假装“（发送图片）”。',
       parameters: {
         type: 'object',
         properties: {
@@ -944,7 +945,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           use_self_reference: {
             type: 'boolean',
-            description: '如果画面里包含角色自己且已配置参考图，传 true 以保持角色外貌一致。',
+            description: '如果画面里包含角色自己且已配置参考图，传 true 以保持外貌一致。',
           },
           caption: {
             type: 'string',
@@ -958,13 +959,13 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_view_memory_image',
       description:
-        '查看历史记忆中的某张原图（优先读本地 state/media/ 永久归档，未归档的旧记录自动尝试调 OneBot 追回原图并归档）。当 chat_recall 查出的记录里带有 [图片] 或 hasImage=true 且你想亲眼看清图里细节时调用。',
+        '【看历史记录里的原图】读取某条旧聊天消息中附带的真实图片内容（回忆6入口之一）。什么时候用：仅当 chat_recall 返回的旧记录带有 [图片] 或 hasImage=true，且你想亲眼看清图里细节时调用。什么时候不用：当前轮对方刚发的图已直接可见，无需调用；想收藏对方的表情包用 meme_save。',
       parameters: {
         type: 'object',
         properties: {
           message_id: {
             type: 'string',
-            description: '目标图片消息的 message_id（可从 chat_recall 返回项的 messageId 获取）。',
+            description: '目标图片消息的 message_id（从 chat_recall 返回项获取）。',
           },
         },
         required: ['message_id'],
@@ -974,14 +975,14 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_todo',
       description:
-        '管理动态待办小纸条（state/todos.json，仅对管理员私聊与亲密小群生效）。用于记住答应主人要办的事或定时提醒；办完、提醒完或主人确认不做时立即用 action="done" 删掉。',
+        '【管一次性待办与定时提醒】新增、查询或划掉答应主人要办的事与定时提醒（记事4分法之一）。什么时候用：主人让你“提醒我/记个待办/晚点喊我”、约定要做的具体事项，或办完/取消时用 action="done" 删掉。什么时候不用：记录主人长期不变的偏好习惯用 memory_save；记人物性格用 chat_impression_update；写心情故事用 diary_write。',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
             enum: ['add', 'done', 'list'],
-            description: 'add=新增待办；done=完成/取消并从数组删除；list=查看全部待办。',
+            description: 'add=新增待办；done=完成/取消并删除；list=查看全部待办。',
           },
           content: {
             type: 'string',
@@ -1004,7 +1005,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_slang_learn',
       description:
-        '读写本地梗/热词数据库（state/slang.db）。当你通过搜索刚搞懂一个网络热梗/空耳，或者在群里学到大家常玩的新造梗/内部黑话时，用 action="save" 存进去（写口语接法，别写百科长文），以后群里再提到就能 0.1ms 秒懂接梗！',
+        '【管热梗与群黑话库】保存、查看或删除“梗词 -> 大白话含义 + 口语接法”（记事4分法之一）。什么时候用：刚通过 web_search 搞懂陌生网络热梗/空耳，或学到群里常玩的自造黑话时用 action="save" 记下。什么时候不用：绝不要把热梗记进 memory_save；记个人偏好用 memory_save，记某人外号性格用 chat_impression_update。',
       parameters: {
         type: 'object',
         properties: {
@@ -1023,7 +1024,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           reply_guide: {
             type: 'string',
-            description: 'save 时建议填：听到这个梗怎么用人设口语自然接茬或吐槽（如“顺嘴接下半句或笑着吐槽”）。',
+            description: 'save 时建议填：听到这个梗怎么用人设口语自然接茬或吐槽。',
           },
           aliases: {
             type: 'array',
@@ -1032,7 +1033,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
           },
           is_public: {
             type: 'boolean',
-            description: 'save 时区分范围：网络公开热梗填 true（全局共享）；本群自造梗/私密梗填 false（仅当前会话/信任圈可见，绝不跨外群泄露）。',
+            description: 'save 时区分范围：网络公开热梗填 true（全局共享）；本群自造私密梗填 false（按群隔离，绝不跨外群泄露）。',
           },
           query: {
             type: 'string',
