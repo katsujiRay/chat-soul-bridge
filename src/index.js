@@ -79,6 +79,7 @@ import { createLlmClient } from './llm.js';
 import { archiveImagesForMessage, ensureMediaArchiveDir } from './media-archive.js';
 import { cacheMessageImages, matchLocalMeme, readMemeBase64 } from './meme.js';
 import {
+  dedupeCrossChatBlocks,
   ensureDiaryDir,
   findCrossChatRecentMatches,
   formatMemoriesForPrompt,
@@ -3029,7 +3030,31 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         helperModel: helperLlm.enabled ? helperLlm.model : '',
       });
 
-      const [recallBlock, toolRoute] = await Promise.all([recallPromise, routerPromise]);
+      const [rawRecallBlock, toolRoute] = await Promise.all([recallPromise, routerPromise]);
+
+      // 跨聊近期关键词 0ms 联想 + 跨块通用原文去重（bridge + recall + crossHits 统一过一道探针防同一句重复注入）
+      const isPrivateMemoryGroup =
+        event.message_type === 'group' && !isTrustedGroup && privateMemoryGroupSet.has(String(event.group_id));
+      let crossChatKeys = [];
+      if (isOwnerPrivate) {
+        crossChatKeys = [
+          ...new Set([
+            ...(config.memoryPrivacy?.trustedGroups || []),
+            ...(config.memoryPrivacy?.privateMemoryGroups || []),
+          ]),
+        ].map((g) => `group:${g}`);
+      } else if ((isTrustedGroup || isPrivateMemoryGroup) && config.ownerId) {
+        crossChatKeys = [`private:${config.ownerId}`];
+      }
+      const rawCrossHits =
+        crossChatKeys.length > 0 && text
+          ? findCrossChatRecentMatches(crossChatKeys, text, { maxHits: 2, maxChars: 180 })
+          : [];
+      const { recallBlock, crossHits } = dedupeCrossChatBlocks({
+        bridgeBlock,
+        recallBlock: rawRecallBlock,
+        crossHits: rawCrossHits,
+      });
       if (recallBlock) {
         contextPrefix += recallBlock;
       }
@@ -3068,28 +3093,11 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         contextPrefix += `\n${knownNote}`;
       }
 
-      // 跨聊近期关键词 0ms 联想（严格遵循隐私边界：主人私聊 <-> 亲密/熟人互通群，外部普通群 0 透传）
-      const isPrivateMemoryGroup =
-        event.message_type === 'group' && !isTrustedGroup && privateMemoryGroupSet.has(String(event.group_id));
-      let crossChatKeys = [];
-      if (isOwnerPrivate) {
-        crossChatKeys = [
-          ...new Set([
-            ...(config.memoryPrivacy?.trustedGroups || []),
-            ...(config.memoryPrivacy?.privateMemoryGroups || []),
-          ]),
-        ].map((g) => `group:${g}`);
-      } else if ((isTrustedGroup || isPrivateMemoryGroup) && config.ownerId) {
-        crossChatKeys = [`private:${config.ownerId}`];
-      }
-      if (crossChatKeys.length > 0 && text) {
-        const crossHits = findCrossChatRecentMatches(crossChatKeys, text, { maxHits: 2, maxChars: 180 });
-        if (crossHits.length > 0) {
-          const crossLabel = isPrivateMemoryGroup
-            ? '跨聊近期相关参考（来自主人私聊，仅供心里有数，严禁在群里泄露隐私）'
-            : '跨聊近期相关记忆';
-          contextPrefix += `\n[${crossLabel}：${crossHits.join(' | ')}]`;
-        }
+      if (crossHits.length > 0) {
+        const crossLabel = isPrivateMemoryGroup
+          ? '跨聊近期相关参考（来自主人私聊，仅供心里有数，严禁在群里泄露隐私）'
+          : '跨聊近期相关记忆';
+        contextPrefix += `\n[${crossLabel}：${crossHits.join(' | ')}]`;
       }
 
       // 1ms 精准捞取当前相关人物的极简印象行（大群 O(1) 硬封顶最多 1~2 人，且不落盘进 context.db 防漂移）

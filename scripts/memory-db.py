@@ -11,6 +11,7 @@
   echo '{...}' | python scripts/memory-db.py ingest-diary
   python scripts/memory-db.py --stdio    # 常驻行协议写入服务（省去进程冷启动开销）
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -72,6 +73,12 @@ def open_db(db_path=DB):
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     con = sqlite3.connect(db_path, timeout=5.0)
     con.executescript(SCHEMA_SQL)
+    # 幂等迁移：为老库 diary_chunk 补 content_hash 列及 (day, content_hash) 索引，支持同日同文幂等去重
+    dcols = {r[1] for r in con.execute('PRAGMA table_info(diary_chunk)').fetchall()}
+    if 'content_hash' not in dcols:
+        con.execute("ALTER TABLE diary_chunk ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''")
+    con.execute('CREATE INDEX IF NOT EXISTS idx_diary_day_hash ON diary_chunk(day, content_hash)')
+    con.commit()
     return con
 
 
@@ -149,12 +156,22 @@ def ingest_diary(con, item):
 
     day = str(item.get('day') or datetime.now().strftime('%Y-%m-%d'))
     path = str(item.get('path') or f'state/diary/{day}.md')
+    content_hash = hashlib.sha1(text.encode('utf-8')).hexdigest()
+
+    # 按 (day, content_hash) 同日同文幂等去重（兼容老库 content_hash 为空的旧行）；不同天写同句允许保留
+    dup = con.execute(
+        'SELECT id, chunk_no FROM diary_chunk WHERE day = ? AND (content_hash = ? OR text = ?) LIMIT 1',
+        (day, content_hash, text),
+    ).fetchone()
+    if dup:
+        return {'ok': True, 'id': dup[0], 'chunk_no': dup[1], 'duplicate': True}
+
     row = con.execute('SELECT COALESCE(MAX(chunk_no), 0) FROM diary_chunk WHERE day = ?', (day,)).fetchone()
     chunk_no = int(item.get('chunk_no') or ((row[0] if row else 0) + 1))
 
     cur = con.execute(
-        'INSERT INTO diary_chunk (day, path, chunk_no, text) VALUES (?, ?, ?, ?)',
-        (day, path, chunk_no, text),
+        'INSERT INTO diary_chunk (day, path, chunk_no, text, content_hash) VALUES (?, ?, ?, ?, ?)',
+        (day, path, chunk_no, text, content_hash),
     )
     rowid = cur.lastrowid
     tokens = ' '.join(tokenize(text))

@@ -56,6 +56,8 @@ const DAILY_INTENT_RULES = [
     boostTerms: ['买了', '下单', '快递', '提车', '订了', '到手'],
     preferOwner: true,
     defaultTodayWindow: false,
+    // 无显式时间词时默认回溯 60 天，避免在 5 万+ 行历史库上触发无界全表 18-OR LIKE 冷扫（944ms 毛刺）
+    defaultLookbackDays: 60,
   },
   {
     name: 'activity',
@@ -87,7 +89,7 @@ function sanitizeIncomingForQuery(rawText) {
     .trim();
 }
 
-function resolveTimeWindowSec(rawText, defaultTodayWindow = false) {
+function resolveTimeWindowSec(rawText, defaultTodayWindow = false, defaultLookbackDays = 0) {
   const txt = String(rawText || '');
   const now = new Date();
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).getTime() / 1000;
@@ -120,6 +122,13 @@ function resolveTimeWindowSec(rawText, defaultTodayWindow = false) {
   if (/今天|今日/.test(txt) || defaultTodayWindow) {
     return { minTs: today0, maxTs: nowSec, label: 'today' };
   }
+  if (Number(defaultLookbackDays) > 0) {
+    return {
+      minTs: nowSec - Math.round(Number(defaultLookbackDays)) * 86400,
+      maxTs: nowSec,
+      label: `last_${Math.round(Number(defaultLookbackDays))}d`,
+    };
+  }
   return { minTs: 0, maxTs: nowSec, label: '' };
 }
 
@@ -130,7 +139,7 @@ export function detectDailyEventIntent(rawText) {
     if (rule.trigger.test(clean)) {
       return {
         ...rule,
-        window: resolveTimeWindowSec(clean, rule.defaultTodayWindow),
+        window: resolveTimeWindowSec(clean, rule.defaultTodayWindow, rule.defaultLookbackDays || 0),
       };
     }
   }

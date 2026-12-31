@@ -386,3 +386,77 @@ export function findCrossChatRecentMatches(chatKeys = [], queryText = '', { maxH
   }
   return picked;
 }
+
+function normalizeCrossProbe(line) {
+  const cleaned = String(line || '')
+    .replace(/^-?\s*\[[^\]]+\]\s*/, '')
+    .replace(/^\d{2}:\d{2}\s+/, '')
+    .replace(/^[^:：]{1,18}[:：]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned;
+}
+
+/**
+ * 跨聊三块通用原文去重（bridgeBlock -> recallBlock -> crossHits）：
+ * - 按去除时间/发言人前缀后的前 12 字原文探针跨块去重，防止同一句刚说过的话在当轮 prompt 出现两遍；
+ * - 仅针对原文重复（不试图做跨措辞语义等价判定）；若 recallBlock 所有条目均被去重则连标题一并清空。
+ */
+export function dedupeCrossChatBlocks({ bridgeBlock = '', recallBlock = '', crossHits = [] } = {}) {
+  const seenProbes = [];
+  const hasDup = (body) => {
+    if (body.length < 10) return false;
+    const probe = body.slice(0, 12);
+    return seenProbes.some((p) => body.includes(p) || p.includes(probe));
+  };
+  const register = (body) => {
+    if (body.length >= 10) {
+      seenProbes.push(body.slice(0, 12));
+    }
+  };
+
+  // 1. 最高优先：bridgeBlock（最近 45 分钟跨聊原话桥）
+  for (const line of String(bridgeBlock || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('【')) continue;
+    register(normalizeCrossProbe(trimmed));
+  }
+
+  // 2. 次优先：recallBlock（auto-recall 关键词 + 向量闪回）
+  let dedupedRecall = String(recallBlock || '');
+  if (dedupedRecall.trim()) {
+    const lines = dedupedRecall.split(/\r?\n/);
+    const headerLines = [];
+    const keptBullets = [];
+    for (const line of lines) {
+      if (line.trim().startsWith('- ')) {
+        const body = normalizeCrossProbe(line);
+        if (hasDup(body)) continue;
+        register(body);
+        keptBullets.push(line);
+      } else {
+        headerLines.push(line);
+      }
+    }
+    if (keptBullets.length === 0) {
+      dedupedRecall = '';
+    } else {
+      dedupedRecall = [...headerLines, ...keptBullets].join('\n');
+    }
+  }
+
+  // 3. 兜底：crossHits（内存 0ms 跨聊关键词命中）
+  const dedupedCrossHits = [];
+  for (const item of Array.isArray(crossHits) ? crossHits : []) {
+    const body = normalizeCrossProbe(item);
+    if (hasDup(body)) continue;
+    register(body);
+    dedupedCrossHits.push(item);
+  }
+
+  return {
+    bridgeBlock: String(bridgeBlock || ''),
+    recallBlock: dedupedRecall,
+    crossHits: dedupedCrossHits,
+  };
+}

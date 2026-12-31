@@ -183,6 +183,22 @@ function formatMonthDayTime(tsOrDay) {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
+function getLocalTodayStr(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** 清理已过期日期的今日时间线向量（检索时本就只认 day === todayStr，旧日期向量永远不命中） */
+export function pruneExpiredTimelineVectors(vdb, todayStr = getLocalTodayStr()) {
+  if (!vdb || !todayStr) return 0;
+  const info = vdb
+    .prepare(`DELETE FROM mem_vec WHERE source = 'timeline' AND day != '' AND day < ?`)
+    .run(todayStr);
+  return Number(info?.changes || 0);
+}
+
 function invalidateVectorCache() {
   cachedRows = null;
 }
@@ -352,9 +368,14 @@ export async function syncSemanticVectors({
       }
     } catch {}
 
+    const prunedTimelines = pruneExpiredTimelineVectors(vdb, getLocalTodayStr());
+    if (prunedTimelines > 0) {
+      invalidateVectorCache();
+    }
+
     const workList = pending.slice(0, maxItemsPerSync);
     if (workList.length === 0) {
-      return { ok: true, indexed: 0 };
+      return { ok: true, indexed: 0, prunedTimelines };
     }
 
     const insertStmt = vdb.prepare(`
@@ -392,14 +413,14 @@ export async function syncSemanticVectors({
       }
     }
 
-    // 超出总量上限时，仅裁剪最旧的普通聊天消息向量（永久保留全部日记）
+    // 超出总量上限时，按最旧 ts 统一淘汰 msg 与 diary 向量（避免日记按年累积吃空配额，仅保留当日 timeline）
     const totalRow = vdb.prepare(`SELECT COUNT(*) AS c FROM mem_vec WHERE model = ?`).get(cfg.model);
     if (Number(totalRow?.c || 0) > cfg.maxVectors) {
       const overflow = Number(totalRow.c) - cfg.maxVectors;
       vdb
         .prepare(
           `DELETE FROM mem_vec WHERE id IN (
-             SELECT id FROM mem_vec WHERE model = ? AND source = 'msg' ORDER BY ts ASC, id ASC LIMIT ?
+             SELECT id FROM mem_vec WHERE model = ? AND source IN ('msg', 'diary') ORDER BY ts ASC, id ASC LIMIT ?
            )`
         )
         .run(cfg.model, overflow);
