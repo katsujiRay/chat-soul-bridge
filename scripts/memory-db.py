@@ -184,8 +184,10 @@ def main():
                 line = line.strip()
                 if not line:
                     continue
+                req_id = None
                 try:
                     req = json.loads(line)
+                    req_id = req.get('reqId')
                     op = req.get('op')
                     if op == 'ingest-msg':
                         res = ingest_msg(con, req.get('data') or {})
@@ -197,6 +199,8 @@ def main():
                         res = {'ok': False, 'error': f'unknown op: {op}'}
                 except Exception as exc:
                     res = {'ok': False, 'error': str(exc)}
+                if req_id is not None:
+                    res['reqId'] = req_id
                 sys.stdout.write(json.dumps(res, ensure_ascii=False) + '\n')
                 sys.stdout.flush()
             return 0

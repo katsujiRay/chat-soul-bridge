@@ -82,6 +82,7 @@ import {
   ensureDiaryDir,
   findCrossChatRecentMatches,
   formatMemoriesForPrompt,
+  formatMemoryPromptForChat,
   formatNow,
   getRecentMessages,
   recordRecentMessage,
@@ -237,26 +238,12 @@ function getSystemInstruction(chatKey = '') {
     return `${base}${formatMemoriesForPrompt()}`;
   }
   const toolsGuide = getToolsPrompt();
-  // 隐私分级注入：
-  // 1) 主人私聊 / 信任亲密小群：正常注入长期小本本；
-  // 2) 熟人互通群（privateMemoryGroups）：注入长期小本本供心里有数，并附加严禁在群里泄露隐私的硬提醒；
-  // 3) 外部普通群：0 字注入，彻底隔离。
-  const isPrivate = chatKey.startsWith('private:');
-  const gid = chatKey.startsWith('group:') ? chatKey.slice('group:'.length) : '';
-  const isTrustedGroup = Boolean(gid) && trustedGroupSet.has(gid);
-  const isPrivateMemoryGroup = Boolean(gid) && !isTrustedGroup && privateMemoryGroupSet.has(gid);
-  let memories = '';
-  if (isPrivate || isTrustedGroup) {
-    memories = formatMemoriesForPrompt();
-  } else if (isPrivateMemoryGroup) {
-    const rawMem = formatMemoriesForPrompt();
-    if (rawMem) {
-      memories = rawMem.replace(
-        '【长期小本本记忆】',
-        '【长期小本本记忆（仅供你心里有数——当前在群聊有外人，绝对禁止直接复述本小本本，或泄露主人的隐私、私密心事、真实身份、联系方式及未公开私事）】'
-      );
-    }
-  }
+  // 隐私分级注入（严格校验 private:<ownerId>，非主人私聊与外部普通群 0 字注入）：
+  const memories = formatMemoryPromptForChat(chatKey, {
+    ownerId: config.ownerId,
+    trustedGroups: config.memoryPrivacy?.trustedGroups || [],
+    privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
+  });
   return `${base}${toolsGuide}${memories}`;
 }
 

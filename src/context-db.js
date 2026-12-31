@@ -12,9 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-
-const STATE_DIR = path.resolve(process.cwd(), 'state');
-const CONTEXT_DB_PATH = path.join(STATE_DIR, 'context.db');
+import { getBotRuntime } from './runtime.js';
 
 let fullWindowSec = 12 * 3600; // 12 小时内保留完整滑窗
 let maxAgeSec = 48 * 3600; // 超过 48 小时自然淡出（需要翻旧账时走 state/memory.db）
@@ -33,17 +31,31 @@ export function configureContextFade({ fullWindowHours, overnightMaxTurns, maxAg
   }
 }
 
-fs.mkdirSync(STATE_DIR, { recursive: true });
-
 let dbInstance = null;
+let dbInstancePath = '';
 
-/** 懒初始化 SQLite 连接（开启 WAL 模式提升并发读写性能） */
-function getDb() {
-  if (dbInstance) return dbInstance;
-  const db = new DatabaseSync(CONTEXT_DB_PATH);
+function resolveContextDbPath(customPath = '') {
+  if (customPath) return path.resolve(customPath);
+  return path.join(getBotRuntime().dataRoot, 'state', 'context.db');
+}
+
+/** 懒初始化 SQLite 连接（开启 WAL 模式 + busy_timeout=5000 防 WebUI/并发读写 SQLITE_BUSY） */
+function getDb(customPath = '') {
+  const targetPath = resolveContextDbPath(customPath);
+  if (dbInstance && dbInstancePath === targetPath) return dbInstance;
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {}
+    dbInstance = null;
+    dbInstancePath = '';
+  }
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const db = new DatabaseSync(targetPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS context_turns (
       id       INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_key TEXT NOT NULL,
@@ -54,12 +66,30 @@ function getDb() {
     CREATE INDEX IF NOT EXISTS idx_ctx_chat_id ON context_turns(chat_key, id);
   `);
   dbInstance = db;
+  dbInstancePath = targetPath;
   return db;
 }
 
 export function getContextDbPath() {
   getDb();
-  return CONTEXT_DB_PATH;
+  return dbInstancePath;
+}
+
+/** 查询当前活跃连接的 PRAGMA busy_timeout（便于自动化回归校验） */
+export function getContextDbBusyTimeout() {
+  const db = getDb();
+  const row = db.prepare('PRAGMA busy_timeout').get();
+  return Number(row?.timeout ?? row?.busy_timeout ?? Object.values(row || {})[0] ?? 0);
+}
+
+export function closeContextDb() {
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {}
+    dbInstance = null;
+    dbInstancePath = '';
+  }
 }
 
 /**
@@ -98,7 +128,19 @@ export function loadContextMessages(chatKey, maxTurns = 20, nowSec = Date.now() 
   while (rows.length > 0 && rows[0].role !== 'user') {
     rows.shift();
   }
-  return rows.map((row) => ({ role: row.role === 'model' ? 'model' : 'user', text: row.text }));
+
+  // 合并连续同角色消息（例如上一轮回复异常未落盘导致 user -> user），保证 OpenAI/Claude/DeepSeek 严格角色交替
+  const merged = [];
+  for (const row of rows) {
+    const role = row.role === 'model' ? 'model' : 'user';
+    const text = String(row.text || '');
+    if (merged.length > 0 && merged[merged.length - 1].role === role) {
+      merged[merged.length - 1].text = `${merged[merged.length - 1].text}\n${text}`;
+    } else {
+      merged.push({ role, text });
+    }
+  }
+  return merged;
 }
 
 /** 读取某个会话最近的对话历史（按时间升序，转为 Gemini Interactions steps 格式） */

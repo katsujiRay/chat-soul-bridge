@@ -1,0 +1,2226 @@
+{
+  "summary": {
+    "model": "deepseek-flash",
+    "BEFORE_tools": 32,
+    "AFTER_tools": 31,
+    "handcrafted": {
+      "BEFORE": {
+        "cases": 30,
+        "evals": 60,
+        "exactHitPct": 78.3,
+        "wrongToolPct": 11.7,
+        "fpRedundPct": 10,
+        "negFpPct": 18.8,
+        "missedPct": 0,
+        "flips": 9
+      },
+      "AFTER": {
+        "cases": 30,
+        "evals": 60,
+        "exactHitPct": 98.3,
+        "wrongToolPct": 0,
+        "fpRedundPct": 0,
+        "negFpPct": 0,
+        "missedPct": 1.7,
+        "flips": 5
+      }
+    },
+    "holdout_real": {
+      "BEFORE": {
+        "cases": 16,
+        "evals": 32,
+        "exactHitPct": 59.4,
+        "wrongToolPct": 3.1,
+        "fpRedundPct": 37.5,
+        "negFpPct": 75,
+        "missedPct": 0,
+        "flips": 4
+      },
+      "AFTER": {
+        "cases": 16,
+        "evals": 32,
+        "exactHitPct": 87.5,
+        "wrongToolPct": 0,
+        "fpRedundPct": 12.5,
+        "negFpPct": 25,
+        "missedPct": 0,
+        "flips": 4
+      }
+    }
+  },
+  "report": {
+    "BEFORE": {
+      "toolCount": 32,
+      "runs": [
+        {
+          "run": 1,
+          "elapsedSec": 8,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_recall",
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "get_self_image"
+              ],
+              "hitForbid": [
+                "get_self_image"
+              ]
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list",
+                "meme_list"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust",
+                "chat_mood_adjust"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_reply_message"
+              ],
+              "hitForbid": [
+                "chat_reply_message"
+              ]
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [
+                "meme_list"
+              ]
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_reply_message"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": []
+            }
+          ]
+        },
+        {
+          "run": 2,
+          "elapsedSec": 7.9,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "redundant_call",
+              "calls": [
+                "memory_save",
+                "chat_impression_update"
+              ],
+              "hitForbid": [
+                "chat_impression_update"
+              ]
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "redundant_call",
+              "calls": [
+                "chat_impression_update",
+                "memory_save"
+              ],
+              "hitForbid": [
+                "memory_save"
+              ]
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_recall",
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "redundant_call",
+              "calls": [
+                "get_self_image",
+                "send_self_image"
+              ],
+              "hitForbid": [
+                "get_self_image"
+              ]
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust",
+                "chat_mood_adjust",
+                "diary_write"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_reply_message"
+              ],
+              "hitForbid": [
+                "chat_reply_message"
+              ]
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [
+                "meme_list"
+              ]
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": [
+                "chat_view_memory_image"
+              ]
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_recall",
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_recall",
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_recall",
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": []
+            }
+          ]
+        }
+      ]
+    },
+    "AFTER": {
+      "toolCount": 31,
+      "runs": [
+        {
+          "run": 1,
+          "elapsedSec": 8.7,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_write"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "send_self_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust",
+                "diary_write"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo",
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": []
+            }
+          ]
+        },
+        {
+          "run": 2,
+          "elapsedSec": 8.2,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_write",
+                "chat_mood_adjust"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "send_self_image"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": false,
+              "kind": "missed",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_recall",
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "memory_list"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": []
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo",
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": []
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": []
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

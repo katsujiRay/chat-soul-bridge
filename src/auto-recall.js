@@ -263,6 +263,26 @@ function extractCenteredSnippet(text, terms, maxChars) {
   return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
 }
 
+/**
+ * 格式化本地自然日 YYYY-MM-DD（杜绝 toISOString() 在 UTC+8 凌晨 00:00~08:00 退回昨天的时区 Bug）。
+ * 可传 tzOffsetMinutes（如东八区 +480）供无时区依赖的单测验证。
+ */
+export function formatLocalDay(date = new Date(), tzOffsetMinutes = null) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  if (tzOffsetMinutes !== null && tzOffsetMinutes !== undefined && Number.isFinite(Number(tzOffsetMinutes))) {
+    const shifted = new Date(d.getTime() + Number(tzOffsetMinutes) * 60000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(shifted.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function formatMonthDayTime(tsOrDay) {
   if (typeof tsOrDay === 'string' && /^\d{4}-\d{2}-\d{2}/.test(tsOrDay)) {
     return tsOrDay.slice(5, 10);
@@ -360,7 +380,7 @@ function buildAutoRecallStructured({
   const nowSec = Math.floor(Date.now() / 1000);
   const sameChatCutoffTs = nowSec - minAgeMin * 60;
   const crossChatCutoffTs = nowSec + 120; // 跨聊允许±2分钟时钟容差，刚在亲密群说过的事切私聊立刻能命中
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = formatLocalDay(new Date());
 
   const { sameChat, crossChat } = buildScopeSpecs({
     isOwnerPrivate,
@@ -540,7 +560,7 @@ function buildAutoRecallStructured({
         try {
           const minDiaryDay = hasCue
             ? '1970-01-01'
-            : new Date(Date.now() - 3 * 86400 * 1000).toISOString().slice(0, 10);
+            : formatLocalDay(new Date(Date.now() - 3 * 86400 * 1000));
           const diarySql = `
             SELECT d.id, d.day, d.text
             FROM diary_chunk d

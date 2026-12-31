@@ -1291,49 +1291,6 @@ export function createToolExecutor({
           return { count: rows.length, messages: rows };
         }
 
-        case 'chat_reply_message': {
-          const msgId = String(args.message_id || '').trim();
-          const text = String(args.text || '').trim();
-          if (!msgId || !text) return { ok: false, error: 'message_id 和 text 不能为空' };
-          if (typeof sendReply === 'function') {
-            await sendReply(event, text, { replyToMessageId: msgId });
-            markDirectSent?.(text);
-            return { ok: true, sent: text };
-          }
-          const segments = [
-            { type: 'reply', data: { id: msgId } },
-            { type: 'text', data: { text } },
-          ];
-          let res;
-          if (event.message_type === 'group') {
-            res = await sendOneBot('send_group_msg', { group_id: event.group_id, message: segments });
-          } else {
-            res = await sendOneBot('send_private_msg', { user_id: event.user_id, message: segments });
-          }
-          markDirectSent?.(text);
-          onMessageSent?.(res);
-          const selfUid = event.self_id || botId || 0;
-          recordRecentMessage(chatKey, {
-            message_id: String(res?.data?.message_id || 'self'),
-            time: formatNow().slice(11, 16),
-            user_id: String(selfUid || ''),
-            sender: `${getBotName()}(我)`,
-            text: text.slice(0, 120),
-          });
-          await saveChatMessageToDb({
-            scope: event.message_type === 'group' ? 'group' : 'private',
-            groupId: event.message_type === 'group' ? event.group_id : null,
-            messageId: String(res?.data?.message_id || ''),
-            who: selfUid,
-            whoName: getBotName(),
-            isSelf: true,
-            isOwner: false,
-            isTriggered: true,
-            text,
-          });
-          return { ok: true, sent: text };
-        }
-
         case 'chat_dm_owner': {
           const text = String(args.text || '').trim();
           if (!text) return { ok: false, error: '消息内容不能为空' };

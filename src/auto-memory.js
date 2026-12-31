@@ -11,13 +11,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { formatNow } from './memory.js';
+import { loadMemories, mergeMemoriesAtomic, writeJsonAtomic } from './memory.js';
 import { getBotRuntime } from './runtime.js';
 
-const ROOT = getBotRuntime().dataRoot;
-const DEFAULT_MEMORY_DB_PATH = path.join(ROOT, 'state', 'memory.db');
-const DEFAULT_MEMORY_JSON_PATH = path.join(ROOT, 'state', 'memory.json');
-const DEFAULT_STATE_PATH = path.join(ROOT, 'state', 'auto-memory-state.json');
+function getDefaultMemoryDbPath() {
+  return path.join(getBotRuntime().dataRoot, 'state', 'memory.db');
+}
+
+function getDefaultMemoryJsonPath() {
+  return path.join(getBotRuntime().dataRoot, 'state', 'memory.json');
+}
+
+function getDefaultStatePath() {
+  return path.join(getBotRuntime().dataRoot, 'state', 'auto-memory-state.json');
+}
 
 let inFlight = false;
 let pendingOwnerMsgs = 0;
@@ -41,14 +48,6 @@ function readJson(filePath, fallback) {
   return fallback;
 }
 
-function writeJsonAtomic(filePath, data) {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, filePath);
-}
-
 function formatShortDateTime(tsSec) {
   const d = new Date(Number(tsSec || 0) * 1000);
   if (Number.isNaN(d.getTime())) return '';
@@ -66,10 +65,11 @@ function readOwnerMemoryCandidates({
   lookbackDays = 3,
   ownerId = 0,
   trustedGroups = [],
-  memoryDbPath = DEFAULT_MEMORY_DB_PATH,
+  memoryDbPath = '',
 } = {}) {
+  const resolvedDbPath = memoryDbPath || getDefaultMemoryDbPath();
   const ownerNum = Number(ownerId || 0);
-  if (!ownerNum || !fs.existsSync(memoryDbPath)) return { rows: [], maxId: sinceId };
+  if (!ownerNum || !fs.existsSync(resolvedDbPath)) return { rows: [], maxId: sinceId };
 
   const tNums = (trustedGroups || []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
   const scopes = [`scope = 'private'`];
@@ -91,7 +91,7 @@ function readOwnerMemoryCandidates({
 
   let db;
   try {
-    db = new DatabaseSync(memoryDbPath, { readOnly: true });
+    db = new DatabaseSync(resolvedDbPath, { readOnly: true });
     const rows = db
       .prepare(
         `SELECT id, scope, group_id, text, ts
@@ -172,11 +172,14 @@ export async function runAutoMemoryExtract({
   day = '',
   lookbackDays = 3,
   force = false,
-  memoryDbPath = DEFAULT_MEMORY_DB_PATH,
-  memoryJsonPath = DEFAULT_MEMORY_JSON_PATH,
-  stateFilePath = DEFAULT_STATE_PATH,
+  memoryDbPath = '',
+  memoryJsonPath = '',
+  stateFilePath = '',
   log = () => {},
 } = {}) {
+  const resolvedMemoryDbPath = memoryDbPath || getDefaultMemoryDbPath();
+  const resolvedMemoryJsonPath = memoryJsonPath || getDefaultMemoryJsonPath();
+  const resolvedStateFilePath = stateFilePath || getDefaultStatePath();
   if (!shouldRunAutoMemory(autoMemoryConfig, sessionMode) && !force) {
     return { ok: false, skipped: true, reason: 'disabled_or_mode' };
   }
@@ -187,7 +190,7 @@ export async function runAutoMemoryExtract({
     return { ok: false, skipped: true, reason: 'in_flight' };
   }
 
-  const state = readJson(stateFilePath, { lastMsgId: 0, lastRunAt: 0, lastDay: '' });
+  const state = readJson(resolvedStateFilePath, { lastMsgId: 0, lastRunAt: 0, lastDay: '' });
   const minIntervalMs = Math.max(300000, Number(autoMemoryConfig?.intervalHours ?? 6) * 3600 * 1000);
   if (!force && !day && Date.now() - Number(state.lastRunAt || 0) < minIntervalMs) {
     return { ok: true, skipped: true, reason: 'cooldown' };
@@ -203,19 +206,19 @@ export async function runAutoMemoryExtract({
     lookbackDays,
     ownerId,
     trustedGroups,
-    memoryDbPath,
+    memoryDbPath: resolvedMemoryDbPath,
   });
   const minOwnerMsgs = Math.max(2, Number(autoMemoryConfig?.minOwnerMessages ?? 6));
   if (rows.length === 0 || (!force && rows.length < minOwnerMsgs)) {
     if (maxId > Number(state.lastMsgId || 0)) {
-      writeJsonAtomic(stateFilePath, { ...state, lastMsgId: maxId });
+      writeJsonAtomic(resolvedStateFilePath, { ...state, lastMsgId: maxId });
     }
     return { ok: true, updated: false, reason: 'too_few_owner_msgs', count: rows.length };
   }
 
   inFlight = true;
   try {
-    const existingMemories = readJson(memoryJsonPath, {});
+    const existingMemories = loadMemories(resolvedMemoryJsonPath);
     const existingEntries = Object.entries(existingMemories);
     const maxNew = Math.max(1, Math.min(4, Number(autoMemoryConfig?.maxNewPerRun ?? 2)));
     const maxTotal = Math.max(15, Math.min(40, Number(autoMemoryConfig?.maxTotalEntries ?? 30)));
@@ -246,31 +249,18 @@ export async function runAutoMemoryExtract({
     });
 
     const extracted = parseExtractedMemories(raw, maxNew);
-    const saved = [];
+    let saved = [];
     if (extracted.length > 0) {
-      const latestMemories = readJson(memoryJsonPath, {});
-      for (const item of extracted) {
-        const isUpdate = Object.prototype.hasOwnProperty.call(latestMemories, item.key);
-        if (!isUpdate && Object.keys(latestMemories).length >= maxTotal) {
-          continue;
-        }
-        const prevVal = String(latestMemories[item.key]?.value || '').trim();
-        if (prevVal === item.value) continue;
-        latestMemories[item.key] = {
-          value: item.value,
-          updatedAt: formatNow(),
-        };
-        saved.push({ ...item, isUpdate });
-      }
+      const merged = mergeMemoriesAtomic(extracted, { maxTotal, filePath: resolvedMemoryJsonPath });
+      saved = merged.saved;
       if (saved.length > 0) {
-        writeJsonAtomic(memoryJsonPath, latestMemories);
         log(
           `[auto-memory] 自动沉淀 ${saved.length} 条长期小本本: ${saved.map((s) => `${s.isUpdate ? '更新' : '新增'}「${s.key}」`).join('、')}`
         );
       }
     }
 
-    writeJsonAtomic(stateFilePath, {
+    writeJsonAtomic(resolvedStateFilePath, {
       lastMsgId: Math.max(Number(state.lastMsgId || 0), maxId),
       lastRunAt: Date.now(),
       lastDay: day || state.lastDay || '',

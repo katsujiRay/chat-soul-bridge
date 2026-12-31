@@ -8,14 +8,30 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { getBotRuntime } from './runtime.js';
 
-const STATE_DIR = path.resolve(process.cwd(), 'state');
-const MEMORY_FILE = path.join(STATE_DIR, 'memory.json');
-const LEGACY_DIARY_FILE = path.join(STATE_DIR, 'diary.json');
-const DEFAULT_DIARY_DIR = path.resolve(process.cwd(), 'tools', 'Diary');
+function getDataRoot() {
+  return getBotRuntime().dataRoot;
+}
+
+function getStateDir() {
+  return path.join(getDataRoot(), 'state');
+}
+
+export function getMemoryFilePath() {
+  return path.join(getStateDir(), 'memory.json');
+}
+
+function getLegacyDiaryFilePath() {
+  return path.join(getStateDir(), 'diary.json');
+}
+
+function getDefaultDiaryDir() {
+  return path.join(getDataRoot(), 'tools', 'Diary');
+}
 
 function ensureStateDir() {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.mkdirSync(getStateDir(), { recursive: true });
 }
 
 function readJson(file, fallback) {
@@ -27,9 +43,25 @@ function readJson(file, fallback) {
   return fallback;
 }
 
+/** 原子写入 JSON（写同目录临时文件后 rename 覆盖，防止崩溃/断电留下截断空文件） */
+export function writeJsonAtomic(file, data) {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
+}
+
 function writeJson(file, data) {
   ensureStateDir();
-  fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+  writeJsonAtomic(file, data);
 }
 
 /** 格式化当前时间为易读中文时间戳（含星期与时段，供模型感知昼夜节奏） */
@@ -46,39 +78,115 @@ export function formatNow(date = new Date()) {
   return `${y}-${m}-${d} ${days[date.getDay()]} ${hh}:${mm} ${period}`;
 }
 
-// 长期记忆（跨 /reset 永久保留）
-export function loadMemories() {
-  return readJson(MEMORY_FILE, {});
+// 长期记忆（跨 /reset 永久保留，统一单一原子写入口）
+export function loadMemories(filePath = '') {
+  return readJson(filePath || getMemoryFilePath(), {});
 }
 
-export function saveMemory(key, value) {
-  const memories = loadMemories();
+export function saveMemory(key, value, { filePath = '' } = {}) {
+  const target = filePath || getMemoryFilePath();
+  const memories = loadMemories(target);
   memories[String(key).trim()] = {
     value: String(value).trim(),
     updatedAt: formatNow(),
   };
-  writeJson(MEMORY_FILE, memories);
+  writeJsonAtomic(target, memories);
   return memories;
 }
 
-export function deleteMemory(key) {
-  const memories = loadMemories();
+export function deleteMemory(key, { filePath = '' } = {}) {
+  const target = filePath || getMemoryFilePath();
+  const memories = loadMemories(target);
   const existed = Object.prototype.hasOwnProperty.call(memories, key);
   delete memories[key];
-  writeJson(MEMORY_FILE, memories);
+  writeJsonAtomic(target, memories);
   return existed;
 }
 
-export function formatMemoriesForPrompt() {
-  const entries = Object.entries(loadMemories());
+/** 批量合并写入长期小本本（供 auto-memory.js 共用，保证单一原子写者、不丢并发更新） */
+export function mergeMemoriesAtomic(entries = [], { maxTotal = 30, filePath = '' } = {}) {
+  const target = filePath || getMemoryFilePath();
+  const latest = loadMemories(target);
+  const saved = [];
+  for (const item of entries || []) {
+    const key = String(item?.key || '').trim();
+    const value = String(item?.value || '').trim();
+    if (!key || !value) continue;
+    const isUpdate = Object.prototype.hasOwnProperty.call(latest, key);
+    if (!isUpdate && Object.keys(latest).length >= maxTotal) {
+      continue;
+    }
+    const prevVal = String(latest[key]?.value || '').trim();
+    if (prevVal === value) continue;
+    latest[key] = {
+      value,
+      updatedAt: formatNow(),
+    };
+    saved.push({ key, value, isUpdate });
+  }
+  if (saved.length > 0) {
+    writeJsonAtomic(target, latest);
+  }
+  return { saved, memories: latest };
+}
+
+export function formatMemoriesForPrompt(memoriesOverride = null) {
+  const entries = Object.entries(memoriesOverride && typeof memoriesOverride === 'object' ? memoriesOverride : loadMemories());
   if (entries.length === 0) return '';
   const lines = entries.slice(-30).map(([k, v]) => `- ${k}: ${v.value}（记于 ${v.updatedAt}）`);
   return `\n\n【长期小本本记忆】\n${lines.join('\n')}`;
 }
 
+/**
+ * 判断某个会话 chatKey 是否有权注入主人的长期小本本（纯函数，便于直接单测防隐私回归）：
+ *   - 'full'  : internal:diary / 仅限主人私聊(private:<ownerId>) / 信任亲密小群(trustedGroups)
+ *   - 'masked': 熟人互通群(privateMemoryGroups) —— 注入并附加严禁外泄警告头
+ *   - 'none'  : 非主人私聊(private:<otherId>) 与外部普通群 —— 0 字注入，彻底隔离
+ */
+export function resolveMemoryInjectionMode(
+  chatKey = '',
+  { ownerId = '', trustedGroups = [], privateMemoryGroups = [] } = {}
+) {
+  const key = String(chatKey || '').trim();
+  if (key === 'internal:diary') return 'full';
+
+  const ownerStr = ownerId !== null && ownerId !== undefined ? String(ownerId).trim() : '';
+  if (key.startsWith('private:')) {
+    const uid = key.slice('private:'.length).trim();
+    return Boolean(ownerStr) && uid === ownerStr ? 'full' : 'none';
+  }
+
+  if (key.startsWith('group:')) {
+    const gid = key.slice('group:'.length).trim();
+    const trustedSet = new Set((trustedGroups || []).map(String));
+    if (gid && trustedSet.has(gid)) return 'full';
+    const privMemSet = new Set((privateMemoryGroups || []).map(String));
+    if (gid && privMemSet.has(gid)) return 'masked';
+  }
+
+  return 'none';
+}
+
+export function formatMemoryPromptForChat(
+  chatKey = '',
+  { ownerId = '', trustedGroups = [], privateMemoryGroups = [], memories = null } = {}
+) {
+  const mode = resolveMemoryInjectionMode(chatKey, { ownerId, trustedGroups, privateMemoryGroups });
+  if (mode === 'none') return '';
+  const rawMem = formatMemoriesForPrompt(memories);
+  if (!rawMem) return '';
+  if (mode === 'masked') {
+    return rawMem.replace(
+      '【长期小本本记忆】',
+      '【长期小本本记忆（仅供你心里有数——当前在群聊有外人，绝对禁止直接复述本小本本，或泄露主人的隐私、私密心事、真实身份、联系方式及未公开私事）】'
+    );
+  }
+  return rawMem;
+}
+
 // 日记本（按天存为 tools/Diary/YYYY-MM-DD.md，人类可直接打开翻阅，同时向下兼容旧版 state/diary.json）
-export function ensureDiaryDir(diaryDir = DEFAULT_DIARY_DIR) {
-  const dir = path.resolve(diaryDir || DEFAULT_DIARY_DIR);
+export function ensureDiaryDir(diaryDir = '') {
+  const dir = path.resolve(diaryDir || getDefaultDiaryDir());
   const existed = fs.existsSync(dir);
   if (!existed) {
     fs.mkdirSync(dir, { recursive: true });
@@ -112,8 +220,8 @@ function parseDiaryMarkdown(fileName, rawText) {
   return entries;
 }
 
-export function writeDiary(content, diaryDir = DEFAULT_DIARY_DIR, date = new Date()) {
-  const dir = path.resolve(diaryDir || DEFAULT_DIARY_DIR);
+export function writeDiary(content, diaryDir = '', date = new Date()) {
+  const dir = path.resolve(diaryDir || getDefaultDiaryDir());
   fs.mkdirSync(dir, { recursive: true });
 
   const nowStr = formatNow(date);
@@ -140,8 +248,8 @@ export function writeDiary(content, diaryDir = DEFAULT_DIARY_DIR, date = new Dat
   };
 }
 
-export function readDiary(limit = 5, diaryDir = DEFAULT_DIARY_DIR) {
-  const dir = path.resolve(diaryDir || DEFAULT_DIARY_DIR);
+export function readDiary(limit = 5, diaryDir = '') {
+  const dir = path.resolve(diaryDir || getDefaultDiaryDir());
   const n = Math.max(1, Math.min(20, Number(limit) || 5));
 
   const collected = [];
@@ -170,7 +278,7 @@ export function readDiary(limit = 5, diaryDir = DEFAULT_DIARY_DIR) {
   }
 
   // 向下兼容：若 tools/Diary 尚无日记文件，回退读取旧版 state/diary.json
-  const legacy = readJson(LEGACY_DIARY_FILE, []);
+  const legacy = readJson(getLegacyDiaryFilePath(), []);
   return Array.isArray(legacy) ? legacy.slice(-n) : [];
 }
 

@@ -10,6 +10,7 @@
     "url": "https://github.com/katsujiRay/chat-soul-bridge.git"
   },
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
     "init": "node scripts/init-env.mjs",
     "start": "node scripts/start-bot.mjs",
     "ui": "node scripts/config-ui.mjs",
