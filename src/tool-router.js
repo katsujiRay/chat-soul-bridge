@@ -295,9 +295,9 @@ async function classifyWithHelperLlm({
 }
 
 /**
- * 执行单轮工具路由与动态瘦身：
- * - 返回 `allowedToolNames`（Set 或 null）：当 `dynamicFilter=true` 且路由成功时，把工具列表压到核心 + 命中桶；
- * - 返回 `nudgeHint`（string）：当 `nudgeEnabled=true` 且命中工具通过冷却/严肃校验时，返回最多 1 行轻提示。
+ * 执行单轮工具路由与情景轻提示：
+ * - 返回 `allowedToolNames`（Set 或 null）：默认 `dynamicFilter=false`（保持全量工具列表稳定以吃满 DeepSeek/Anthropic/OpenAI 的 Prompt Prefix Cache）；仅在显式开启 `dynamicFilter=true`（如超小上下文模型）且路由成功时压到核心 + 命中桶；
+ * - 返回 `nudgeHint`（string）：当 `nudgeEnabled=true` 且命中工具通过冷却/严肃校验时，返回最多 1 行轻提示（拼在当轮 user 消息末尾，不破坏前缀缓存）。
  */
 export async function routeToolsForTurn({
   chatKey = '',
@@ -320,7 +320,7 @@ export async function routeToolsForTurn({
 } = {}) {
   const t0 = Date.now();
   const smartRouterEnabled = toolsConfig?.smartRouter !== false;
-  const dynamicFilterEnabled = toolsConfig?.dynamicFilter !== false;
+  const dynamicFilterEnabled = toolsConfig?.dynamicFilter === true;
   const nudgeEnabled = toolsConfig?.nudgeEnabled !== false;
   const webSearchEnabled = toolsConfig?.webSearch !== false;
 

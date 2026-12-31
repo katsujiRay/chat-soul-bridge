@@ -284,7 +284,9 @@ export const DEFAULT_CONFIG = {
     googleSearch: false,
     webSearch: true,
     smartRouter: true,
-    dynamicFilter: true,
+    // Default false: keep the tools array stable across turns to preserve LLM Prompt Prefix Cache (DeepSeek/Anthropic/OpenAI);
+    // helperLlm still provides cache-friendly tail nudge hints in the current user turn.
+    dynamicFilter: false,
     nudgeEnabled: true,
     routerTimeoutMs: 2200,
   },
