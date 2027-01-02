@@ -270,27 +270,49 @@ test('WatchVideo-5: heavy=true gate excludes watch_video from helperLlm routing 
   assert.equal(seenPrompt.includes('- video:'), false, 'heavy bucket must not appear in helperLlm menu');
   assert.equal(rCasual.activeBuckets.includes('video'), false);
 
-  // Singing URL request (H24): MUST NOT activate video bucket
-  const rSing = await routeToolsForTurn({
-    chatKey: 'group:test2',
-    rawText: '【《琵琶曲》翻唱】 https://www.bilibili.com/video/BV1abc123 来试试翻唱这首',
-    isGroup: true,
-    isTrustedGroup: true,
-    helperClient: mockHelper,
-  });
-  assert.equal(rSing.hardBuckets.includes('video'), false);
-  assert.equal(rSing.activeBuckets.includes('video'), false);
+  // Singing URL request (H24 + 唱首/唱个/唱一下): MUST NOT activate video bucket
+  for (const singText of [
+    '【《琵琶曲》翻唱】 https://www.bilibili.com/video/BV1abc123 来试试翻唱这首',
+    '你唱首歌 https://www.bilibili.com/video/BV1abc123',
+    '帮我唱一下这个 https://b23.tv/abc123',
+  ]) {
+    const rSing = await routeToolsForTurn({
+      chatKey: 'group:test2',
+      rawText: singText,
+      isGroup: true,
+      isTrustedGroup: true,
+      helperClient: mockHelper,
+    });
+    assert.equal(rSing.hardBuckets.includes('video'), false, `should not route singing request: ${singText}`);
+    assert.equal(rSing.activeBuckets.includes('video'), false);
+  }
 
-  // Explicit watch video URL request: DOES activate video hard bucket
-  const rWatch = await routeToolsForTurn({
-    chatKey: 'group:test3',
-    rawText: '帮我看看这个视频讲了啥 https://www.bilibili.com/video/BV1abc123',
+  // Explicit watch video URL request (Bilibili + direct .mp4 via unified regex): DOES activate video hard bucket
+  for (const watchText of [
+    '帮我看看这个视频讲了啥 https://www.bilibili.com/video/BV1abc123',
+    '帮我听听这个音频 https://example.com/demo.mp3',
+  ]) {
+    const rWatch = await routeToolsForTurn({
+      chatKey: 'group:test3',
+      rawText: watchText,
+      isGroup: true,
+      isTrustedGroup: true,
+      helperClient: mockHelper,
+    });
+    assert.equal(rWatch.hardBuckets.includes('video'), true, `should route media URL: ${watchText}`);
+    assert.match(rWatch.nudgeHint, /watch_video/);
+  }
+
+  // Config toggle enableWatchVideo=false disables video bucket completely
+  const rOff = await routeToolsForTurn({
+    chatKey: 'group:test4',
+    rawText: '帮我看看这个视频 https://www.bilibili.com/video/BV1abc123',
     isGroup: true,
     isTrustedGroup: true,
+    enableWatchVideo: false,
     helperClient: mockHelper,
   });
-  assert.equal(rWatch.hardBuckets.includes('video'), true);
-  assert.match(rWatch.nudgeHint, /watch_video/);
+  assert.equal(rOff.activeBuckets.includes('video'), false);
 });
 
 test('WatchVideo-6: scripts/watch_video.py enforces 5.5MB budget and burns ascending global [MM:SS] on real 10-min synthetic video', (t) => {

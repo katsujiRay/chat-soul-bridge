@@ -437,6 +437,7 @@ function getToolsForChat(chatKey, toolContext = {}) {
     enableEmotion: config.emotion?.enabled !== false,
     enableTodos: config.todos?.enabled !== false,
     enableSlang: config.slang?.enabled !== false,
+    enableWatchVideo: config.video?.watchVideo?.enabled !== false,
     allowedToolNames: toolContext?.routedToolNames || null,
   });
 }
@@ -3060,6 +3061,7 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
         toolsConfig: config.tools,
         enableEmotion: config.emotion?.enabled !== false,
         enableTodos: config.todos?.enabled !== false,
+        enableWatchVideo: config.video?.watchVideo?.enabled !== false,
         helperClient: helperLlm.enabled ? helperLlm.client : null,
         helperModel: helperLlm.enabled ? helperLlm.model : '',
       });

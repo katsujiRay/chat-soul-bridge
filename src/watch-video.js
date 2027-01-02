@@ -32,8 +32,14 @@ export const WATCH_VIDEO_LIMITS = {
   totalTimeoutMs: 90000, // executeTool 总硬超时
 };
 
-const MEDIA_URL_RE =
-  /^https?:\/\/(?:(?:www\.|m\.)?(?:bilibili\.com\/(?:video|bangumi|audio)|b23\.tv\/|youtube\.com\/(?:watch|shorts)|youtu\.be\/|music\.youtube\.com\/|v\.douyin\.com\/|douyin\.com\/video\/)|[^\s]+\.(?:mp4|webm|mkv|mov|mp3|m4a|wav|flac|ogg)(?:\?[^\s]*)?$)/i;
+export const MEDIA_URL_INLINE_RE =
+  /https?:\/\/(?:(?:www\.|m\.)?(?:bilibili\.com\/(?:video|bangumi|audio)|b23\.tv\/|youtube\.com\/(?:watch|shorts)|youtu\.be\/|music\.youtube\.com\/|v\.douyin\.com\/|douyin\.com\/video\/)\S*|[^\s]+\.(?:mp4|webm|mkv|mov|mp3|m4a|wav|flac|ogg)(?:\?[^\s]*)?)/i;
+
+const MEDIA_URL_RE = new RegExp(`^${MEDIA_URL_INLINE_RE.source}$`, 'i');
+
+export function hasSupportedMediaUrl(text) {
+  return MEDIA_URL_INLINE_RE.test(String(text || ''));
+}
 
 function expandEnvString(val) {
   if (typeof val !== 'string') return '';

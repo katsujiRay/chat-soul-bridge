@@ -13,6 +13,8 @@
  *      - 输出最多 1 行精炼的 `【本轮顺手工具参考】` 轻提示，只提醒不强制，100% 保留角色自主权。
  */
 
+import { hasSupportedMediaUrl } from './watch-video.js';
+
 export const CORE_ALWAYS_TOOLS = [
   'web_search',
   'chat_recall',
@@ -24,9 +26,8 @@ export const CORE_ALWAYS_TOOLS = [
   'chat_slang_learn',
 ];
 
-const URL_NON_MEDIA_RE = /https?:\/\/(?!(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com))\S+/i;
-const URL_MEDIA_RE = /https?:\/\/(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com)\S+/i;
-const SING_COVER_INTENT_RE = /(?:翻唱|唱一首|唱这首|点歌|来唱|给我唱|试唱)/i;
+const URL_NON_MEDIA_RE = /https?:\/\/(?!(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com|v\.douyin\.com|douyin\.com\/video))\S+/i;
+const SING_COVER_INTENT_RE = /(?:翻唱|唱一首|唱这首|唱首|唱个|唱一下|点歌|来唱|给我唱|试唱)/i;
 const SERIOUS_RE = /(?:报错|崩溃|异常|stack\s*trace|生病|发烧|住院|难过|难受|焦虑|抑郁|分手|吵架|去世|求助|急事|帮帮我|救命.*bug|怎么修)/i;
 
 const EXPLICIT_PATTERNS = {
@@ -188,6 +189,7 @@ function getEligibleBuckets({
   hasImageGen = false,
   hasReferenceImages = false,
   webSearchEnabled = true,
+  enableWatchVideo = true,
   enableEmotion = true,
   enableTodos = true,
   hasOwner = false,
@@ -196,10 +198,8 @@ function getEligibleBuckets({
   const canPrivateMemory = isOwnerPrivate || isTrustedGroup;
   const eligible = [];
 
-  if (webSearchEnabled) {
-    eligible.push('search');
-    eligible.push('video');
-  }
+  if (webSearchEnabled) eligible.push('search');
+  if (enableWatchVideo) eligible.push('video');
   eligible.push('recall');
   if (hasImageGen) eligible.push('draw');
   if (hasReferenceImages) eligible.push('self_img');
@@ -333,6 +333,7 @@ export async function routeToolsForTurn({
   toolsConfig = {},
   enableEmotion = true,
   enableTodos = true,
+  enableWatchVideo = true,
   helperClient = null,
   helperModel = '',
 } = {}) {
@@ -361,6 +362,7 @@ export async function routeToolsForTurn({
     hasImageGen,
     hasReferenceImages,
     webSearchEnabled,
+    enableWatchVideo,
     enableEmotion,
     enableTodos,
     hasOwner,
@@ -370,8 +372,8 @@ export async function routeToolsForTurn({
 
   const textStr = String(rawText || '').trim();
   const hasImages = Array.isArray(images) && images.length > 0;
-  const hasWebUrl = URL_NON_MEDIA_RE.test(textStr);
-  const hasMediaUrl = URL_MEDIA_RE.test(textStr) && !SING_COVER_INTENT_RE.test(textStr);
+  const hasWebUrl = URL_NON_MEDIA_RE.test(textStr) && !hasSupportedMediaUrl(textStr);
+  const hasMediaUrl = hasSupportedMediaUrl(textStr) && !SING_COVER_INTENT_RE.test(textStr);
   const hasForwardTag = /\[合并转发/.test(textStr);
   const isSerious = SERIOUS_RE.test(textStr);
 
