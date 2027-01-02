@@ -21,6 +21,7 @@ import {
   cleanSpeakerName,
   resolveCanonicalSpeakerName,
   buildTranscriptSpeakerIndex,
+  normalizeSummaryAliases,
 } from './identity.js';
 
 const ROOT = getBotRuntime().dataRoot;
@@ -291,7 +292,14 @@ export function readRecentMemoryRows(
   }
 }
 
-function cleanSummaryOutput(raw, maxChars = 480) {
+/**
+ * 确定性摘要后处理：
+ * 1. 剥离 <think>、标题前缀、外层引号与多余换行；
+ * 2. 若提供 aliasIndex，做单遍无冲突孤立别名归一（跳过「…」/『…』/“…”直接引语）；
+ * 3. 按分号切分事件短句，超过 maxClauses（默认 8 条）时只保留最新后半段；
+ * 4. 清理句末冗余「。」/「；」，超 maxChars 时优先丢弃最旧的前置分句再兜底按字数截断。
+ */
+export function cleanSummaryOutput(raw, maxChars = 480, { maxClauses = 8, aliasIndex = null } = {}) {
   let s = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^["'「『【]+|["'」』】]+$/g, '')
@@ -299,12 +307,38 @@ function cleanSummaryOutput(raw, maxChars = 480) {
     .replace(/\r?\n+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+  if (!s) return '';
+
+  if (aliasIndex) {
+    s = normalizeSummaryAliases(s, aliasIndex);
+  }
+
   const cap = Math.max(120, Math.min(800, Number(maxChars) || 480));
+  const clauseLimit = Math.max(0, Number(maxClauses ?? 8));
+
+  let clauses = s
+    .split(/[；;]+/)
+    .map((c) => c.trim().replace(/[。；;]+$/g, '').trim())
+    .filter(Boolean);
+
+  if (clauses.length > 0) {
+    if (clauseLimit > 0 && clauses.length > clauseLimit) {
+      clauses = clauses.slice(-clauseLimit);
+    }
+    // 若仍超过 maxChars，优先从最旧分句开始丢弃，保住后半段最新事件完整不被拦腰截断
+    while (clauses.length > 1 && clauses.join('；').length > cap) {
+      clauses.shift();
+    }
+    s = clauses.join('；');
+  } else {
+    s = s.replace(/[。；;]+$/g, '').trim();
+  }
+
   if (s.length > cap) {
     const cut = s.slice(0, cap);
-    const lastEnd = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；'));
+    const lastEnd = Math.max(cut.lastIndexOf('；'), cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'));
     if (lastEnd >= Math.floor(cap * 0.6)) {
-      s = cut.slice(0, lastEnd + 1).trim();
+      s = cut.slice(0, lastEnd).replace(/[。；;]+$/g, '').trim();
     } else {
       s = `${cut.slice(0, cap - 1).trim()}…`;
     }
@@ -625,6 +659,12 @@ export async function refreshChatSummary({
       mode = 'raw_short';
     } else {
       const mediaContextIds = findRecentImageCaptionRowIds(key, rows, { ownerId, memoryDbPath });
+      const aliasIndex = buildTranscriptSpeakerIndex(rows, {
+        botName,
+        ownerId,
+        ownerTitle,
+        identity,
+      });
       const prompt = buildSummaryPrompt({
         rows,
         isGroup,
@@ -641,7 +681,8 @@ export async function refreshChatSummary({
         maxTokens: Math.max(320, Math.round(maxChars * 1.5)),
         timeoutMs: Math.max(6000, Number(summaryConfig?.timeoutMs ?? 25000)),
       });
-      text = cleanSummaryOutput(raw, maxChars);
+      const maxClauses = Math.max(3, Math.min(12, Number(summaryConfig?.maxClauses ?? 8)));
+      text = cleanSummaryOutput(raw, maxChars, { maxClauses, aliasIndex });
     }
 
     if (!text) {

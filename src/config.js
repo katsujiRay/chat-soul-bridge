@@ -185,6 +185,7 @@ export const DEFAULT_CONFIG = {
     minIntervalMs: 60000,
     maxSourceMessages: 45,
     maxSummaryChars: 480,
+    maxClauses: 8,
     maxSummaryAgeHours: 24,
     dailyResetHour: 5,
     slimContextTurns: 8,

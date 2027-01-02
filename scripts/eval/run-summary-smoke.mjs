@@ -10,8 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSummaryTranscript, buildSummaryPrompt } from '../../src/summary.js';
-import { cleanSpeakerName } from '../../src/identity.js';
+import { buildSummaryTranscript, buildSummaryPrompt, cleanSummaryOutput } from '../../src/summary.js';
+import { cleanSpeakerName, buildTranscriptSpeakerIndex } from '../../src/identity.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +55,7 @@ function formatShortTs(tsSec) {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function cleanSummaryOutput(raw, maxChars = 480) {
+function legacyCleanSummaryOutput(raw, maxChars = 480) {
   let s = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^["'「『【]+|["'」』】]+$/g, '')
@@ -143,9 +143,13 @@ function gradeSummary(text, sc, variant) {
   const forbidHits = (a.mustNotMatch || [])
     .filter((item) => new RegExp(item.regex).test(text))
     .map((item) => item.label);
+  const clausesCount = text ? text.split(/[；;]+/).filter(Boolean).length : 0;
+  const maxClausesLimit = Number(a.maxClauses || 0);
+  const clauseOverflow = maxClausesLimit > 0 && clausesCount > maxClausesLimit;
   const groupPronouns = (text.match(/他们|两人|双方|对方/g) || []);
 
   const ok =
+    !clauseOverflow &&
     pronounHits.length === 0 &&
     aliasLeaks.length === 0 &&
     missingCanonical.length === 0 &&
@@ -156,6 +160,8 @@ function gradeSummary(text, sc, variant) {
     ok,
     variant,
     charLen: text.length,
+    clausesCount,
+    clauseOverflow,
     pronounLeak: pronounHits.length > 0,
     pronounHits,
     aliasLeak: aliasLeaks.length > 0,
@@ -188,8 +194,7 @@ async function callZhipu({ apiKey, baseUrl, model, prompt }) {
       continue;
     }
     const json = await res.json();
-    const content = json?.choices?.[0]?.message?.content || '';
-    return cleanSummaryOutput(content, 480);
+    return json?.choices?.[0]?.message?.content || '';
   }
   throw new Error('Zhipu API failed after retries');
 }
@@ -211,8 +216,20 @@ async function main() {
       for (const sc of fixtures.scenarios) {
         const prompt = buildVariantPrompt(variant, sc);
         const t0 = Date.now();
-        const text = await callZhipu({ apiKey, baseUrl: args.baseUrl, model: args.model, prompt });
+        const rawText = await callZhipu({ apiKey, baseUrl: args.baseUrl, model: args.model, prompt });
         const ms = Date.now() - t0;
+        const text =
+          variant === 'V2_COMMIT2'
+            ? cleanSummaryOutput(rawText, 480, {
+                maxClauses: 8,
+                aliasIndex: buildTranscriptSpeakerIndex(sc.rows, {
+                  botName: sc.botName,
+                  ownerId: sc.ownerId,
+                  ownerTitle: sc.ownerTitle,
+                  identity: sc.identity,
+                }),
+              })
+            : legacyCleanSummaryOutput(rawText, 480);
         const grade = gradeSummary(text, sc, variant);
         runs.push({
           variant,

@@ -189,7 +189,10 @@ export function buildTranscriptSpeakerIndex(
   }
 
   const guideLines = [];
+  const safeAliasPairs = [];
+  const canonicalNames = [];
   for (const ent of entities.values()) {
+    canonicalNames.push(ent.displayName);
     const safeAliases = [];
     for (const a of ent.aliases) {
       const lk = a.toLowerCase();
@@ -197,12 +200,16 @@ export function buildTranscriptSpeakerIndex(
       const owners = termOwners.get(lk);
       if (owners && owners.size > 1) continue; // 跨 uid 冲突，绝不合并
       safeAliases.push(a);
+      safeAliasPairs.push({ alias: a, canonical: ent.displayName });
     }
     if (safeAliases.length > 0) {
       guideLines.push(`- ${ent.displayName} = ${safeAliases.slice(0, 5).join(' / ')}（同一人，统一写「${ent.displayName}」）`);
       if (guideLines.length >= 6) break;
     }
   }
+
+  safeAliasPairs.sort((a, b) => b.alias.length - a.alias.length);
+  canonicalNames.sort((a, b) => b.length - a.length);
 
   const getDisplayName = (row) => {
     if (row?.is_self) return entities.get('self')?.displayName || cleanBot;
@@ -220,7 +227,57 @@ export function buildTranscriptSpeakerIndex(
       ? `【人物同一性对照（严禁把同一人的不同称呼拆成两个人）】\n${guideLines.join('\n')}`
       : '';
 
-  return { entities, getDisplayName, aliasGuide };
+  return { entities, getDisplayName, aliasGuide, safeAliasPairs, canonicalNames };
+}
+
+function escapeRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const DIRECT_QUOTE_SPLIT_RE = /(「[^」]*」|『[^』]*』|“[^”]*”)/g;
+
+/**
+ * 确定性低风险别名归一后处理（单遍最长匹配、幂等、绝不改动引语内原文）：
+ * - 优先完整匹配规范名（如先吞掉「星野铃音」，杜绝把其中「铃音」重复替换成「星野星野铃音」）；
+ * - 仅替换 buildTranscriptSpeakerIndex 校验过的无跨 uid 冲突别名；
+ * - 跳过「…」「『…』」「“…”」直接引语，不破坏原话语义。
+ */
+export function normalizeSummaryAliases(text, { safeAliasPairs = [], canonicalNames = [] } = {}) {
+  const src = String(text || '');
+  if (!src || !Array.isArray(safeAliasPairs) || safeAliasPairs.length === 0) return src;
+
+  const aliasToCanon = new Map();
+  const canonSet = new Set();
+  const tokens = [];
+
+  for (const c of canonicalNames || []) {
+    const clean = String(c || '').trim();
+    if (clean.length >= 2 && !canonSet.has(clean)) {
+      canonSet.add(clean);
+      tokens.push(clean);
+    }
+  }
+  for (const pair of safeAliasPairs) {
+    const alias = String(pair?.alias || '').trim();
+    const canonical = String(pair?.canonical || '').trim();
+    if (alias.length < 2 || !canonical || alias === canonical || canonSet.has(alias)) continue;
+    if (!aliasToCanon.has(alias)) {
+      aliasToCanon.set(alias, canonical);
+      tokens.push(alias);
+    }
+  }
+  if (aliasToCanon.size === 0) return src;
+
+  tokens.sort((a, b) => b.length - a.length);
+  const tokenRe = new RegExp(tokens.map(escapeRegExp).join('|'), 'g');
+
+  return src
+    .split(DIRECT_QUOTE_SPLIT_RE)
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg; // 奇数段为「…」/『…』/“…”引语，原样保留
+      return seg.replace(tokenRe, (m) => (canonSet.has(m) ? m : aliasToCanon.get(m) || m));
+    })
+    .join('');
 }
 
 /** 便捷导出：仅获取当前窗口的冲突安全人物别名对照表 */

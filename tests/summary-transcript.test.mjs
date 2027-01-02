@@ -9,10 +9,12 @@ import {
   cleanSpeakerName,
   resolveCanonicalSpeakerName,
   buildTranscriptSpeakerIndex,
+  normalizeSummaryAliases,
 } from '../src/identity.js';
 import {
   buildSummaryTranscript,
   buildSummaryPrompt,
+  cleanSummaryOutput,
   formatCompactRawDigest,
   findRecentImageCaptionRowIds,
   refreshChatSummary,
@@ -314,4 +316,72 @@ test('SummaryTranscript-5: buildSummaryContext reviving_raw branch (no prior sum
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('SummaryTranscript-6: cleanSummaryOutput trims clauses to tail maxClauses, normalizes standalone aliases safely, keeps quotes, and strips trailing period', () => {
+  const identity = {
+    ownerTitle: '老大',
+    ownerAliases: ['主人'],
+    selfAliases: ['大肥鱼', '大肥鱼吃白饭', '本鱼'],
+    aiBots: {
+      '20001': { name: '星野铃音', aliases: ['铃音', '猫猫', '本喵'] },
+    },
+  };
+  const baseTs = Math.floor(new Date('2027-01-02T20:00:00+08:00').getTime() / 1000);
+  const rows = [
+    { id: 1, who: 10001, who_name: 'Lee', is_self: 0, text: '测试', ts: baseTs },
+    { id: 2, who: 20001, who_name: '铃音', is_self: 0, text: '本喵在线', ts: baseTs + 10 },
+    { id: 3, who: 20002, who_name: '余白', is_self: 1, text: '本鱼在线', ts: baseTs + 20 },
+  ];
+  const aliasIndex = buildTranscriptSpeakerIndex(rows, {
+    botName: '余白',
+    ownerId: 10001,
+    ownerTitle: '老大',
+    identity,
+  });
+
+  // 构造 16 条分句的高密度输出（含孤立别名「铃音」「本鱼」「本喵」、已有规范名「星野铃音」、直接引语「“猫猫你负责抱屏幕”」与句末「。」）
+  const raw16 = [
+    '旧事1：主人打招呼',
+    '旧事2：铃音回应',
+    '旧事3：本鱼插话',
+    '旧事4：铃音说笑',
+    '旧事5：老大喝奶茶',
+    '旧事6：本鱼要西梅汁',
+    '旧事7：铃音反驳',
+    '旧事8：老大笑出声',
+    '新事9：星野铃音与余白联手，说“猫猫你负责抱屏幕”',
+    '新事10：铃音表示本喵比本鱼快一步冒泡',
+    '新事11：老大展示工作版大肥鱼截图',
+    '新事12：铃音调侃反差笑死',
+    '新事13：本鱼表示下班只负责端盆吃瓜',
+    '新事14：星野铃音表示端盆吃瓜也提供情绪价值',
+    '新事15：老大测试在线状态',
+    '新事16：铃音询问老大升级了什么新绝活。',
+  ].join('；');
+
+  const cleaned = cleanSummaryOutput(raw16, 480, { maxClauses: 8, aliasIndex });
+  const parts = cleaned.split('；');
+
+  // 1) 严格保留最新后 8 条，丢弃旧事 1~8
+  assert.equal(parts.length, 8);
+  assert.match(parts[0], /^新事9：/);
+  assert.match(parts[7], /^新事16：/);
+  assert.doesNotMatch(cleaned, /旧事1|旧事8/);
+
+  // 2) 孤立别名归一且绝不把「星野铃音」重复替换成「星野星野铃音」
+  assert.doesNotMatch(cleaned, /星野星野铃音/);
+  assert.doesNotMatch(cleaned, /(?<!星野)铃音/);
+  assert.doesNotMatch(cleaned, /本鱼|本喵|大肥鱼/);
+  assert.match(cleaned, /新事10：星野铃音表示星野铃音比余白快一步冒泡/);
+  assert.match(cleaned, /新事11：老大展示工作版余白截图/);
+  assert.match(cleaned, /新事13：余白表示下班只负责端盆吃瓜/);
+
+  // 3) 直接引语原样保留，不被替换
+  assert.match(cleaned, /“猫猫你负责抱屏幕”/);
+
+  // 4) 句末冗余「。」已清理，且二次执行幂等
+  assert.equal(cleaned.endsWith('。'), false);
+  assert.equal(normalizeSummaryAliases(cleaned, aliasIndex), cleaned);
+  assert.equal(cleanSummaryOutput(cleaned, 480, { maxClauses: 8, aliasIndex }), cleaned);
 });
