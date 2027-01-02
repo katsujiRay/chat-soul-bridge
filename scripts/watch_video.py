@@ -39,6 +39,21 @@ def resolve_ffmpeg(custom=''):
             return p
     except Exception:
         pass
+    # 兜底：若当前 Bot 使用精简嵌入式 Python（未装 imageio_ffmpeg），复用同机持久化 ffmpeg 垫片或常见路径
+    import tempfile
+    want_name = 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg'
+    shim = os.path.join(tempfile.gettempdir(), 'chat-soul-bridge-ffbin', want_name)
+    if os.path.exists(shim):
+        return shim
+    if os.name == 'nt':
+        import glob
+        for pat in (
+            r'D:\Applio\env\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg*.exe',
+            os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Python', '**', 'imageio_ffmpeg', 'binaries', 'ffmpeg*.exe'),
+        ):
+            hits = glob.glob(pat, recursive=True)
+            if hits and os.path.exists(hits[0]):
+                return hits[0]
     return ''
 
 
