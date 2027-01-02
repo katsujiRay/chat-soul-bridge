@@ -234,7 +234,7 @@ function mergeConsecutiveOwnerRows(rows, gapSec = 240, maxMergedChars = 180) {
   }));
 }
 
-function parseTimelineLines(raw, maxItems = 10, maxCharsPerItem = 40, ownerTitle = '主人') {
+export function parseTimelineLines(raw, maxItems = 10, maxCharsPerItem = 40, ownerTitle = '主人') {
   const cleaned = String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```[a-z]*\s*/gi, '')
@@ -245,17 +245,25 @@ function parseTimelineLines(raw, maxItems = 10, maxCharsPerItem = 40, ownerTitle
   const items = [];
   const seen = new Set();
   const speakerPrefixRe = new RegExp(`^(?:${ownerTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|主人|我|用户)\\s*[:：]\\s*`);
+  const linePrefixRe = /^[\[\【\(（]?(\d{1,2})[:：](\d{2})[\]\】\)）]?\s*(?:[\[\【\(（]?(私聊|亲密群|群聊)[\]\】\)）]?)?\s*[:：\-—]?\s*(.+)$/;
   for (const rawLine of cleaned.split(/\r?\n/)) {
     const line = rawLine.replace(/^(?:[\s\-*•]+|\d+[.)、]\s*)+/, '').trim();
     if (!line || line.length < 6) continue;
-    const m = line.match(/^\[?(\d{1,2}:\d{2})\]?\s*(?:\[?(私聊|亲密群|群聊)\]?)?\s*[:：\-]?\s*(.+)$/);
     let time = '';
     let source = '';
     let text = line;
+    const m = line.match(linePrefixRe);
     if (m) {
-      time = m[1].padStart(5, '0');
-      source = m[2] === '群聊' ? '亲密群' : m[2] || '';
-      text = m[3].trim();
+      time = `${m[1].padStart(2, '0')}:${m[2]}`;
+      source = m[3] === '群聊' ? '亲密群' : m[3] || '';
+      text = m[4].trim();
+      // 若压缩阶段偶发双层时间戳前缀（如 "17:00 17:02 [亲密群] ..."），继续剥离内层时间与渠道标签
+      const inner = text.match(linePrefixRe);
+      if (inner) {
+        if (!source && inner[3]) source = inner[3] === '群聊' ? '亲密群' : inner[3];
+        time = `${inner[1].padStart(2, '0')}:${inner[2]}`;
+        text = inner[4].trim();
+      }
     }
     text = text.replace(speakerPrefixRe, '').replace(/\s+/g, ' ').trim().slice(0, maxCharsPerItem);
     if (text.length < 4) continue;
