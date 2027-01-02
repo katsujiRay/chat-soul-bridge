@@ -12,6 +12,7 @@ import {
 } from '../src/identity.js';
 import {
   buildSummaryTranscript,
+  buildSummaryPrompt,
   formatCompactRawDigest,
   findRecentImageCaptionRowIds,
   refreshChatSummary,
@@ -270,10 +271,31 @@ test('SummaryTranscript-5: buildSummaryContext reviving_raw branch (no prior sum
     });
 
     assert.match(ctx.promptBlock, /刚活跃原话/);
+    assert.match(ctx.promptBlock, /「星野铃音」即你自己；/);
     assert.match(ctx.promptBlock, /老大: 刚到家准备吃晚饭/);
     assert.match(ctx.promptBlock, /大肥鱼: 本鱼也在等开饭/);
     assert.match(ctx.promptBlock, /星野铃音: 本喵先去盛饭啦/);
     assert.doesNotMatch(ctx.promptBlock, /大肥鱼吃白饭|主人:|我:/);
+
+    // 验证 buildSummaryPrompt 使用分号单行显式施事者格式且注入别名表
+    const prompt = buildSummaryPrompt({
+      rows: [
+        { id: 1, who: 10001, who_name: 'Lee', is_self: 0, text: '刚到家', ts: nowSec - 60 },
+        { id: 2, who: 20001, who_name: '大肥鱼吃白饭', is_self: 0, text: '本鱼也在等开饭', ts: nowSec - 40 },
+        { id: 3, who: 20002, who_name: '星野铃音', is_self: 1, text: '本喵先去盛饭', ts: nowSec - 20 },
+      ],
+      isGroup: true,
+      botName: '星野铃音',
+      ownerId: 10001,
+      ownerTitle: '老大',
+      identity: {
+        ownerTitle: '老大',
+        selfAliases: ['猫猫', '本喵'],
+        aiBots: { '20001': { name: '大肥鱼', aliases: ['余白', '本鱼'] } },
+      },
+    });
+    assert.match(prompt, /用中文分号「；」分隔的单行事件短句/);
+    assert.match(prompt, /人物同一性对照/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -485,6 +485,43 @@ export function formatCompactRawDigest(
  * - 剔除 Bot 自言自语，仅按真人发言时间 lastHumanMsgTs 判活跃度；
  * - 已总结到最新一条消息，或 skipIfInactive 时超静默期，直接跳过（0 调用）。
  */
+/**
+ * 纯函数构建发给 helperLlm 的摘要重写提示词（导出供离线 smoke 评测与单测复用，确保零漂移）
+ */
+export function buildSummaryPrompt({
+  rows = [],
+  isGroup = false,
+  botName = '机器人',
+  ownerId = 0,
+  ownerTitle = '主人',
+  identity = null,
+  mediaContextIds = null,
+  maxChars = 480,
+} = {}) {
+  const cleanBot = cleanSpeakerName(botName, '机器人');
+  const cleanOwner = cleanSpeakerName(ownerTitle || identity?.ownerTitle || '主人', '主人');
+  const { transcript, aliasGuide } = buildSummaryTranscript(rows, {
+    botName: cleanBot,
+    ownerId,
+    ownerTitle: cleanOwner,
+    identity,
+    mediaContextIds,
+  });
+  const aliasSection = aliasGuide ? `\n\n${aliasGuide}` : '';
+  const targetCap = Math.max(140, maxChars - 40);
+  const sceneLabel = isGroup ? '群聊' : '私聊';
+
+  return (
+    `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，用纯第三人称客观视角从零重写一份紧凑新鲜的中文脉络摘要，供角色「${cleanBot}」精准接上当下正在聊的话题。\n` +
+    `要求：\n` +
+    `1. 按时间顺序写成 2~6 条用中文分号「；」分隔的单行事件短句（不要换行分点、不要标题、不要引号），总字数控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字）；\n` +
+    `2. 每条短句必须显式写出施事者与对象（谁对谁说了什么/做了什么/确认了什么），严禁使用第一/第二人称「我」「你」，严禁使用「他们」「两人」「双方」「对方」等代词合并事件，严禁照抄寒暄原句导致主语混淆；\n` +
+    `3. 严格按下方【人物同一性对照】统一使用规范名（如「${cleanOwner}」「${cleanBot}」或具体群友名），绝不可把同一人的别名拆成另一个人，也不可在同段中混用规范名与其别名；\n` +
+    `4. 重点保留后半段最新话题、最终结论、关键细节与约定（已被纠正的误会必须写清最终事实）；遇到「---新时段---」分隔线或「（配图发言）」标注时，绝不可把不同时段合并为同一因果，也不可脑补原文未出现的动作（如凭空写「收到」）。${aliasSection}\n\n` +
+    `【近期对话记录（按时间从早到晚，共 ${rows.length} 条）】\n${transcript}`
+  );
+}
+
 export async function refreshChatSummary({
   chatKey,
   helperClient,
@@ -583,28 +620,17 @@ export async function refreshChatSummary({
       text = formatCompactRawDigest(rows, { botName, ownerId, ownerTitle, identity, maxPerMsg: 60, maxTotalChars: 180 });
       mode = 'raw_short';
     } else {
-      const cleanBot = cleanSpeakerName(botName, '机器人');
-      const cleanOwner = cleanSpeakerName(ownerTitle || identity?.ownerTitle || '主人', '主人');
       const mediaContextIds = findRecentImageCaptionRowIds(key, rows, { ownerId, memoryDbPath });
-      const { transcript, aliasGuide } = buildSummaryTranscript(rows, {
-        botName: cleanBot,
+      const prompt = buildSummaryPrompt({
+        rows,
+        isGroup,
+        botName,
         ownerId,
-        ownerTitle: cleanOwner,
+        ownerTitle,
         identity,
         mediaContextIds,
+        maxChars,
       });
-      const aliasSection = aliasGuide ? `\n\n${aliasGuide}` : '';
-
-      const targetCap = Math.max(140, maxChars - 40);
-      const sceneLabel = isGroup ? '群聊' : '私聊';
-      const prompt =
-        `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，用纯第三人称客观视角从零重写一份紧凑新鲜的中文脉络摘要，供角色「${cleanBot}」精准接上当下正在聊的话题。\n` +
-        `要求：\n` +
-        `1. 必须写明具体主语和对象：每一件事都要清楚写出是谁说的、问谁的、谁做的（直接使用记录里的人名，如「${cleanOwner}」「${cleanBot}」或具体群友昵称），严禁使用第一/第二人称“我”“你”，严禁直接照抄寒暄原句（如“早啊”“哈”）导致主语混淆；\n` +
-        `2. 总字数严格控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字），写成自然连贯的一段纯文本，不要分点列表、不要标题、不要引号；\n` +
-        `3. 重点写【后半段最新正在聊的话题、最终确认的结论、关键细节与明确约定/安排】；若前面有口误、记混或已被纠正的误会，必须明确写出纠正后的真实结论，切勿把已作废的误会当成现状；\n` +
-        `4. 严格忠于下面原文，不得脑补或编造未出现的信息。${aliasSection}\n\n` +
-        `【近期对话记录（按时间从早到晚，共 ${rows.length} 条）】\n${transcript}`;
 
       const raw = await helperClient.quickText(prompt, {
         preferredModel: preferredModel || '',
@@ -1107,10 +1133,15 @@ export function buildSummaryContext({
     lines.push(`- [沉寂群总结已归档（聊到时调 chat_summary_read 查看）] ${archivedTags.join('、')}`);
   }
 
+  const cleanBotForHeader = cleanSpeakerName(botName, '');
+  const selfAnchor =
+    cleanBotForHeader && cleanBotForHeader !== '我' && cleanBotForHeader !== '机器人'
+      ? `「${cleanBotForHeader}」即你自己；`
+      : '';
   const promptHeader =
     lines.length > 1
-      ? '【近期聊天脉络摘要（小模型滚动整理；注意对照各渠道截至时间，若亲密群/私聊有更新进展，一律以较新时间点为准，勿再追问已变更的旧约定）】'
-      : '【近期聊天脉络摘要（小模型滚动整理；仅反映截至括号时间的前情，之后的新进展一律以最新对话为准）】';
+      ? `【近期聊天脉络摘要（${selfAnchor}对照截至时间，新进展以最新对话为准，勿追问旧约定）】`
+      : `【近期聊天脉络摘要（${selfAnchor}仅反映截至时间前情，后续以最新对话为准）】`;
   const promptBlock = lines.length > 0 ? `\n${promptHeader}\n${lines.join('\n')}` : '';
 
   const hasOwnSummary = Boolean(ownRec);
