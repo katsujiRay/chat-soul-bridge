@@ -263,7 +263,7 @@ async function runPool(items, concurrency, fn) {
   return results;
 }
 
-// 各桶粗粒度词根（仅用于正例漏注人工复核审计，绝不参与路由或自动改正则）
+// 各桶粗筛代理词根（非 EXPLICIT_PATTERNS 原样 include；仅用于人工复核“粗筛出的脆弱点候选”，绝不参与路由或自动改正则）
 const BUCKET_AUDIT_ROOTS = {
   draw: /画|生图|插画/i,
   self_img: /长啥样|长什么样|立绘|自拍|人设图|三视图/i,
@@ -306,6 +306,20 @@ function buildPositiveMissedBucketAudit(firstPassRows, caseById, toolBuckets) {
   return audit;
 }
 
+function isModelInitiatedNegFp(row, toolBuckets) {
+  if (!row.expectNoTool || row.ok) return false;
+  const calls = Array.isArray(row.calls) ? row.calls : [];
+  if (!calls.length) return false;
+  const routed = Array.isArray(row.routedBuckets) ? row.routedBuckets : [];
+  if (!routed.length) return true;
+  if (!toolBuckets) return false;
+  const routedToolSet = new Set();
+  for (const b of routed) {
+    for (const t of toolBuckets[b]?.tools || []) routedToolSet.add(t);
+  }
+  return calls.every((t) => !routedToolSet.has(t));
+}
+
 function summarize(runs, setName, { caseById = null, toolBuckets = null } = {}) {
   const passRows = runs.map((r) => r.rows.filter((x) => x.setName === setName));
   if (!passRows.length || !passRows[0].length) return null;
@@ -322,10 +336,9 @@ function summarize(runs, setName, { caseById = null, toolBuckets = null } = {}) 
   const negFpStrict = negRows.filter((x) => x.kind === 'false_positive').length;
   const negFpForbid = negRows.filter((x) => x.hitForbid.length > 0).length;
   const negRecentMsgsFp = negRows.filter((x) => (x.calls || []).includes('get_recent_messages')).length;
-  // 严格定义：分子 = expect_no_tool && ok===false && routedBuckets.length===0；分母 = 同 set 有效负例评估次数
-  const modelInitiatedFpCount = negRows.filter(
-    (x) => !x.ok && (!Array.isArray(x.routedBuckets) || x.routedBuckets.length === 0)
-  ).length;
+  // 严格定义：分子 = expect_no_tool && ok===false && 被调用的工具均不属于任何 routedBuckets 的 tools（含 routedBuckets 为空）；分母 = 同 set 有效负例评估次数
+  const modelInitiatedFpCount = negRows.filter((x) => isModelInitiatedNegFp(x, toolBuckets)).length;
+  const routerAssistedFpCount = negFpStrict - modelInitiatedFpCount;
   const modelInitiatedFpRate = negRows.length
     ? Number(((modelInitiatedFpCount / negRows.length) * 100).toFixed(1))
     : 0;
@@ -388,6 +401,7 @@ function summarize(runs, setName, { caseById = null, toolBuckets = null } = {}) 
     negFpStrictPct: negRows.length ? Number(((negFpStrict / negRows.length) * 100).toFixed(1)) : 0,
     negFpForbidPct: negRows.length ? Number(((negFpForbid / negRows.length) * 100).toFixed(1)) : 0,
     modelInitiatedFpCount,
+    routerAssistedFpCount,
     modelInitiatedFpRate,
     negRecentMsgsFp,
     missedPct: Number(((missed / total) * 100).toFixed(1)),
