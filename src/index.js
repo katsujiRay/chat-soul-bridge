@@ -35,7 +35,15 @@ import {
   syncSemanticVectors,
 } from './semantic-recall.js';
 import { configureContextFade, getContextDbPath, getLastContextTsMs } from './context-db.js';
-import { configureMemoryDb, initMemoryDb, saveChatMessageToDb, saveDiaryToDb, updateChatMessageTextInDb } from './db.js';
+import {
+  configureMemoryDb,
+  flushMemoryMetricsNow,
+  initMemoryDb,
+  saveChatMessageToDb,
+  saveDiaryToDb,
+  startMemoryMetricsPersistence,
+  updateChatMessageTextInDb,
+} from './db.js';
 import { startDailyDiaryScheduler } from './diary.js';
 import {
   configureEmotion,
@@ -3720,6 +3728,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.once(sig, () => {
     diaryScheduler?.stop?.();
     safetyGuard.flushStateNow();
+    flushMemoryMetricsNow();
     instanceLock.release?.();
     process.exit(0);
   });
@@ -3806,6 +3815,7 @@ initMemoryDb()
   .then((res) => {
     if (res?.ok) log(`本地记忆库已就绪: ${res.db}`);
     else log('本地记忆库初始化失败:', res?.error || res);
+    startMemoryMetricsPersistence();
   })
   .finally(() => {
     connectSnowLuma();

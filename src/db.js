@@ -11,10 +11,14 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { writeJsonAtomic } from './memory.js';
 import { CODE_ROOT, getBotRuntime } from './runtime.js';
 
 const DEFAULT_MEMORY_DB_SCRIPT = path.join(CODE_ROOT, 'scripts', 'memory-db.py');
 const DEFAULT_RECALL_SCRIPT = path.join(CODE_ROOT, 'scripts', 'recall.py');
+const METRICS_SCHEMA_VERSION = 1;
+const METRICS_WINDOW_SIZE = 200;
+const SLOW_QUERY_LIMIT = 10;
 
 let customDbPath = '';
 let writerScriptPath = DEFAULT_MEMORY_DB_SCRIPT;
@@ -23,9 +27,70 @@ let writerTimeoutMs = 15000;
 let readerTimeoutMs = 12000;
 let warnHandler = (msg) => console.warn(msg);
 
+const processStartedAt = new Date().toISOString();
+let metricsPersistEnabled = false;
+let metricsDebounceMs = 30000;
+let metricsHeartbeatMs = 300000;
+let metricsStaleAfterMs = 600000;
+let slowQueryThresholdMs = 50;
+let metricsDebounceTimer = null;
+let metricsHeartbeatTimer = null;
+let beforeExitHookBound = false;
+const slowQueries = [];
+
 /** 动态基于 getBotRuntime().dataRoot 解析 state/memory.db 路径（不受 cwd 变化影响） */
 export function getMemoryDbPath() {
   return customDbPath || path.join(getBotRuntime().dataRoot, 'state', 'memory.db');
+}
+
+/** 指标快照落盘路径：严格与 getMemoryDbPath() 同目录，不依赖 cwd */
+export function getMemoryMetricsPath() {
+  return path.join(path.dirname(getMemoryDbPath()), 'memory-metrics.json');
+}
+
+function summarizeQueryForMetrics(op, data) {
+  if (!data || typeof data !== 'object') return '';
+  if (op === 'recall') {
+    const parts = [];
+    if (data.keyword) parts.push(`kw=${String(data.keyword)}`);
+    if (data.source && data.source !== 'chat') parts.push(`src=${data.source}`);
+    if (data.scope) parts.push(`scope=${data.scope}`);
+    if (data.who !== null && data.who !== undefined) parts.push(`who=${data.who}`);
+    if (data.since) parts.push(`since=${data.since}`);
+    return parts.join(' ').slice(0, 120);
+  }
+  if (op === 'ingest-diary') return `day=${String(data.day || '')}`.slice(0, 120);
+  if (op === 'ingest-msg' || op === 'update-msg-text') return `scope=${String(data.scope || '')}`.slice(0, 120);
+  return String(op || '').slice(0, 120);
+}
+
+function recordSlowQuery({ op, ms, cold, query }) {
+  slowQueries.push({
+    op: String(op || ''),
+    ms: Math.round(ms),
+    ts: new Date().toISOString(),
+    cold: Boolean(cold),
+    query: String(query || '').slice(0, 120),
+  });
+  if (slowQueries.length > SLOW_QUERY_LIMIT) slowQueries.shift();
+}
+
+function scheduleMetricsFlush(immediate = false) {
+  if (!metricsPersistEnabled) return;
+  if (immediate) {
+    if (metricsDebounceTimer) {
+      clearTimeout(metricsDebounceTimer);
+      metricsDebounceTimer = null;
+    }
+    flushMemoryMetricsNow();
+    return;
+  }
+  if (metricsDebounceTimer) return;
+  metricsDebounceTimer = setTimeout(() => {
+    metricsDebounceTimer = null;
+    flushMemoryMetricsNow();
+  }, Math.max(10, metricsDebounceMs));
+  metricsDebounceTimer.unref?.();
 }
 
 /** 查找 Python 可执行文件（优先使用 config.paths.pythonBin 或 PYTHON_BIN 环境变量） */
@@ -42,7 +107,7 @@ function resolvePythonBin(customBin = '') {
 let pythonBin = resolvePythonBin();
 
 /** 创建独立常驻 --stdio 子进程控制器（带 stderr 持续排空、reqId 强匹配与超时自愈） */
-function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout = false }) {
+function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout = false, recordSlow = false }) {
   let proc = null;
   let queue = Promise.resolve();
   let nextReqId = 1;
@@ -51,7 +116,23 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
   let lastProtoWarnAt = 0;
   let spawnCount = 0;
   let timeoutCount = 0;
+  let totalCalls = 0;
+  let coldStartMs = null;
+  let lastTimeoutAt = null;
+  let lastError = null;
+  let nextCallIsCold = false;
   const recentLatenciesMs = [];
+  const recentWarmLatenciesMs = [];
+  const warmHistogram = { le10: 0, le25: 0, le50: 0, le100: 0, le250: 0, gt250: 0 };
+
+  function addHistogram(ms) {
+    if (ms <= 10) warmHistogram.le10 += 1;
+    else if (ms <= 25) warmHistogram.le25 += 1;
+    else if (ms <= 50) warmHistogram.le50 += 1;
+    else if (ms <= 100) warmHistogram.le100 += 1;
+    else if (ms <= 250) warmHistogram.le250 += 1;
+    else warmHistogram.gt250 += 1;
+  }
 
   function emitWarn(kind, msg) {
     const now = Date.now();
@@ -70,6 +151,7 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
   function start() {
     if (proc && !proc.killed) return proc;
     spawnCount += 1;
+    nextCallIsCold = true;
     const dbPath = getMemoryDbPath();
     const child = spawn(pythonBin, [getScriptPath(), '--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -107,23 +189,44 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
       pendingById.delete(reqId);
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.startedAt) {
-        recentLatenciesMs.push(Date.now() - entry.startedAt);
-        if (recentLatenciesMs.length > 200) recentLatenciesMs.shift();
+        const elapsed = Date.now() - entry.startedAt;
+        totalCalls += 1;
+        recentLatenciesMs.push(elapsed);
+        if (recentLatenciesMs.length > METRICS_WINDOW_SIZE) recentLatenciesMs.shift();
+        if (entry.isCold) {
+          coldStartMs = elapsed;
+        } else {
+          recentWarmLatenciesMs.push(elapsed);
+          if (recentWarmLatenciesMs.length > METRICS_WINDOW_SIZE) recentWarmLatenciesMs.shift();
+          addHistogram(elapsed);
+        }
+        if (recordSlow && elapsed > slowQueryThresholdMs) {
+          recordSlowQuery({ op: entry.op, ms: elapsed, cold: entry.isCold, query: entry.query });
+        }
+        if (parsed && parsed.ok === false && parsed.error) {
+          lastError = String(parsed.error).slice(0, 200);
+        }
+        scheduleMetricsFlush(false);
       }
       entry.resolve(parsed);
     });
 
     child.on('exit', () => {
       if (proc === child) proc = null;
+      let hadInflight = false;
       for (const [id, entry] of pendingById.entries()) {
         if (entry.child !== child) continue;
+        hadInflight = true;
         pendingById.delete(id);
         if (entry.timer) clearTimeout(entry.timer);
+        lastError = `${label} exited`;
         entry.resolve({ ok: false, reqId: id, error: `${label} exited` });
       }
+      if (hadInflight) scheduleMetricsFlush(true);
     });
 
     proc = child;
+    if (spawnCount > 1) scheduleMetricsFlush(true);
     return child;
   }
 
@@ -133,11 +236,19 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
         const reqId = nextReqId++;
         try {
           const child = start();
+          const isCold = nextCallIsCold;
+          nextCallIsCold = false;
+          const query = recordSlow ? summarizeQueryForMetrics(op, data) : '';
           const timeoutMs = Math.max(100, Number(getTimeoutMs() || 12000));
           const timer = setTimeout(() => {
             if (!pendingById.has(reqId)) return;
             pendingById.delete(reqId);
             timeoutCount += 1;
+            lastTimeoutAt = new Date().toISOString();
+            lastError = `${label} timeout (${timeoutMs}ms)`;
+            if (recordSlow) {
+              recordSlowQuery({ op, ms: timeoutMs, cold: isCold, query });
+            }
             emitWarn('proto', `[${label} proto] op=${op} reqId=${reqId} 响应超时 (${timeoutMs}ms, timeouts=${timeoutCount})`);
             if (killOnTimeout && proc === child) {
               proc = null;
@@ -149,12 +260,15 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
                 } catch {}
               }
             }
+            scheduleMetricsFlush(true);
             resolve({ ok: false, reqId, error: `${label} timeout` });
           }, timeoutMs);
-          pendingById.set(reqId, { resolve, timer, child, startedAt: Date.now() });
+          pendingById.set(reqId, { resolve, timer, child, startedAt: Date.now(), isCold, op, query });
           child.stdin.write(`${JSON.stringify({ reqId, op, data })}\n`);
         } catch (err) {
           pendingById.delete(reqId);
+          lastError = String(err?.message || err).slice(0, 200);
+          scheduleMetricsFlush(true);
           resolve({ ok: false, reqId, error: err?.message || String(err) });
         }
       });
@@ -181,15 +295,26 @@ function createStdioWorker({ label, getScriptPath, getTimeoutMs, killOnTimeout =
   }
 
   function getStats() {
-    const sorted = [...recentLatenciesMs].sort((a, b) => a - b);
-    const p = (q) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] : 0);
+    const calcPct = (arr, q) => {
+      if (!arr.length) return 0;
+      const sorted = [...arr].sort((a, b) => a - b);
+      return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+    };
     return {
       spawns: spawnCount,
       restarts: Math.max(0, spawnCount - 1),
       timeouts: timeoutCount,
-      samples: sorted.length,
-      p50Ms: p(0.5),
-      p95Ms: p(0.95),
+      totalCalls,
+      samples: recentLatenciesMs.length,
+      p50Ms: calcPct(recentLatenciesMs, 0.5),
+      p95Ms: calcPct(recentLatenciesMs, 0.95),
+      coldStartMs,
+      warmSamples: recentWarmLatenciesMs.length,
+      warmP50Ms: calcPct(recentWarmLatenciesMs, 0.5),
+      warmP95Ms: calcPct(recentWarmLatenciesMs, 0.95),
+      warmHistogram: { ...warmHistogram },
+      lastTimeoutAt,
+      lastError,
     };
   }
 
@@ -201,6 +326,7 @@ const writerWorker = createStdioWorker({
   getScriptPath: () => writerScriptPath,
   getTimeoutMs: () => writerTimeoutMs,
   killOnTimeout: false,
+  recordSlow: false,
 });
 
 const readerWorker = createStdioWorker({
@@ -208,6 +334,7 @@ const readerWorker = createStdioWorker({
   getScriptPath: () => readerScriptPath,
   getTimeoutMs: () => readerTimeoutMs,
   killOnTimeout: true,
+  recordSlow: true,
 });
 
 /** 应用来自 config.json -> paths.pythonBin 的自定义 Python 路径及可选测试注入参数 */
@@ -219,6 +346,11 @@ export function configureMemoryDb({
   writerTimeoutMs: wTimeout = 0,
   readerTimeoutMs: rTimeout = 0,
   onWarn = null,
+  metricsPersist,
+  metricsDebounceMs: mDebounce = 0,
+  metricsHeartbeatMs: mHeartbeat = 0,
+  metricsStaleAfterMs: mStale = 0,
+  slowQueryThresholdMs: sThresh = 0,
 } = {}) {
   if (customBin) {
     pythonBin = resolvePythonBin(String(customBin).trim());
@@ -241,6 +373,67 @@ export function configureMemoryDb({
   if (typeof onWarn === 'function') {
     warnHandler = onWarn;
   }
+  if (typeof metricsPersist === 'boolean') {
+    metricsPersistEnabled = metricsPersist;
+  }
+  if (Number.isFinite(Number(mDebounce)) && Number(mDebounce) > 0) {
+    metricsDebounceMs = Number(mDebounce);
+  }
+  if (Number.isFinite(Number(mHeartbeat)) && Number(mHeartbeat) > 0) {
+    metricsHeartbeatMs = Number(mHeartbeat);
+  }
+  if (Number.isFinite(Number(mStale)) && Number(mStale) > 0) {
+    metricsStaleAfterMs = Number(mStale);
+  }
+  if (Number.isFinite(Number(sThresh)) && Number(sThresh) > 0) {
+    slowQueryThresholdMs = Number(sThresh);
+  }
+}
+
+/** 立即将当前常驻进程健康指标原子落盘到 state/memory-metrics.json */
+export function flushMemoryMetricsNow() {
+  if (metricsDebounceTimer) {
+    clearTimeout(metricsDebounceTimer);
+    metricsDebounceTimer = null;
+  }
+  const file = getMemoryMetricsPath();
+  const payload = getMemoryDbMetrics();
+  try {
+    writeJsonAtomic(file, payload);
+    return { ok: true, file, metrics: payload };
+  } catch (err) {
+    return { ok: false, file, error: err?.message || String(err) };
+  }
+}
+
+/** 启动记忆库健康指标持久化：立刻落盘覆写旧 PID + 周期心跳(.unref) + beforeExit 落盘 */
+export function startMemoryMetricsPersistence() {
+  metricsPersistEnabled = true;
+  if (!beforeExitHookBound) {
+    beforeExitHookBound = true;
+    process.once('beforeExit', () => {
+      if (metricsPersistEnabled) flushMemoryMetricsNow();
+    });
+  }
+  if (!metricsHeartbeatTimer && metricsHeartbeatMs > 0) {
+    metricsHeartbeatTimer = setInterval(() => {
+      if (metricsPersistEnabled) flushMemoryMetricsNow();
+    }, metricsHeartbeatMs);
+    metricsHeartbeatTimer.unref?.();
+  }
+  return flushMemoryMetricsNow();
+}
+
+/** 停止指标持久化定时器（供测试与优雅退出调用） */
+export function stopMemoryMetricsPersistence() {
+  if (metricsDebounceTimer) {
+    clearTimeout(metricsDebounceTimer);
+    metricsDebounceTimer = null;
+  }
+  if (metricsHeartbeatTimer) {
+    clearInterval(metricsHeartbeatTimer);
+    metricsHeartbeatTimer = null;
+  }
 }
 
 /** 等待所有排队的写入操作（ingest-msg / ingest-diary）完成 SQLite commit，杜绝读写竞态 */
@@ -251,11 +444,15 @@ export function flushMemoryDbWrites() {
 /** 优雅关闭常驻写入与只读检索子进程（供独立 CLI 脚本与测试退出前调用，防止进程残留） */
 export async function closeMemoryDbWriter() {
   await Promise.all([writerWorker.close(), readerWorker.close()]);
+  if (metricsPersistEnabled) {
+    flushMemoryMetricsNow();
+  }
+  stopMemoryMetricsPersistence();
 }
 
 export const closeMemoryDbProcesses = closeMemoryDbWriter;
 
-/** 返回读写常驻进程的健康指标（reader 重启次数、超时次数、p50/p95 延迟与 memory.db-wal 大小） */
+/** 返回读写常驻进程的健康指标（reader 重启/超时、近 200 次滑窗与累计暖查直方图、慢查与 WAL 大小） */
 export function getMemoryDbMetrics() {
   const dbPath = getMemoryDbPath();
   let walBytes = 0;
@@ -263,10 +460,24 @@ export function getMemoryDbMetrics() {
     const walPath = `${dbPath}-wal`;
     if (fs.existsSync(walPath)) walBytes = fs.statSync(walPath).size;
   } catch {}
+  const writer = writerWorker.getStats();
+  const reader = readerWorker.getStats();
+  const lastTimeoutAt =
+    [writer.lastTimeoutAt, reader.lastTimeoutAt].filter(Boolean).sort().pop() || null;
+  const lastError = reader.lastError || writer.lastError || null;
   return {
-    writer: writerWorker.getStats(),
-    reader: readerWorker.getStats(),
+    schemaVersion: METRICS_SCHEMA_VERSION,
+    pid: process.pid,
+    startedAt: processStartedAt,
+    updatedAt: new Date().toISOString(),
+    staleAfterMs: metricsStaleAfterMs,
+    windowSize: METRICS_WINDOW_SIZE,
     walBytes,
+    writer,
+    reader,
+    lastTimeoutAt,
+    lastError,
+    slowQueries: slowQueries.map((item) => ({ ...item })),
   };
 }
 
