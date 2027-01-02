@@ -6,7 +6,7 @@
 
 一个轻量、清爽、全本地记忆驱动的 **Chat（OneBot v11）↔ 多大模型通用桥接框架**（原生支持 **Gemini、DeepSeek、OpenAI GPT、Claude、Antigravity CLI** 以及任意 OpenAI 兼容接口如智谱 GLM / 硅基流动 / Qwen / Kimi / OpenRouter / Ollama）。
 
-无需复杂中间件，基于 **Node.js 22+（原生 SQLite + `@google/genai` + 零依赖 OpenAI / Anthropic 协议适配）** 与 **Python 3（SQLite FTS5 全文检索 + 可选向量融合）** 构建，支持多 Bot 同框架物理隔离多开、共用免费小模型滚动聊天摘要、三层本地热梗库、动态表情包/小黄脸引擎、四级隐私隔离、好感度与心情双向联动、多协议 AI 画图、拟人化分条回复与群聊乐子单向搬运。
+无需复杂中间件，基于 **Node.js 22+（原生 SQLite + `@google/genai` + 零依赖 OpenAI / Anthropic 协议适配）** 与 **Python 3（常驻读写双进程 SQLite FTS5 全文检索 + 免费向量语义融合）** 构建，支持多 Bot 同框架物理隔离多开、共用免费小模型滚动聊天摘要（含人物别名防串主语）、QQ 语音条免费听写与全模态看视频/听歌、三层本地热梗库、动态表情包/小黄脸引擎、四级隐私隔离、好感度与心情双向联动、多协议 AI 画图、拟人化分条回复与群聊乐子单向搬运。
 
 ---
 
@@ -19,12 +19,12 @@
   - **Google Antigravity CLI（`protocol: "agy-cli"`）**：通过 `agy --input-format stream-json --output-format stream-json` 无头长连接复用本机登录凭证（免 API Key），并原生桥接全部聊天工具。
   - **共用免费小模型（`helperLlm`）**：多 Bot 可共用根目录 `.env` 的同一份免费小模型 Key（默认推荐智谱免费 `glm-4-flash` / `glm-4-flash-250414`，国内直连 ~0.4 秒），一鱼三吃同时驱动 **滚动聊天摘要 + 群聊语义裁判 + 后台异步偷学新梗**，主模型只专心演角色、省大量额度。
   - **零写死 & 自动降级链**：所有模型与接口地址统一配置在 `config.json`，支持主模型 + 备用模型顺延降级，并共享同一套本地 `state/context.db`，**切模型不丢上下文**。
-- **全本地五层记忆 + 详尽滚动摘要瘦身（`src/summary.js`）**：
-  1. **小模型滚动脉络摘要（`state/summaries.json`）**：直接用 Node 原生 `node:sqlite` 只读查询 `state/memory.db`，后台异步增量滚动生成详尽摘要（默认上限 **480 字**，0ms 不阻塞回复），按 `memoryPrivacy` 三级隔离自动拼装（**主人私聊 ↔ 亲密小群天然互通近况**，外群严格隔离）；有新鲜摘要时自动将每轮原始对话窗瘦身至 **2 轮 + 群聊 3 条原话尾巴**，立省 **80%+ 主模型 token**；未配小模型或暂无摘要时无缝回退完整条数。
+- **全本地五层记忆 + 防串主语滚动摘要（`src/summary.js` / `src/db.js`）**：
+  1. **小模型滚动脉络摘要（`state/summaries.json`）**：直接用 Node 原生 `node:sqlite` 只读查询 `state/memory.db`，后台异步滚动生成**分号分隔的单行显式施事者短句**（默认上限 **480 字**，0ms 不阻塞回复）。内置 **`uid` 冲突安全的人物规范名与别名对照表**（`selfAliases / ownerAliases / aiBots.*.aliases`）、因果单调时间钳制、`>=20 分钟` 新时段分隔线与只读配图发言标注，防小模型拆别名、串主语或跨时段脑补；按 `memoryPrivacy` 三级隔离拼装（**主人私聊 ↔ 亲密小群天然互通近况**，外群严格隔离），并自动按 `slimContextTurns`（默认 `8` 轮）+ `slimGroupRecentMessages`（默认 `10` 条，滞后自动放宽防断层）瘦身上下文，超静默期撤出正文仅留 1 行归档路标供 `chat_summary_read` 按需查档。
   2. **短期滑窗上下文（`state/context.db`）**：无状态 `store: false` 全本地维护，跨重启与切模型不丢上下文，内置 **12h / 48h 时间阶梯自然淡出**。
-  3. **群聊实时背景缓存**：静默缓存每个群最近 30 条发言（含未触发的路人水聊），支持跨聊 0ms 关键词联想。
+  3. **今日共享时间线与跨聊接话桥（`src/timeline.js`）**：后台提炼当天「主人私聊 + 亲密小群」纯事实大事记（`state/today-timeline.json`），防群聊刷屏洗丢关键约定；支持私聊↔亲密群切换无缝带入最近几句原话。
   4. **长期小本本（`state/memory.json`）与人物印象库（`state/impressions.db`）**：记住喜好/约定与按账号分群隔离的人物档案（大群 O(1) 精准注入防漂移），`/reset` 也不忘。
-  5. **全量历史归档与日记（`state/memory.db`）**：每一条收发消息、图片图注与每日 Markdown 日记实时建立 **FTS5 全文索引**，`chat_recall` 毫秒级翻查往事。
+  5. **常驻读写双进程历史库 + 语义融合（`state/memory.db` / `state/vectors.db`）**：`writer` 与 `reader` 双常驻 Python 子进程分离（慢查绝不阻塞并发写入、超时自动熔断拉起、autocommit 释放 WAL 快照），实时建立 **FTS5 全文索引**（保留 `B站/C盘/A股` 等混合短词直走索引）并融合免费 `BAAI/bge-m3` 语义向量召回；同步原子落盘 `state/memory-metrics.json` 持续观测冷启/暖查 P50/P95/WAL 体积与慢查询。
 - **三层本地梗库与入戏玩梗引擎（`src/slang.js` / `state/slang.db`）**：
   - **第 1 层**：启动幂等预装 70+ 精选网络热梗与空耳种子库（不覆盖自定义）。
   - **第 2 层**：0 成本旁听群聊跨发言者重复词捕捉 + 跳戏短语限时搜梗（萌娘百科官方 MediaWiki API 完整梗段提取 + 网页搜索回退）。
@@ -43,12 +43,18 @@
   - **信任亲密小群（`trustedGroups`）**：与管理员私聊互通记忆、摘要、小本本、日记与待办，不跨查无关外群。
   - **熟人互通群（`privateMemoryGroups`）**：打通管理员私聊日常聊天记忆与人物印象供心里有数，但**代码层硬禁日记、待办、情感、私聊原图与小本本读写工具**，并强制附加防泄密护栏。
   - **普通外部群**：代码层全量隔离，仅限当前群聊记录与本群摘要，杜绝群聊泄密。
-- **多模态看图（含动态 GIF）& 多协议 AI 画图（`src/image-gen.js`）**：
-  - 自动下载图片与商城大表情（`mface`），内置零依赖 GIF 解码与关键帧分镜拼图渲染器（`src/gif.js`），原图归档至 `state/media/` 并异步补写图注进 FTS5。
-  - **`chat_draw_image` 支持多后端自由切换**：
+- **多模态视听全链路（看图/GIF、听 QQ 语音条、看长视频/听歌、AI 画图与语音/翻唱）**：
+  - **看图与动态 GIF（`src/gif.js` / `src/media-archive.js`）**：自动下载图片与商城大表情（`mface`），内置零依赖 GIF 解码与关键帧分镜拼图渲染器，原图归档至 `state/media/` 并异步补写图注进 FTS5。
+  - **免费 QQ 语音条听写（`src/voice-asr.js`）**：调用硅基流动免费 `FunAudioLLM/SenseVoiceSmall`（0 费用），解析真实情绪/事件白名单标签（开心/笑声/哭声等）、自动跳过自身与已知同群 AI 伙伴防自回听、长语音分片超时保底、双 Bot 共享原子缓存。
+  - **全模态看视频与听歌（`watch_video` / `src/watch-video.js` / `scripts/watch_video.py`）**：支持 B站 / YouTube / 抖音 / 媒体直链，使用阿里百炼 `qwen3.8-omni-flash` 同步理解画面 + 人声/BGM，单次上限 16 分钟（2×8 分钟并发 + 全局 `[MM:SS]` 时间戳对齐 + `next_start_sec` 续看指针 + 双 Bot 共享原子缓存），通过 `heavy: true` 路由闸门与 `[sing:]` 点歌/翻唱严格排他。
+  - **语音回复与翻唱（`tts` / `sing`）**：支持阿里百炼音色合成语音条回复与 `[sing:歌名/链接]` 行内翻唱。
+  - **`chat_draw_image` 多协议 AI 画图（`src/image-gen.js`）**：
     - `antigravity`（`protocol: "agy-cli"`，调用本机 `agy` 内置 `image-generator` 子代理，免 Key 且支持带 `assets/` 参考图）；
     - `zhipu`（智谱免费 `cogview-3-flash`，直接复用 `ZHIPU_API_KEY`，国内直连）；
-    - `siliconflow`（Kolors / FLUX）、`gemini` 原生生图、`openai` 兼容 `/images/generations`。
+    - `siliconflow`（`Qwen/Qwen-Image` + `Qwen/Qwen-Image-Edit-2509` 参考图编辑）、`gemini` 原生生图、`openai` 兼容 `/images/generations`。
+- **智能工具路由、注册表 fail-fast 自检与自动化评测（`src/tool-router.js` / `tests/` / `scripts/eval/`）**：
+  - 32 个内置工具配三段式排他描述 + 确定性硬路由/可选轻量模型意图路由（启动时执行 `validateToolBucketsRegistry` fail-fast 自检，杜绝幽灵工具名）；
+  - 内置 `npm test` 34 条零外部依赖自动化单测与 `scripts/eval/` 工具边界评测集、摘要 smoke 评测与记忆库固定压测尺子（`bench-recall.py`），运维口径统一沉淀在 [docs/OPS_NOTES.md](docs/OPS_NOTES.md)。
 - **拟人化聊天节奏、防八股重 Roll & 内置风控护栏（`src/safety.js`）**：
   - 按换行拆成 1~4 条短气泡（首句随机 `1.5~3.5s`、后续按字数停顿），内置轻量防八股重 Roll（`reply.clicheFilter`）拦截客服分点腔与百科科普腔。
   - 统一发信出口风控护栏：双层滑窗限流（持久化 `state/rate-limit.json`）、全局防撞发包间距、敏感路径/密钥外发审计、OneBot `retcode` 连续异常自动熔断。
@@ -67,21 +73,25 @@ Chat 客户端 <--> OneBot v11 网关 (SnowLuma / NapCat 等)
                       ▼
               chat-soul-bridge (src/index.js)
                ├── src/llm.js         ──> 统一多模型路由（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI）
-               ├── src/summary.js     ──> state/summaries.json (共用免费小模型滚动摘要 + 隐私分级拼装 + 自动瘦身)
+               ├── src/tool-router.js ──> 工具意图路由、注册表 fail-fast 自检与 heavy 闸门
+               ├── src/summary.js     ──> state/summaries.json (免费小模型滚动摘要 + 别名防串主语 + 隐私隔离)
+               ├── src/timeline.js    ──> state/today-timeline.json (今日共享大事记 + 私聊↔亲密群接话桥)
+               ├── src/voice-asr.js   ──> QQ 语音条免费听写 (SenseVoiceSmall + 情绪白名单 + 双 Bot 共享缓存)
+               ├── src/watch-video.js ──> scripts/watch_video.py (qwen3.8-omni-flash 看视频/听歌 + 分段续看)
                ├── src/slang.js       ──> state/slang.db (三层本地梗库 + 萌娘百科搜梗 + 群黑话隔离)
                ├── src/expression.js  ──> 动态表情包/小黄脸触发 + [meme:名字] 零轮次发图 + 群聊乐子搬运提示
-               ├── src/image-gen.js   ──> 多协议 AI 画图（agy-cli / 智谱 cogview-3-flash / Gemini / OpenAI 兼容）
+               ├── src/image-gen.js   ──> 多协议 AI 画图（agy-cli / 智谱 cogview-3-flash / 硅基流动 / Gemini / OpenAI）
                ├── src/context-db.js  ──> state/context.db (Node 原生 SQLite 短期滑窗 + 12h/48h 淡出)
                ├── src/impressions.js ──> state/impressions.db (人物印象库 + 大群 O(1) 防漂移注入)
                ├── src/emotion.js     ──> state/emotion.json (好感度与心情双向联动 + 三套性格预设)
                ├── src/todos.js       ──> state/todos.json (动态待办清单 + 零轮询单定时器准点提醒)
-               ├── src/identity.js    ──> 代码层身份防冒充与场景认知
+               ├── src/identity.js    ──> 代码层身份防冒充、场景认知与跨模块规范名/别名表
                ├── src/safety.js      ──> 统一风控护栏（双层限流 / 发包节流 / 敏感审计 / retcode 熔断）
                ├── src/sync.js        ──> 确定性离线同步门控（收敛落盘返回 status: success）
                ├── src/memory.js      ──> state/memory.json & tools/Diary/YYYY-MM-DD.md
                ├── src/meme.js        ──> tools/meme/ (本地表情包百宝箱)
-               └── src/db.js          ──> scripts/memory-db.py & scripts/recall.py
-                                                └── state/memory.db (SQLite + FTS5 全量记忆库)
+               └── src/db.js          ──> scripts/memory-db.py & scripts/recall.py (+ state/memory-metrics.json)
+                                                └── state/memory.db (SQLite FTS5) + state/vectors.db (bge-m3 语义检索)
 ```
 
 ---
@@ -98,21 +108,30 @@ chat-soul-bridge/
 │   ├── bot-scaffold.js      # 自动生成 bots/<名称>/ 独立目录 + 无损补齐老配置新增字段
 │   ├── config.js            # 统一配置加载、默认值合并与旧顶层字段向下兼容
 │   ├── llm.js               # 多模型统一协议适配层（Gemini / OpenAI 兼容 / Anthropic / Antigravity CLI）
-│   ├── summary.js           # 免费小模型滚动聊天摘要引擎（直读 memory.db + 三级隔离拼装 + 上下文瘦身）
+│   ├── tool-router.js       # 工具意图路由、纯函数硬正则匹配、heavy 闸门与启动注册表 fail-fast 校验
+│   ├── summary.js           # 免费小模型滚动聊天摘要引擎（规范别名表 + 分号短句 + 时段分隔 + 隐私拼装）
+│   ├── timeline.js          # 今日共享大事记时间线与私聊↔亲密群无缝接话桥
+│   ├── auto-recall.js       # 毫秒级关键词 + 免费向量语义混合联想召回
+│   ├── semantic-recall.js   # 硅基流动免费 BAAI/bge-m3 语义向量索引与 Top-K 召回（state/vectors.db）
+│   ├── auto-memory.js       # 后台自动提炼主人长期偏好/习惯/纪念日并原子写入 memory.json
+│   ├── voice-asr.js         # QQ 语音条免费听写引擎（SenseVoiceSmall + 情绪白名单 + 双 Bot 共享缓存）
+│   ├── watch-video.js       # 全模态看视频/听歌调度器（qwen3.8-omni-flash + 分段并发 + 续看 + 共享缓存）
+│   ├── video.js             # 本地短视频抽帧拼分镜图 + 音频转写
+│   ├── diary.js             # 每日自动写日记调度与分时段采样（共用规范说话人与别名表）
 │   ├── slang.js             # 三层本地梗库与嗅梗引擎（萌娘百科 API + 跨人重复捕捉 + 后台异步学梗）
 │   ├── slang-seeds.js       # 预装 70+ 精选网络热梗与空耳种子库
 │   ├── expression.js        # 动态表情包/小黄脸/Emoji 引擎、[meme:名字] 零轮次发图与群聊乐子搬运判定
 │   ├── gif.js               # 零依赖纯 JS GIF87a/89a 解码与关键帧分镜拼图 PNG 渲染器
 │   ├── image-gen.js         # 多协议 AI 画图引擎（agy-cli / 智谱 / 硅基流动 / Gemini / OpenAI 兼容）
 │   ├── context-db.js        # 本地短期对话滑窗数据库（state/context.db）
-│   ├── db.js                # Python SQLite + FTS5 写入与 recall.py 检索封装
-│   ├── tools.js             # 内置工具声明、执行分发与代码级隐私/安全守卫
+│   ├── db.js                # 常驻读写双进程 Python SQLite 封装与 state/memory-metrics.json 观测落盘
+│   ├── tools.js             # 32 个内置工具声明、三段式边界描述、执行分发与代码级隐私/安全守卫
 │   ├── memory.js            # 长期小本本、日记、跨聊联想与内存最近消息缓存
 │   ├── media-archive.js     # 图片记忆归档库（state/media/，LRU 清理 + 原图回看与追回）
 │   ├── emotion.js           # 好感度与即时心情双向联动引擎（state/emotion.json）
 │   ├── todos.js             # 动态待办清单（state/todos.json，零轮询单定时器准点提醒）
 │   ├── impressions.js       # 人物印象数据库（state/impressions.db，按账号建档与按群隔离）
-│   ├── identity.js          # 代码层身份校验、防冒充标签与场景认知
+│   ├── identity.js          # 代码层身份校验、场景认知与跨模块冲突安全规范名/别名对照表
 │   ├── safety.js            # 统一风控护栏（双层限流、全局发包节流、敏感审计、retcode 熔断）
 │   ├── forward.js           # 合并转发自动展开（含嵌套与内嵌图）与消息单条/打包转发
 │   ├── sync.js              # 确定性离线同步门控（等待客户端真上线 -> 收敛检测 -> 返回 status: success）
@@ -124,8 +143,13 @@ chat-soul-bridge/
 │   ├── sync-offline.mjs     # 离线记忆库同步脚本（npm run sync-memory）
 │   ├── recover-media.mjs    # 历史图片原图追回脚本（npm run recover-media）
 │   ├── memory-db.py         # 初始化与常驻写入 state/memory.db（含 FTS5 索引）
-│   ├── recall.py            # 本地记忆库检索（FTS5 + LIKE + 可选向量 RRF 融合）
-│   └── import-history.mjs   # 从 OneBot 网关迁移历史私聊/群聊记录到 memory.db
+│   ├── recall.py            # 常驻只读记忆库检索（共享 query_terms FTS5 + 混合短词 + LIKE + 向量 RRF）
+│   ├── watch_video.py       # yt-dlp + ffmpeg 视频/音频分段抽帧压缩与全局 [MM:SS] 水印烧录
+│   ├── import-history.mjs   # 从 OneBot 网关迁移历史私聊/群聊记录到 memory.db
+│   └── eval/                # 固定口径评测工具（工具边界 80 题评测、摘要主语 smoke、recall 固定压测尺子）
+├── tests/                   # 34 条零外部依赖自动化单测（npm test）
+├── docs/
+│   └── OPS_NOTES.md         # 运维验收阈值、全 Key 探活记录、评测口径与仓内唯一待办源
 ├── roles/
 │   └── persona-tools-detail.txt # 全部 Bot 自动共用的通用工具、入戏接梗与安全规范（与具体角色解耦）
 ├── bots/                        # 自动生成的多 Bot 独立运行目录（已加入 .gitignore，按账号隔离）
@@ -185,7 +209,10 @@ GEMINI_API_KEY=你的真实APIKey
 # DEEPSEEK_API_KEY=你的真实APIKey
 # OPENAI_API_KEY=你的真实APIKey
 # ANTHROPIC_API_KEY=你的真实APIKey
-# SILICONFLOW_API_KEY=你的真实APIKey
+# 免费语音听写（FunAudioLLM/SenseVoiceSmall）+ 免费语义向量召回（BAAI/bge-m3），全 Bot 共用：
+# SILICONFLOW_API_KEY=你的硅基流动APIKey
+# 阿里百炼（qwen3.8-omni-flash 看视频/听歌 + 克隆音色语音条合成，全 Bot 共用）：
+# DASHSCOPE_API_KEY=你的阿里百炼APIKey
 # 免费共用小模型（智谱 BigModel，免费 glm-4-flash + 免费 cogview-3-flash 生图，全 Bot 共用）：
 # ZHIPU_API_KEY=你的智谱APIKey
 ```
@@ -267,16 +294,16 @@ npm run sync-memory -- --bot=bot_1000000000
 | `helperLlm` | **共用免费小模型**（默认智谱 `glm-4-flash` + fallback `glm-4-flash-250414`，引用 `${ZHIPU_API_KEY}`）：供 `summary`、`semanticJudge` 与 `slang.asyncLlmLearn` 共同复用，未填 Key 自动回退 |
 | `proxyUrl` | 可选 HTTP/HTTPS 代理地址（`127.0.0.1/localhost` 自动直连） |
 | `ownerId` | **必配**：管理员/主人账号（私聊全记忆、好感度/心情绑定、待办、跨群传话与接收群聊乐子搬运） |
-| `identity` | 静态身份防冒充：`ownerTitle`、`ownerNickname`、`aiBots`（同群其他 AI 伙伴防互怼，多开 `init` 自动互填） |
+| `identity` | 静态身份防冒充与摘要规范名：`ownerTitle`、`ownerNickname`、`ownerAliases`、`selfAliases`、`aiBots`（同群其他 AI 伙伴简称与 `aliases`，防互怼及摘要主语分裂，多开 `init` 自动互填） |
 | `allowAllGroups` / `allowAllPrivate` / `allow` / `deny` | 消息收发白名单与黑名单（`deny` 永远最高优先级） |
 | `memoryPrivacy` | 四级隐私隔离：`trustedGroups`（亲密小群完全互通）、`privateMemoryGroups`（熟人群打通日常记忆但硬禁隐私工具）、其余外群全量隔离 |
 | `groupTrigger` | 群聊唤醒策略：`atMention`、`replyToMe`、`keywords`、`topicKeywords`、管理员优先唤醒、续聊回声直判、`semanticJudge`（自动复用 `helperLlm`）、`maxConsecutiveWithoutOwner` |
 | `reply` | 回复节奏与防八股：`maxBurstParts`（默认 `4`）、`maxImageBytes`（`5MB`）、`typingDelay`、首句与气泡打字停顿、`clicheFilter`（拦截科普/客服腔静默重 Roll） |
-| `video` | **短视频视觉+听觉理解**（`src/video.js`）：`ffmpeg` 抽帧拼分镜图（`2×2` / `3×3`）+ 硅基流动免费 `FunAudioLLM/SenseVoiceSmall` 人声转写字幕（`maxVideoBytes` 默认 `30MB`，`ffmpegPath` 留空自动探测系统或 `imageio-ffmpeg`） |
+| `video` | **音视频理解全链路**（`src/video.js` / `src/voice-asr.js` / `src/watch-video.js`）：支持本地短视频抽帧 + 硅基流动免费 `SenseVoiceSmall` 语音条/人声听写（双 Bot 共享缓存）+ `watchVideo`（阿里百炼 `qwen3.8-omni-flash` 直链看视频/听歌，`enabled` 默认开启） |
 | `safety` | 统一风控护栏：`minGlobalSendGapMs~maxGlobalSendGapMs`、`globalMaxSendPerHour`（`200`）、`maxMessageChars`（`500`）、`sensitiveCheck`、`wakeLimit`、`retcodeGuard` |
 | `proactive` | 主动冒泡：`enabled`、`privateEnabled`、`groupIds`、`idleThresholdMs`（45 分）、`checkIntervalMinMs/MaxMs`（15~25 分）、`startupGraceMs`（10 分）、`probability`（0.35 起自动递增至 85%）、`unansweredResetHours`（12h 解锁）、`quietStartHour/EndHour` |
 | `contextFade` | 短期滑窗时间阶梯淡出（`state/context.db`）：`fullWindowHours`（`12`）、`overnightMaxTurns`（`4`）、`maxAgeHours`（`48`） |
-| `summary` | **免费小模型详尽滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`slimContextTurns`（`8` 轮）、`slimGroupRecentMessages`（`10` 条，滞后自动放宽防断层）、`timeoutMs`（`25000`）；长连接模型（`persistent`）自动跳过未变摘要防堆积 |
+| `summary` | **免费小模型防串主语滚动摘要**（`state/summaries.json`）：`enabled`、`triggerEveryMessages`（`6`）、`slimContextTurns`（`8` 轮）、`slimGroupRecentMessages`（`10` 条，滞后自动放宽防断层）、`idleFlushMs`（停聊 3 分钟自动收尾）、`inactiveInjectMinutes`（2 小时撤出正文仅留归档路标）、`timeoutMs`（`25000`）；输出分号单行显式施事者短句 + 人物别名对照表防串主语 |
 | `autoRecall` | **毫秒级关键词 + 免费向量语义混合联想**（`src/auto-recall.js` + `src/semantic-recall.js`，不入历史）：默认 `mode: "http_only"`，跨聊零延迟 + 日常事件问句优先命中主人发言 + 免费 `BAAI/bge-m3` 语义补召回（`state/vectors.db`） |
 | `autoMemory` | **后台自动记小本本**（`src/auto-memory.js`，写 `state/memory.json`）：默认 `mode: "http_only"`，免费小模型定期及每晚写日记后扫描主人发言，自动去重沉淀偏好/忌口/习惯/纪念日 |
 | `timeline` | **今日共享时间线 + 跨聊无缝接话桥**（`src/timeline.js`，`state/today-timeline.json`）：后台免费小模型提炼当天「私聊+亲密群」大事记防刷屏洗丢记忆；`bridgeMode: "http_only"` 在私聊↔亲密群切换时无缝带入另一边最近 4~6 句原话（不入 `context.db`） |
@@ -300,18 +327,33 @@ npm run sync-memory -- --bot=bot_1000000000
 | 类别 | 工具名 | 说明 |
 | --- | --- | --- |
 | **联网检索** | `web_search` / `web_fetch` | 免费实时搜索新闻、天气、热梗（支持 `intent="meme"` 与萌娘百科完整梗段）与读取公开网页正文 |
+| **看视频听歌** | `watch_video` | 解析 B站 / YouTube / 抖音 / 媒体直链，调 `qwen3.8-omni-flash` 同步看画面听音频，支持 16 分钟分段续看与双 Bot 共享缓存（`heavy: true` 闸门） |
 | **本地梗库** | `chat_slang_learn` (`save` / `list` / `delete`) | 记住网络新梗或群内自造黑话（公开梗全局共享、群黑话按群严格隔离） |
-| **历史记忆** | `chat_recall` / `chat_view_memory_image` | 检索本地 `state/memory.db`（FTS5 + 图注 + 隐私硬过滤）；按 `message_id` 回看历史原图 |
+| **历史记忆** | `chat_recall` / `chat_summary_read` / `chat_view_memory_image` | 检索本地 `state/memory.db`（FTS5 + 图注 + 语义融合 + 隐私硬过滤）；按需翻查归档群聊摘要；按 `message_id` 回看历史原图 |
 | **实时上下文** | `get_recent_messages` / `get_current_time` | 翻看当前会话最近 30 条记录 / 获取当前准确时间与时段 |
 | **小本本与日记** | `memory_save` / `memory_list` / `memory_delete` / `diary_write` / `diary_read` | 跨 `/reset` 的长期小本本与每日 Markdown 日记（`tools/Diary/YYYY-MM-DD.md`） |
 | **动态待办清单** | `chat_todo` (`add` / `done` / `list`) | 零轮询单定时器准点提醒，超 7 天未做自动随口确认后再删（外部群隐藏） |
 | **好感与心情** | `chat_affection_adjust` / `chat_mood_adjust` | 长期好感度与即时心情双向调节（Prompt 隐藏数字防出戏） |
-| **人物印象库** | `chat_impression_update` | 按账号动态增删改群友/熟人印象、关系与演变日志（按群物理隔离） |
+| **人物印象库** | `chat_impression_read` / `chat_impression_update` | 按账号查阅完整人物档案，或动态增删改群友/熟人印象、关系与演变日志（按群物理隔离） |
 | **形象参考图** | `get_self_image` / `send_self_image` | 按需查看或发送 `assets/` 中的角色三视图/参考图 |
 | **AI 画图** | `chat_draw_image` | 现场画图并转 `base64://` 发送（支持 `agy-cli` / 智谱免费生图 / 硅基流动 / Gemini / OpenAI，支持带角色参考图） |
 | **本地表情包** | `meme_list` / `meme_send` / `meme_save` | 浏览、发送或偷图收藏到 `tools/meme/`（亦支持回复末尾 `[meme:名字]` 零轮次直发） |
 | **Chat 原生互动** | `chat_reply_message` / `chat_send_poke` / `chat_get_forward_msg` / `chat_forward_messages` / `chat_list_stickers` / `chat_send_sticker` | 引用回复、拍一拍、自动展开合并转发、单条/打包转发（含任意群单向转主人私聊）、发送收藏表情 |
 | **跨聊传话** | `chat_dm_owner` / `chat_send_to_group` | 群内悄悄私聊管理员打小报告（带冷却）；管理员私聊遥控向群里带话（鉴权锁死） |
+
+---
+
+## 测试与运维验收
+
+```bash
+# 运行全部 34 条零外部依赖自动化单测（隐私隔离 / 常驻读写进程 / 指标落盘 / 语音听写 / 看视频 / 摘要转录 / 时间线 / 工具路由）
+npm test
+
+# 固定口径记忆库检索压测（真实 recall.py --stdio 子进程管道）
+python scripts/eval/bench-recall.py --db path/to/state/memory.db
+```
+
+更多运维验收阈值、评测口径与后续待办详见 [docs/OPS_NOTES.md](docs/OPS_NOTES.md)。
 
 ---
 
