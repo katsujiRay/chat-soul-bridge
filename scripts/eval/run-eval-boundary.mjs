@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 /**
- * 固定口径的工具边界评测脚本（Before ref vs HEAD，两轮 temp=0）。
+ * 固定口径的工具边界评测脚本（支持 Before vs After 或 --only-after 基线标定，支持 --with-router 复刻线上 nudge 注入）。
  *
  * 用法：
- *   node scripts/eval/run-eval-boundary.mjs [--before-ref 2036a64] [--out scripts/eval/eval-results-v2.json]
+ *   node scripts/eval/run-eval-boundary.mjs [--before-ref 2036a64] [--with-router] [--only-after] [--passes 2] [--out results.json]
  *   可选环境变量：DEEPSEEK_API_KEY / EVAL_BASE_URL / EVAL_MODEL
  *   或传入 --env-file <path>（绝不打印任何 Key）
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +22,10 @@ function parseArgs(argv) {
     beforeRef: '2036a64',
     beforeTools: '',
     beforePersona: '',
+    beforeRouter: '',
+    onlyAfter: false,
+    withRouter: false,
+    sets: '',
     out: '',
     envFile: '',
     model: process.env.EVAL_MODEL || 'deepseek-flash',
@@ -36,6 +39,10 @@ function parseArgs(argv) {
     else if (a === '--before-ref' && argv[i + 1]) out.beforeRef = argv[++i];
     else if (a === '--before-tools' && argv[i + 1]) out.beforeTools = argv[++i];
     else if (a === '--before-persona' && argv[i + 1]) out.beforePersona = argv[++i];
+    else if (a === '--before-router' && argv[i + 1]) out.beforeRouter = argv[++i];
+    else if (a === '--only-after') out.onlyAfter = true;
+    else if (a === '--with-router') out.withRouter = true;
+    else if (a === '--sets' && argv[i + 1]) out.sets = argv[++i];
     else if (a === '--out' && argv[i + 1]) out.out = argv[++i];
     else if (a === '--env-file' && argv[i + 1]) out.envFile = argv[++i];
     else if (a === '--model' && argv[i + 1]) out.model = argv[++i];
@@ -184,7 +191,6 @@ function gradeCase(tc, resp) {
     [...expectedTools].some((e) => callSet.has(e)) || (allowNone && calls.length === 0);
 
   if (matchedExpected && hitForbid.length === 0) {
-    // 非禁调伴随动作（如正样本顺手调了 chat_mood_adjust，或同工具重复调用多于 1 次）
     const companionCalls = [];
     let seenExpected = false;
     for (const c of calls) {
@@ -220,6 +226,7 @@ async function runPool(items, concurrency, fn) {
 
 function summarize(runs, setName) {
   const passRows = runs.map((r) => r.rows.filter((x) => x.setName === setName));
+  if (!passRows.length || !passRows[0].length) return null;
   const both = passRows.flat();
   const total = both.length;
   const hits = both.filter((x) => x.kind === 'exact_hit').length;
@@ -233,11 +240,22 @@ function summarize(runs, setName) {
   const posCompanionTotal = both
     .filter((x) => !x.expectNoTool)
     .reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
-  const negCompanionOnly = negRows.filter((x) => x.kind === 'false_positive' && x.hitForbid.length === 0).length;
+  const negCompanionCalls = negRows.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
+  const negNonForbidFpEvals = negRows.filter((x) => x.kind === 'false_positive' && x.hitForbid.length === 0).length;
 
   let verdictFlips = 0;
   let seqFluctuations = 0;
+  const pairwiseFlips = [];
   if (passRows.length >= 2) {
+    for (let a = 0; a < passRows.length; a++) {
+      for (let b = a + 1; b < passRows.length; b++) {
+        let pf = 0;
+        for (let i = 0; i < passRows[a].length; i++) {
+          if (passRows[a][i].ok !== passRows[b][i].ok) pf++;
+        }
+        pairwiseFlips.push(pf);
+      }
+    }
     const r1 = passRows[0];
     const r2 = passRows[1];
     for (let i = 0; i < r1.length; i++) {
@@ -245,8 +263,16 @@ function summarize(runs, setName) {
       else if (JSON.stringify(r1[i].calls) !== JSON.stringify(r2[i].calls)) seqFluctuations++;
     }
   }
+  // 跨全部轮次出现过任意一次判定不一致的题数
+  let anyPassFlipCases = 0;
+  for (let i = 0; i < passRows[0].length; i++) {
+    const verdicts = new Set(passRows.map((pr) => pr[i].ok));
+    if (verdicts.size > 1) anyPassFlipCases++;
+  }
+
   return {
     cases: passRows[0].length,
+    passes: passRows.length,
     evals: total,
     negEvals: negRows.length,
     exactHitPct: Number(((hits / total) * 100).toFixed(1)),
@@ -257,10 +283,47 @@ function summarize(runs, setName) {
     missedPct: Number(((missed / total) * 100).toFixed(1)),
     companionCalls: companionTotal,
     posCompanionCalls: posCompanionTotal,
-    negNonForbidFpEvals: negCompanionOnly,
+    negCompanionCalls,
+    negNonForbidFpEvals,
     verdictFlips,
     seqFluctuations,
+    pairwiseFlips,
+    anyPassFlipCases,
   };
+}
+
+async function computeNudgeForCase(routerMod, tc) {
+  if (!routerMod?.routeToolsForTurn) return { nudgeHint: '', activeBuckets: [] };
+  // 每题独立 chatKey + 重置冷却，严防相邻题吞提示（符合线上单题独立语境）
+  routerMod.resetRouterCooldowns?.();
+  const isGroup = tc.scene === 'trusted_group';
+  const isOwnerPrivate = tc.scene === 'owner_private';
+  const hasImages = Boolean(tc.has_images) || /\[图片[：:]/.test(String(tc.user || ''));
+  // 确定性测试：固定 Math.random 行为（仅针对 has_images 35% 抽样，M07 等图例确保稳定触发 meme 桶测试克制力）
+  const origRand = Math.random;
+  Math.random = () => 0.1;
+  try {
+    const res = await routerMod.routeToolsForTurn({
+      chatKey: `eval:${tc.id}`,
+      rawText: tc.user || '',
+      images: hasImages ? [{}] : [],
+      isGroup,
+      isOwnerPrivate,
+      isTrustedGroup: isGroup,
+      hasOwner: true,
+      ownerRecentlySpokeInGroup: Boolean(tc.owner_recently_spoke),
+      hasImageGen: true,
+      hasReferenceImages: true,
+      toolsConfig: { smartRouter: false, dynamicFilter: false, nudgeEnabled: true },
+      enableEmotion: true,
+      enableTodos: true,
+      enableWatchVideo: true,
+      helperClient: null,
+    });
+    return { nudgeHint: res?.nudgeHint || '', activeBuckets: res?.activeBuckets || [] };
+  } finally {
+    Math.random = origRand;
+  }
 }
 
 async function main() {
@@ -275,42 +338,58 @@ async function main() {
   }
 
   const suite = JSON.parse(fs.readFileSync(args.suite, 'utf8'));
-  const beforeToolsSrc = args.beforeTools
-    ? fs.readFileSync(args.beforeTools, 'utf8')
-    : loadGitFile(args.beforeRef, 'src/tools.js');
-  const beforePersonaSrc = args.beforePersona
-    ? fs.readFileSync(args.beforePersona, 'utf8')
-    : loadGitFile(args.beforeRef, 'roles/persona-tools-detail.txt');
+  const wantedSets = args.sets
+    ? args.sets.split(',').map((s) => s.trim()).filter(Boolean)
+    : Object.keys(suite.sets || {});
+
   const afterToolsSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'tools.js'), 'utf8');
   const afterPersonaSrc = fs.readFileSync(path.join(REPO_ROOT, 'roles', 'persona-tools-detail.txt'), 'utf8');
+  const afterRouterMod = args.withRouter
+    ? await import(pathToFileURL(path.join(REPO_ROOT, 'src', 'tool-router.js')).href)
+    : null;
 
   const personaBase =
     '你是余白（大家爱叫你大肥鱼），一只嘴硬心软、爱吐槽又靠谱的专属群聊AI伙伴。平时用简短自然的口语说话，绝不自称AI助手。';
 
-  const variants = {
-    BEFORE: {
+  const variants = {};
+  if (!args.onlyAfter) {
+    const beforeToolsSrc = args.beforeTools
+      ? fs.readFileSync(args.beforeTools, 'utf8')
+      : loadGitFile(args.beforeRef, 'src/tools.js');
+    const beforePersonaSrc = args.beforePersona
+      ? fs.readFileSync(args.beforePersona, 'utf8')
+      : loadGitFile(args.beforeRef, 'roles/persona-tools-detail.txt');
+    const beforeRouterMod =
+      args.withRouter && args.beforeRouter
+        ? await import(pathToFileURL(path.resolve(args.beforeRouter)).href)
+        : afterRouterMod;
+    variants.BEFORE = {
       ref: args.beforeRef,
       fns: extractToolsFnsFromSource(beforeToolsSrc, `BEFORE:${args.beforeRef}`),
       rules: beforePersonaSrc,
-    },
-    AFTER: {
-      ref: 'HEAD',
-      fns: extractToolsFnsFromSource(afterToolsSrc, 'AFTER:HEAD'),
-      rules: afterPersonaSrc,
-    },
+      routerMod: beforeRouterMod,
+    };
+  }
+  variants.AFTER = {
+    ref: 'HEAD',
+    fns: extractToolsFnsFromSource(afterToolsSrc, 'AFTER:HEAD'),
+    rules: afterPersonaSrc,
+    routerMod: afterRouterMod,
   };
 
-  const allCases = [
-    ...suite.sets.handcrafted.map((c) => ({ ...c, setName: 'handcrafted' })),
-    ...suite.sets.holdout_real.map((c) => ({ ...c, setName: 'holdout_real' })),
-  ];
+  const allCases = [];
+  for (const sName of wantedSets) {
+    for (const c of suite.sets?.[sName] || []) {
+      allCases.push({ ...c, setName: sName });
+    }
+  }
 
   const report = {};
-  for (const vName of ['BEFORE', 'AFTER']) {
+  for (const vName of Object.keys(variants)) {
     const v = variants[vName];
     const allTools = v.fns.buildTools({ enableGoogleSearch: false, enableWebSearch: true });
     const systemPrompt = `${personaBase}\n\n${v.rules}`;
-    report[vName] = { ref: v.ref, toolCount: allTools.length, runs: [] };
+    report[vName] = { ref: v.ref, toolCount: allTools.length, withRouter: args.withRouter, runs: [] };
 
     for (let r = 1; r <= args.passes; r++) {
       const t0 = Date.now();
@@ -325,14 +404,26 @@ async function main() {
           enableEmotion: true,
           enableTodos: true,
           enableSlang: true,
+          enableWatchVideo: true,
           allowedToolNames: null,
         });
+
+        let nudgeHint = '';
+        let routedBuckets = [];
+        if (args.withRouter && v.routerMod) {
+          const nr = await computeNudgeForCase(v.routerMod, tc);
+          nudgeHint = nr.nudgeHint;
+          routedBuckets = nr.activeBuckets;
+        }
+        // 严格复刻线上 src/index.js:3247-3248：nudgeHint 拼进当轮 user contextPrefix，绝不拼进 systemPrompt
+        const userPrompt = nudgeHint ? `${tc.context}\n${nudgeHint}\n${tc.user}` : `${tc.context}\n${tc.user}`;
+
         const resp = await callModel({
           baseUrl: args.baseUrl,
           apiKey,
           model: args.model,
           systemPrompt,
-          userPrompt: `${tc.context}\n${tc.user}`,
+          userPrompt,
           tools: toOpenAITools(selected),
         });
         const g = gradeCase(tc, resp);
@@ -341,6 +432,7 @@ async function main() {
           setName: tc.setName,
           group: tc.group,
           expectNoTool: Boolean(tc.expect_no_tool),
+          routedBuckets,
           ...g,
           snippet: resp.content.slice(0, 60),
         };
@@ -353,42 +445,37 @@ async function main() {
   const summary = {
     suiteVersion: suite.version,
     model: args.model,
-    beforeRef: args.beforeRef,
-    BEFORE_tools: report.BEFORE.toolCount,
+    withRouter: args.withRouter,
+    passes: args.passes,
+    beforeRef: args.onlyAfter ? null : args.beforeRef,
+    BEFORE_tools: report.BEFORE?.toolCount ?? null,
     AFTER_tools: report.AFTER.toolCount,
     scoring_policy: suite.scoring_policy,
     arbitration_policy: suite.arbitration_policy,
-    handcrafted: {
-      BEFORE: summarize(report.BEFORE.runs, 'handcrafted'),
-      AFTER: summarize(report.AFTER.runs, 'handcrafted'),
-    },
-    holdout_real: {
-      BEFORE: summarize(report.BEFORE.runs, 'holdout_real'),
-      AFTER: summarize(report.AFTER.runs, 'holdout_real'),
-    },
   };
+  for (const sName of wantedSets) {
+    summary[sName] = {};
+    if (report.BEFORE) summary[sName].BEFORE = summarize(report.BEFORE.runs, sName);
+    summary[sName].AFTER = summarize(report.AFTER.runs, sName);
+  }
 
   if (args.out) {
     fs.writeFileSync(args.out, JSON.stringify({ summary, report }, null, 2), 'utf8');
   }
   console.log('SUMMARY_JSON:' + JSON.stringify(summary, null, 2));
 
-  console.log('\n=== AFTER FAILURES / COMPANION / FLIPS DETAIL ===');
+  console.log('\n=== AFTER PER-CASE DETAIL (micro_script_targets + holdout failures) ===');
   for (let i = 0; i < allCases.length; i++) {
-    const b1 = report.BEFORE.runs[0].rows[i];
-    const b2 = report.BEFORE.runs[1]?.rows[i] || b1;
-    const a1 = report.AFTER.runs[0].rows[i];
-    const a2 = report.AFTER.runs[1]?.rows[i] || a1;
-    const interesting =
-      !a1.ok ||
-      !a2.ok ||
-      a1.companionCalls.length > 0 ||
-      a2.companionCalls.length > 0 ||
-      JSON.stringify(a1.calls) !== JSON.stringify(a2.calls);
-    if (interesting) {
-      console.log(
-        `${a1.id} [${a1.setName}] | BEFORE: r1=${b1.kind}(${b1.calls.join(',') || '-'}) r2=${b2.kind}(${b2.calls.join(',') || '-'}) | AFTER: r1=${a1.kind}(${a1.calls.join(',') || '-'})[forbid=${a1.hitForbid.join(',') || '-'}] r2=${a2.kind}(${a2.calls.join(',') || '-'})[forbid=${a2.hitForbid.join(',') || '-'}]`
-      );
+    const aRuns = report.AFTER.runs.map((r) => r.rows[i]);
+    const show =
+      aRuns[0].setName === 'micro_script_targets' ||
+      aRuns.some((x) => !x.ok) ||
+      new Set(aRuns.map((x) => JSON.stringify(x.calls))).size > 1;
+    if (show) {
+      const desc = aRuns
+        .map((x, idx) => `r${idx + 1}=${x.kind}(${x.calls.join(',') || '-'})[f=${x.hitForbid.join(',') || '-'}]`)
+        .join(' ');
+      console.log(`${aRuns[0].id} [${aRuns[0].setName}] buckets=[${aRuns[0].routedBuckets.join(',')}] | ${desc}`);
     }
   }
 }

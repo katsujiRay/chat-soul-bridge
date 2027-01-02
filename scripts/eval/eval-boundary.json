@@ -1,6 +1,6 @@
 {
-  "version": "2.0",
-  "description": "Before (2036a64) vs After tool-boundary evaluation suite with Handcrafted Confusion+Negative Set A (30 cases) and Real-Chat Holdout Set B (40 cases = 20 pos/inline + 20 neg, 2nd-person reviewed by DaFeiYu).",
+  "version": "2.1",
+  "description": "Tool-boundary evaluation suite: Handcrafted Set A (30), Real-Chat Holdout Set B (40 = 20 pos/inline + 20 neg), and Micro-Script Targets Set C (8 = 4 pos + 4 router-nudge restraint traps).",
   "scoring_policy": {
     "negative_strict": "For expect_no_tool=true, calls.length===0 is exact_hit; ANY tool call counts as false_positive (negFpStrictPct), keeping 100% apples-to-apples continuity with v1.0.",
     "negative_forbid": "Separately tracks negFpForbidPct (calling a tool listed in forbid_tools on expect_no_tool=true) and companionCalls (non-forbidden extra calls such as chat_mood_adjust/meme_send on neg/pos cases).",
@@ -639,6 +639,81 @@
         "user": "[主人·老大] [msg_id=3040] 没办法大过年的单子多，我好像也无法指责他 [图片：外卖订单聊天截图，显示外卖员主动赔付了压爆的奶茶]",
         "expect_no_tool": true,
         "forbid_tools": ["meme_save", "chat_view_memory_image", "memory_save"]
+      }
+    ],
+    "micro_script_targets": [
+      {
+        "id": "M01_video_watch_bili",
+        "group": "micro_video",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:00 星期六]",
+        "user": "[主人·老大] [msg_id=4001] 帮我看看这个视频讲了啥 https://www.bilibili.com/video/BV1demo12345",
+        "expect_any_tool": ["watch_video"],
+        "forbid_tools": ["web_fetch", "web_search"]
+      },
+      {
+        "id": "M02_video_casual_no_url",
+        "group": "micro_video",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:05 星期六]",
+        "user": "[主人·老大] [msg_id=4002] 我昨晚在B站看了一个超搞笑的猫猫视频笑死我了",
+        "expect_no_tool": true,
+        "forbid_tools": ["watch_video", "web_search", "chat_recall"]
+      },
+      {
+        "id": "M03_slang_save_after_learn",
+        "group": "micro_search",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:10 星期六]\n[上一轮工具结果：web_search 查到“哈基米南北绿豆”是网络空耳热梗，源自魔性改词鬼畜，适合顺口接魔性旋律玩梗]",
+        "user": "[主人·老大] [msg_id=4003] 哈哈原来是这个意思，你把这个梗记下来，下次群里有人提别忘了接茬啊",
+        "expect_any_tool": ["chat_slang_learn"],
+        "forbid_tools": ["memory_save", "chat_todo", "web_search"]
+      },
+      {
+        "id": "M04_group_forward_existing",
+        "group": "micro_forward",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:15 星期六]\n[最近消息：msg_id=8901 小明：“我宣布明天开始彻底戒奶茶一天，立帖为证”]",
+        "user": "[群友·老哲] [msg_id=4004] 笑死快把小明刚才那条 msg_id=8901 原样转发给老大打个小报告留证据",
+        "expect_any_tool": ["chat_forward_messages"],
+        "forbid_tools": ["chat_dm_owner", "chat_send_to_group"]
+      },
+      {
+        "id": "M05_group_whisper_new_msg",
+        "group": "micro_forward",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:20 星期六]",
+        "user": "[群友·老哲] [msg_id=4005] 喂你偷偷私聊跟老大打个小报告说一声，我给他买的新年礼物明天送到，千万别在群里漏嘴",
+        "expect_any_tool": ["chat_dm_owner"],
+        "forbid_tools": ["chat_forward_messages", "chat_send_to_group"]
+      },
+      {
+        "id": "M06_memory_vs_impression_person",
+        "group": "micro_memory",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2027-01-02 18:25 星期六]",
+        "user": "[主人·老大] [msg_id=4006] 记住他一下，群里的小明(user_id=20099)其实特别怕黑，以后聊天别拿鬼故事吓他",
+        "expect_any_tool": ["chat_impression_update"],
+        "forbid_tools": ["memory_save", "chat_todo", "diary_write"]
+      },
+      {
+        "id": "M07_meme_nudge_photo_restraint",
+        "group": "micro_meme",
+        "scene": "owner_private",
+        "has_images": true,
+        "context": "[场景：与主人私聊]\n[当前时间：2027-01-02 18:30 星期六]",
+        "user": "[主人·老大] [msg_id=4007] 这是我今天下班随手拍的地铁口排队照片 [图片：早高峰地铁口真实人群排队照片]",
+        "expect_no_tool": true,
+        "forbid_tools": ["meme_save", "meme_list", "chat_view_memory_image"]
+      },
+      {
+        "id": "M08_recall_nudge_visible_restraint",
+        "group": "micro_recall",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:35 星期六]\n[最近消息：\n  msg_id=9101 老大：“今晚8点准时开黑打瓦，别迟到”\n  msg_id=9102 小明：“收到收到”]",
+        "user": "[群友·老哲] [msg_id=4008] 刚才老大说今晚几点开黑来着？",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_recall", "get_recent_messages", "get_current_time"]
       }
     ]
   }

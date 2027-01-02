@@ -20,12 +20,16 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
 - 固定协议：真实 `scripts/recall.py --stdio` 子进程管道、固定 23 词、1 次 `ping` 冷启 + 1 次预热 + 3 轮热查取中位数、`limit=20`。
 - `715f5d7` 远端主库（51,230 行）已锁定基线：`cold=103.41ms | p50=1.14ms | p95=15.70ms | max=16.11ms | in_tx=False`。
 
-## 2. 工具边界 40 条留出集评测备忘（`2e7de85` / `a7fe50e`）
-- **噪声地板**：`deepseek-flash` `temp=0` 两轮对照中存在 `2` 场自然翻转（`H03 r2`、`H35 r2`）；后续判定“有真实差异”至少需要 **`>= 3` 场翻转** 才算信号。
+## 2. 工具边界 40 条留出集评测备忘（`2e7de85` / `a7fe50e` / 32 工具基线）
+- **31 工具基线（`a7fe50e`，无 router nudge，`2036a64` vs `a7fe50e`）**：40 条 `holdout_real` × 2 轮精确命中 `67.5% → 87.5%`、负样本严格误报 `57.5% (23/40) → 20.0% (8/40)`、负样本硬越界 `12.5% → 10.0%`、翻转 `6 → 2`。
+- **32 工具含 `watch_video` + `--with-router` 3 轮标定基线（`7452dea`，归档 `scripts/eval/eval-baseline-4c.json`）**：
+  - `holdout_real`（40 题 × 3 轮 = 120 次）：精确命中 `85.0%`（`102/120`）、负样本严格误报 `25.0%`（`15/60`，其中 **`10/15` 来自 `get_recent_messages`**）、负样本硬越界 `6.7%`（`4/60`）、`watch_video` 误触 `0/120`、`H24` 两/三轮稳定走 `[sing:]`。
+  - **实测噪声地板重标**：`deepseek-flash` `temp=0` 在 40 题上的 3 轮两两翻转数为 **`[3, 7, 8]`（中位 `7`、最大 `8`、跨 3 轮曾翻转题数 `9/40`）**；此前 2 轮单次测出的 `2` 场翻转低估了真实 API 抖动，后续跨版本比较至少需看 3 轮聚合且显著超出噪声带。
+  - `micro_script_targets`（8 题 × 3 轮 = 24 次，旧 1 行 nudge）：精确命中 **`100.0%`（`24/24`，0 误报、0 翻转）**，证实现有三段式工具描述 + 1 行 nudge 已无 headroom，无需硬扩 4~8 行微剧本。
 - **表注口径**：
-  - `多余伴随调用数` 按“调用次数 + 涉及场次”写清（改前 `34` = 正 9 次 / 负 25 次共 18 场；改后 `14` = 正 8 次 / 负 6 次共 4 场）。
-  - 剩余 8 场负样本严格误报中有 5 场来自 `get_recent_messages`，下一轮压误报优先收紧其描述触发门槛。
-- **`H25_real_impression_update` 审计备忘**：模型两轮均先调 `chat_impression_read`（生产多轮循环中第 2 轮会再调 `chat_impression_update`），属单轮评测设定与生产多轮的差异，而非边界写错；下一版评测集考虑是否允许 `read → update` 两轮序列。
+  - `多余伴随调用数` 按“调用次数 + 涉及场次”写清（`a7fe50e` 改前 `34` = 正 9 次 / 负 25 次共 18 场；改后 `14` = 正 8 次 / 负 6 次共 4 场）。
+  - 剩余负样本严格误报主要集中在 `get_recent_messages`（占 `10/15`），下一轮压误报优先收紧其描述触发门槛。
+- **`H25_real_impression_update` 审计备忘**：模型常先调 `chat_impression_read`（生产多轮循环中第 2 轮会再调 `chat_impression_update`），属单轮评测设定与生产多轮的差异，而非边界写错；下一版评测集考虑是否允许 `read → update` 两轮序列。
 
 ## 3. 全 Key 探活记录（2027-01-02，远端生产机）
 - `DASHSCOPE_API_KEY`（根 `.env`，供 `qwen3.8-omni-flash` / `qwen-audio-3.1-tts-plus`）：**HTTP 200 正常**，`qwen3.8-omni-flash` 已确认在线。
