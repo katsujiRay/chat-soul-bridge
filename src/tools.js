@@ -688,7 +688,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'meme_list',
       description:
-        '【查本地表情包库】按情绪/标签检索本地语义表情包并返回文件名，供 meme_send 使用。什么时候用：想主动找一张本地表情包发，但本轮上下文未给出 [meme:名字] 推荐列表时。什么时候不用：上下文已直接给出推荐的 [meme:名字] 时直接行内使用，无需多跑一轮；对方明确只要收藏表情才用 chat_list_stickers。',
+        '【查本地表情包库】按情绪/标签检索本地语义表情包并返回文件名，供 meme_send 使用。什么时候用：仅当对方明确要求你找/发本地表情包，且本轮上下文未给出 [meme:名字] 推荐列表时调用。什么时候不用：上下文已直接给出推荐的 [meme:名字] 时直接行内使用，无需多跑一轮；对方只是闲聊中顺嘴提到“表情包”这个词、并未让你发或查库时绝不调用；对方明确只要收藏表情才用 chat_list_stickers。',
       parameters: {
         type: 'object',
         properties: {

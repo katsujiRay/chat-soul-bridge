@@ -38,8 +38,8 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
   - 自硬正则体检轮起，`scripts/eval/run-eval-boundary.mjs` 升级为 `max_tokens=1024`（对齐线上生产配置）并对所有 `finish_reason === 'length'` 统一归类为 `truncated`（不计入有效分母），同时在结果 JSON 归档按正/负题拆分的每桶硬路由命中分布 `bucketHitStats`。因此 v3 结果不可与 v2（`419ccec`、`37919fd`，`max_tokens=280`）直接跨口径硬比，应与同批 v3 的 BEFORE/AFTER 对照。
   - 首轮 v3 同批对照（`eval-results-v3-router-audit.json`，480 次调用 `truncated=0, empty=0`）：`holdout_real` 精确命中 `90.8% → 90.8%`、`negFpStrict` `16.7% → 15.0%`、`anyPassFlipCases` `5 → 4`；`handcrafted` `A20` 假 `todo` 消除后从 `0/3` 恢复 `3/3`（`wrongToolPct 4.4% → 0.0%`）；按桶命中分布同步验证了 `H34(recall)/H37(draw)/H20(self_img)/A20(todo)/M03(todo)` 全部消除误注，并借 `bucketHitStats` 抓出修复了 `H14(diary)` 窗口过窄（`.{0,6} → .{0,14}`）。
   - **结构性结论（修正判据，离线可复算）**：判据定为**“负例误报中被调用的工具均不属于任何被路由桶的 `tools`（即 `routerAssistedFp === 0`）”**（比旧判据 `routedBuckets.length === 0` 更准确，能正确将“因图片触发 `meme` 桶但实际调 `chat_mood_adjust`”归回模型自发，且未来开启 `dynamicFilter=true` 依然成立）。在当前 4 个 set（80 题）、3 轮 0 截断、`routedBuckets` 为确定性硬路由快照的前提下：
-    - `5e75a47` AFTER：`handcrafted` 与 `holdout_real` 均 `routerAssistedFp = 0`（文本硬正则层误导归零）；`micro_script_targets` 有 1 场 `M07 r2` 为 `hasImage` 触发 `meme` 桶后的 `meme_save`。
-    - `578f845` 基线与 `cf0ad36` 改后：**全 4 集（93 次有效负例评估）`routerAssistedFp` 均为 `0/93`**，剩余负例误报 100% 为模型自发误调（更换评测集须重新验证）。
+    - `5e75a47` AFTER（已离线补齐 `summary` 的 `modelInitiatedFpCount / routerAssistedFpCount / modelInitiatedFpRate` 字段，原始 `runs` 未改）：`handcrafted` 与 `holdout_real` 均 `routerAssistedFp = 0`（文本硬正则层误导归零）；`micro_script_targets` 有 1 场 `M07 r2` 为 `hasImage` 触发 `meme` 桶后的 `meme_save`。
+    - `578f845` 基线、`cf0ad36` `chat_todo` 轮与 `meme_list` 轮：**全 4 集（93 次有效负例评估）`routerAssistedFp` 均为 `0/93`**，剩余负例误报 100% 为模型自发误调（更换评测集须重新验证）。
 - **`chat_todo` 工具描述收紧对照（v3 口径，独立两笔提交：`578f845` 基线 vs `cf0ad36` 改后）**：
   - 基线归档 `scripts/eval/eval-baseline-v3-model-fp.json`（`578f845`，240 次调用 `0` 截断 / `0` 空响应）；对照归档 `scripts/eval/eval-results-v3-todo-tighten.json`（`cf0ad36`，仅收紧 `src/tools.js` 与 `roles/persona-tools-detail.txt` 中 `chat_todo` 边界，240 次调用 `0` 截断 / `0` 空响应）。
   - **定向目标与防过严护栏（结论定性：H35 定点修复、同类泛化未证实）**：
@@ -52,6 +52,17 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
     - `handcrafted`：`exactHitPct` `100.0% (90/90) → 96.7% (87/90)`、`negFpStrict` `0.0% → 8.3% (2/24)`、`negFpForbid` `0.0% → 0.0%`、**修正后 `modelInitiatedFpRate` `0.0% (0/24) → 8.3% (2/24)`（原旧公式曾读出 `4.2% (1/24)`，差异来自 `N05 r1` 路由 `['meme']` 却调 `chat_mood_adjust`）**、`routerAssistedFpCount` `0 → 0`（单轮方差：`N06 r1 memory_list`、`N05 r1 chat_mood_adjust`、`A22 r2 missed`，均不涉及 `chat_todo`）。
     - `micro_script_targets`：`24/24 → 23/24`（`M06 r2` 旧有 `chat_impression_read` 单轮模式），`modelInitiatedFpRate` `0/9 → 0/9`、`routerAssistedFp` `0 → 0`；`recent_msgs_guard`：`6/6 → 5/6`（`R02 r3` 多伴随 `chat_summary_read`）。
   - 只读 `positiveMissedBucketAudit` 注记：使用 `BUCKET_AUDIT_ROOTS` **粗筛代理词根**（非 `EXPLICIT_PATTERNS` 原样 `include`），检出 7 条**粗筛出的脆弱点候选**（`A01/A05/A09/A10/A19/H18/R01`）；7 题在改前改后均保持 `3/3` 全中，价值在于后续改提示词时作为回归观察点、防止无意打坏。
+- **`meme_list` 工具描述收紧对照（v3 口径，复用 `cf0ad36` 为 BEFORE 基线，`scripts/eval/eval-results-v3-meme-tighten.json` 为 AFTER 归档）**：
+  - 改动范围：仅收紧 `src/tools.js` 与 `roles/persona-tools-detail.txt` 中 `meme_list` 触发边界（去掉主语为模型自己的“想主动找一张”，改为“仅当对方明确要求找/发本地表情包且上下文未给 `[meme:名字]` 推荐时调用；闲聊顺嘴提到‘表情包’不查库”；零题面抄词；生产主动配图仍由上下文 `[meme:名字]` 行内直出承载）。
+  - **预锁目标与五条护栏（全过硬门槛）**：
+    - `H34_real_phone_meme_sync`：**`0/3 → 3/3`**（`meme_list` 误调 `3/3 → 0/3`）；全 4 集负例 `meme_*` 误调总数 **`3 → 0`**；
+    - 五条护栏 **`A14_meme_list` / `A21_inline_meme` / `H16_real_meme_save` / `M07` / `N05` 全部 `3/3`（`15/15`）**；
+    - `chat_todo` 全系锚点 `H35 / N08 / H30 / A03 / H09 / H19 / H20` 全部 `3/3`。
+  - **分集结果与归因拆分（240 次调用 `0` 截断 / `0` 空响应，`routerAssistedFpCount = 0/93`）**：
+    - `handcrafted`：`96.7% (87/90) → 100.0% (90/90)`、`modelInitiatedFpRate` `8.3% (2/24) → 0.0% (0/24)`、`anyPassFlipCases = 0`；
+    - `micro_script_targets`：`23/24 → 24/24 (100%)`；`recent_msgs_guard`：`5/6 → 6/6 (100%)`；
+    - `holdout_real`：`exactHitPct` `89.2% (107/120) → 94.2% (113/120)`、`negFpStrict` `20.0% (12/60) → 10.0% (6/60)`、`negFpForbid` `10.0% (6/60) → 5.0% (3/60)`、**`modelInitiatedFpRate` `20.0% (12/60) → 10.0% (6/60)`**、`routerAssistedFpCount` `0 → 0`。
+    - **诚实归因注记**：`holdout_real` 负例误报净降 `6` 场（`12 → 6`）中，**确定来自 `meme_list` 收紧的为 `3` 场（`H34` `3 → 0`）**；其余净 `3` 场属于未改动工具的跨轮方差（`H01` `3→1`、`H06/H30/H40` 各 `1→0`，抵消 `H07 r3` 与 `H31 r2` 各 `0→1`）。当前全 80 题中仅剩 `H38_real_quota_banter`（`web_search` 3/3）一条稳定 3/3 误调。
 
 ## 3. 全 Key 探活记录（2027-01-02，远端生产机）
 - `DASHSCOPE_API_KEY`（根 `.env`，供 `qwen3.8-omni-flash` / `qwen-audio-3.1-tts-plus`）：**HTTP 200 正常**，`qwen3.8-omni-flash` 已确认在线。
@@ -63,7 +74,8 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
 
 ## 4. 后续待办（仓内唯一待办源，取代仓外临时 backlog.md）
 - [x] **停止继续收紧正则，改为收紧 `chat_todo` 工具描述门槛**（独立提交落地：`578f845` 落指标与基线，`cf0ad36` 收紧 `chat_todo` 描述，`e05fca3` + 回填提交收口口径；`H35` `0/3 → 3/3` 定点修复、同类泛化未证实，`N08` `3/3`，4 条 `chat_todo` 正例 `12/12`，修正后 `holdout_real` `modelInitiatedFpRate` `21.7% (13/60) → 20.0% (12/60)`、`routerAssistedFp = 0/93`）。
-- [ ] **下一轮模型自发误调大头治理（不追 `H30` 1/3 边际噪声）**：`chat_todo` 描述层已到边际收益，后续优先处理两次基线均稳定 `3/3` 误调的更大头——`H34`（闲聊提“手机一堆表情包”却调 `meme_list` 3/3）与 `H01`（闲聊玩梗却调 `get_recent_messages` 3/3）。
+- [x] **治理 `H34`（`meme_list` 三次全 `3/3` 误调）**：收紧 `meme_list` 描述触发门槛（复用 `cf0ad36` 为 BEFORE 基线），`H34` `0/3 → 3/3`、五条护栏 `A14/A21/H16/M07/N05` 全部 `3/3`（`15/15`）、负例 `meme_*` 误调 `3 → 0`、`holdout_real` `modelInitiatedFpRate` `20.0% → 10.0%`（含 3 场 `H34` 确定收益 + 3 场跨轮方差）。
+- [ ] **后续模型自发误调观察（不追单轮噪声）**：`H01`（前三次归档为两次 `2/3` 一次 `3/3` 误调，本轮落为 `1/3`）按约定留待 `2027-01-07` 满周核查线上 `get_recent_messages` 漏翻线索后再决定是否再收；全库唯一剩余稳定 `3/3` 负例误调为 `H38`（`web_search`），视后续优先级单独评估。
 - [ ] **更换 `SILICONFLOW_API_KEY` 后补跑实网闭环**：验证真实 QQ 语音条 `voice-asr` 准确度/耗时，以及 `BAAI/bge-m3` 语义向量召回恢复（同模型兼容旧 `vectors.db`，无需重建）。
 - [ ] **2027-01-07 满周运维复查**：重开两只 Bot `start.bat` 满一周后，核验 `state/memory-metrics.json`（按 `updatedAt + staleAfterMs` 判活）、`memory.db-wal <= 8~10 MB`、`scripts/eval/bench-recall.py` 固定压测尺子，以及 `memory.db` 中 `get_recent_messages` 收紧后的线上漏翻线索。
 - [ ] **唱歌二期（待确定全频带真唱干声素材来源后启动）**：`15~20` 分钟 `44.1/48k` 无混响真唱干声 + `TTS 12k+` 高频空带 loss mask + 社区 `48k` 底模许可与稳定性验证。
