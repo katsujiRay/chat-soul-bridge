@@ -21,7 +21,7 @@ import { recordMemeSent } from './expression.js';
 import { resolveForwardMessage, sendForwardMessages } from './forward.js';
 import { detectImageMime } from './gif.js';
 import { generateImage } from './image-gen.js';
-import { watchVideo } from './watch-video.js';
+import { watchVideo, buildWebFetchMediaRedirectGuard } from './watch-video.js';
 import {
   clearUserImpression,
   findUserImpressionByQuery,
@@ -435,7 +435,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
         type: 'function',
         name: 'web_fetch',
         description:
-          '【读网页正文】抓取并读取单个公开 http/https 图文网页的正文。什么时候用：对方发了文章/文档/GitHub 链接，或需深读 web_search 返回的某条链接正文。什么时候不用：没有具体 URL 时用 web_search；看 B站/YouTube 视频或听歌链接用 watch_video；点歌翻唱用行内 [sing:] 绝不要抓取网页。',
+          '【读网页正文】抓取并读取单个公开 http/https 图文网页的正文。什么时候用：对方发了文章/文档/GitHub 链接，或需深读 web_search 返回的某条链接正文。什么时候不用：没有具体 URL 时用 web_search；严禁用来抓 B站/YouTube/抖音 视频或听歌链接（抓网页看不到画面也听不到音频，必须改调 watch_video）；点歌翻唱用行内 [sing:] 绝不要抓取网页。',
         parameters: {
           type: 'object',
           properties: {
@@ -451,7 +451,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
         type: 'function',
         name: 'watch_video',
         description:
-          '【看视频/听歌赏析】同步观看 B站/YouTube 等音视频链接的画面并听清人声、旋律与BGM（单次最多精看16分钟，超长支持传 start_sec 续看）。什么时候用：仅当用户给出具体视频/歌曲链接，并明确让你看视频内容、听歌评价、总结或吐槽画面/旋律时调用。什么时候不用：用户让你翻唱/点歌/唱这首（哪怕附带了视频或歌曲链接！）绝不调用本工具，必须直接用行内 [sing:歌名或链接]；普通图文/文章/GitHub 网页链接用 web_fetch；仅闲聊提起“昨天看了个视频/听了首歌”没有具体链接要求观看时绝不调用。',
+          '【看视频/听歌赏析】同步观看 B站/YouTube/抖音 等音视频链接的画面并听清人声、旋律与BGM（单次最多精看16分钟，超长支持传 start_sec 续看）。什么时候用：用户直接发来 B站/YouTube/抖音 等具体视频/歌曲链接分享给你（哪怕只甩了裸链接没附文字），或明确让你看视频内容、听歌评价、总结/吐槽画面与旋律时调用。什么时候不用：用户让你翻唱/点歌/唱这首（哪怕附带了视频或歌曲链接！）绝不调用本工具，必须直接用行内 [sing:歌名或链接]；普通图文/文章/GitHub 网页链接用 web_fetch；仅闲聊提起“昨天看了个视频/听了首歌”没有具体链接时绝不调用。',
         parameters: {
           type: 'object',
           properties: {
@@ -1205,8 +1205,13 @@ export function createToolExecutor({
         case 'web_search':
           return await freeWebSearch(args.query, 5, { intent: args.intent });
 
-        case 'web_fetch':
+        case 'web_fetch': {
+          const mediaGuard = buildWebFetchMediaRedirectGuard(args.url, {
+            enableWatchVideo: watchVideoConfig?.enabled !== false,
+          });
+          if (mediaGuard) return mediaGuard;
           return await fetchWebPage(args.url);
+        }
 
         case 'watch_video':
           return await watchVideo({

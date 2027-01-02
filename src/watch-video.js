@@ -64,6 +64,21 @@ export function isSupportedMediaUrl(url) {
   return /^https?:\/\//i.test(s) && MEDIA_URL_RE.test(s);
 }
 
+/**
+ * web_fetch 硬守卫：若模型把 B站/YouTube/抖音 等音视频链接误传给 web_fetch，
+ * 0ms 拦截并引导改调 watch_video，避免只抓到网页标题却看不到画面和音频。
+ */
+export function buildWebFetchMediaRedirectGuard(url, { enableWatchVideo = true } = {}) {
+  if (!enableWatchVideo || !isSupportedMediaUrl(url)) return null;
+  return {
+    ok: false,
+    error:
+      'web_fetch 只能抓图文网页，无法看到 B站/YouTube/抖音 等音视频的画面也听不到音频。请立即改调 watch_video({ url }) 同步看画面听音频（若是对方让你翻唱/点歌，则直接回复行内 [sing:歌名或链接]）。',
+    suggestedTool: 'watch_video',
+    url: String(url || '').trim(),
+  };
+}
+
 /** 归一化缓存用 URL（去掉常见跟踪参数，让同链接双 Bot 命中同一缓存） */
 export function normalizeMediaUrlForCache(rawUrl) {
   const s = String(rawUrl || '').trim();

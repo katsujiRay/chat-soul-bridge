@@ -13,6 +13,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 import {
   WATCH_VIDEO_LIMITS,
   buildChunkOmniMessages,
+  buildWebFetchMediaRedirectGuard,
   formatClock,
   mergeChunkResults,
   normalizeMediaUrlForCache,
@@ -385,4 +386,28 @@ test('WatchVideo-6: scripts/watch_video.py enforces 5.5MB budget and burns ascen
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('WatchVideo-7: bare media URL routes to video bucket and web_fetch media guard redirects to watch_video', async () => {
+  resetRouterCooldowns();
+  const resBare = await routeToolsForTurn({
+    chatKey: 'test:bare-bili',
+    rawText: 'https://www.bilibili.com/video/BV15X3n6mEWy?vd_source=822a3476bc60ce4d04b4b3ecb165c5d7',
+    images: [],
+    isGroup: false,
+    isOwnerPrivate: true,
+    routerConfig: { enabled: true, dynamicFilter: false, nudgeEnabled: true },
+  });
+  assert.deepEqual(resBare.activeBuckets, ['video']);
+
+  const guardBili = buildWebFetchMediaRedirectGuard(
+    'https://www.bilibili.com/video/BV15X3n6mEWy?vd_source=822a3476bc60ce4d04b4b3ecb165c5d7'
+  );
+  assert.equal(guardBili?.ok, false);
+  assert.equal(guardBili?.suggestedTool, 'watch_video');
+  assert.equal(
+    buildWebFetchMediaRedirectGuard('https://www.bilibili.com/video/BV15X3n6mEWy', { enableWatchVideo: false }),
+    null
+  );
+  assert.equal(buildWebFetchMediaRedirectGuard('https://github.com/katsujiRay/chat-soul-bridge'), null);
 });
