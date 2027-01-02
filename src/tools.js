@@ -21,6 +21,7 @@ import { recordMemeSent } from './expression.js';
 import { resolveForwardMessage, sendForwardMessages } from './forward.js';
 import { detectImageMime } from './gif.js';
 import { generateImage } from './image-gen.js';
+import { watchVideo } from './watch-video.js';
 import {
   clearUserImpression,
   findUserImpressionByQuery,
@@ -434,13 +435,37 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
         type: 'function',
         name: 'web_fetch',
         description:
-          '【读网页正文】抓取并读取单个公开 http/https 网页的正文。什么时候用：对方发了文章/文档链接，或需深读 web_search 返回的某条链接正文。什么时候不用：没有具体 URL 时用 web_search；B站/YouTube 唱歌点歌不要抓取网页。',
+          '【读网页正文】抓取并读取单个公开 http/https 图文网页的正文。什么时候用：对方发了文章/文档/GitHub 链接，或需深读 web_search 返回的某条链接正文。什么时候不用：没有具体 URL 时用 web_search；看 B站/YouTube 视频或听歌链接用 watch_video；点歌翻唱用行内 [sing:] 绝不要抓取网页。',
         parameters: {
           type: 'object',
           properties: {
             url: {
               type: 'string',
               description: '以 http:// 或 https:// 开头的公开网页地址。',
+            },
+          },
+          required: ['url'],
+        },
+      },
+      {
+        type: 'function',
+        name: 'watch_video',
+        description:
+          '【看视频/听歌赏析】同步观看 B站/YouTube 等音视频链接的画面并听清人声、旋律与BGM（单次最多精看16分钟，超长支持传 start_sec 续看）。什么时候用：仅当用户给出具体视频/歌曲链接，并明确让你看视频内容、听歌评价、总结或吐槽画面/旋律时调用。什么时候不用：用户让你翻唱/点歌/唱这首（哪怕附带了视频或歌曲链接！）绝不调用本工具，必须直接用行内 [sing:歌名或链接]；普通图文/文章/GitHub 网页链接用 web_fetch；仅闲聊提起“昨天看了个视频/听了首歌”没有具体链接要求观看时绝不调用。',
+        parameters: {
+          type: 'object',
+          properties: {
+            url: {
+              type: 'string',
+              description: '以 http:// 或 https:// 开头的视频或音频链接（如 B站、b23.tv、YouTube 链接）。',
+            },
+            start_sec: {
+              type: 'integer',
+              description: '可选：起始观看秒数（默认 0；续看超长视频时传入上次返回的 next_start_sec，如 960）。',
+            },
+            focus: {
+              type: 'string',
+              description: '可选：用户特别关注的点（例如“听听副歌高音”“看看开头演示了什么”）。',
             },
           },
           required: ['url'],
@@ -1067,6 +1092,7 @@ export function selectToolsForContext(
     enableEmotion = true,
     enableTodos = true,
     enableSlang = true,
+    enableWatchVideo = true,
     allowedToolNames = null,
   } = {}
 ) {
@@ -1096,6 +1122,9 @@ export function selectToolsForContext(
   }
   if (!enableSlang) {
     hidden.add('chat_slang_learn');
+  }
+  if (!enableWatchVideo) {
+    hidden.add('watch_video');
   }
   if (!ownerId) {
     hidden.add('chat_dm_owner');
@@ -1144,6 +1173,8 @@ export function createToolExecutor({
   enableTodos = true,
   enableSlang = true,
   forwardConfig = {},
+  watchVideoConfig = {},
+  pythonBin = '',
   getBotName = () => 'Bot',
   getReferencePath = () => '',
   onMessageSent = null,
@@ -1174,6 +1205,16 @@ export function createToolExecutor({
 
         case 'web_fetch':
           return await fetchWebPage(args.url);
+
+        case 'watch_video':
+          return await watchVideo({
+            url: args.url,
+            startSec: args.start_sec,
+            focus: args.focus,
+            watchConfig: watchVideoConfig,
+            pythonBin,
+            log,
+          });
 
         case 'get_current_time':
           return { now: formatNow() };

@@ -26,3 +26,12 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
   - `多余伴随调用数` 按“调用次数 + 涉及场次”写清（改前 `34` = 正 9 次 / 负 25 次共 18 场；改后 `14` = 正 8 次 / 负 6 次共 4 场）。
   - 剩余 8 场负样本严格误报中有 5 场来自 `get_recent_messages`，下一轮压误报优先收紧其描述触发门槛。
 - **`H25_real_impression_update` 审计备忘**：模型两轮均先调 `chat_impression_read`（生产多轮循环中第 2 轮会再调 `chat_impression_update`），属单轮评测设定与生产多轮的差异，而非边界写错；下一版评测集考虑是否允许 `read → update` 两轮序列。
+
+## 3. 全 Key 探活记录（2027-01-02，远端生产机）
+- `DASHSCOPE_API_KEY`（根 `.env`，供 `qwen3.8-omni-flash` / `qwen-audio-3.1-tts-plus`）：**HTTP 200 正常**，`qwen3.8-omni-flash` 已确认在线。
+- `DEEPSEEK_API_KEY`（大肥鱼 `.env`）：**HTTP 200 正常**。
+- `ZHIPU_API_KEY`（双 Bot `.env`，共用 `helperLlm: glm-4-flash`）：**HTTP 200 正常**。
+- `imageGen.active`（双 Bot `config.json`）：均为 `antigravity`（未依赖硅基流动）。
+- ⚠️ **`SILICONFLOW_API_KEY`（双 Bot `.env` 共用，供 `FunAudioLLM/SenseVoiceSmall` 语音听写与 `BAAI/bge-m3` 语义向量召回）**：**HTTP 401 `Token is invalid`**（待老大更换有效 Key；换完后同时验证 `voice-asr`、语义向量召回 `bge-m3` 恢复，旧 `vectors.db` 同模型无需重建）。
+- 远端运行身份确认：两只 Bot 同属 Windows 用户 `lee`，`os.tmpdir()` 共享缓存目录互通。
+

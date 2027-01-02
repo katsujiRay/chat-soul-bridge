@@ -337,6 +337,8 @@ const executeTool = createToolExecutor({
   enableTodos: config.todos?.enabled !== false,
   enableSlang: config.slang?.enabled !== false,
   forwardConfig: config.forward,
+  watchVideoConfig: config.video?.watchVideo || {},
+  pythonBin: config.paths?.pythonBin || '',
   getBotName: () => getPersona().name,
   getReferencePath: () => getPersona().referencePath,
   onMessageSent: (res) => rememberMyMessageId(res),

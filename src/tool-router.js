@@ -25,6 +25,8 @@ export const CORE_ALWAYS_TOOLS = [
 ];
 
 const URL_NON_MEDIA_RE = /https?:\/\/(?!(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com))\S+/i;
+const URL_MEDIA_RE = /https?:\/\/(?:www\.|m\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|music\.youtube\.com)\S+/i;
+const SING_COVER_INTENT_RE = /(?:翻唱|唱一首|唱这首|点歌|来唱|给我唱|试唱)/i;
 const SERIOUS_RE = /(?:报错|崩溃|异常|stack\s*trace|生病|发烧|住院|难过|难受|焦虑|抑郁|分手|吵架|去世|求助|急事|帮帮我|救命.*bug|怎么修)/i;
 
 const EXPLICIT_PATTERNS = {
@@ -39,7 +41,16 @@ const EXPLICIT_PATTERNS = {
   memory: /(?:记在小本本|记小本本|记住我|记住他|记住她|别忘.*偏好|忘了.*小本本|改一下印象)/i,
 };
 
-const TOOL_BUCKETS = {
+export const TOOL_BUCKETS = {
+  video: {
+    desc: '用户发来具体 B站/YouTube 等音视频链接要求看视频或听歌赏析（重型工具，仅 URL 硬命中，禁小模型诱导）',
+    tools: ['watch_video'],
+    playful: false,
+    heavy: true,
+    cooldownMs: 0,
+    nudge: () =>
+      '对方发来了音视频链接想让你看/听，可调用 watch_video 同步看画面听旋律（若是让你翻唱/点歌请用行内 [sing:]，绝勿调 watch_video）',
+  },
   search: {
     desc: '需要联网查实时信息/攻略/百科/陌生网络热梗，或读取消息里的网页链接',
     tools: ['web_search', 'web_fetch', 'chat_slang_learn'],
@@ -151,6 +162,10 @@ const TOOL_BUCKETS = {
 
 const nudgeCooldownMap = new Map();
 
+export function resetRouterCooldowns() {
+  nudgeCooldownMap.clear();
+}
+
 function getCooldownKey(chatKey, bucket) {
   return `${String(chatKey || '')}::${bucket}`;
 }
@@ -181,7 +196,10 @@ function getEligibleBuckets({
   const canPrivateMemory = isOwnerPrivate || isTrustedGroup;
   const eligible = [];
 
-  if (webSearchEnabled) eligible.push('search');
+  if (webSearchEnabled) {
+    eligible.push('search');
+    eligible.push('video');
+  }
   eligible.push('recall');
   if (hasImageGen) eligible.push('draw');
   if (hasReferenceImages) eligible.push('self_img');
@@ -204,10 +222,11 @@ function getEligibleBuckets({
 }
 
 /** 第一层：0ms 硬事件与明确关键词检测 */
-function detectHardBuckets({ rawText, hasImages, hasWebUrl, hasForwardTag, eligibleSet }) {
+function detectHardBuckets({ rawText, hasImages, hasWebUrl, hasMediaUrl, hasForwardTag, eligibleSet }) {
   const hits = new Set();
   const text = String(rawText || '').trim();
 
+  if (hasMediaUrl && eligibleSet.has('video')) hits.add('video');
   if (hasWebUrl && eligibleSet.has('search')) hits.add('search');
   if (hasForwardTag && eligibleSet.has('forward')) hits.add('forward');
   if (hasImages && eligibleSet.has('meme')) hits.add('meme');
@@ -352,6 +371,7 @@ export async function routeToolsForTurn({
   const textStr = String(rawText || '').trim();
   const hasImages = Array.isArray(images) && images.length > 0;
   const hasWebUrl = URL_NON_MEDIA_RE.test(textStr);
+  const hasMediaUrl = URL_MEDIA_RE.test(textStr) && !SING_COVER_INTENT_RE.test(textStr);
   const hasForwardTag = /\[合并转发/.test(textStr);
   const isSerious = SERIOUS_RE.test(textStr);
 
@@ -359,13 +379,17 @@ export async function routeToolsForTurn({
     rawText: textStr,
     hasImages,
     hasWebUrl,
+    hasMediaUrl,
     hasForwardTag,
     eligibleSet,
   });
 
+  // heavy: true 重型桶严禁参与小模型语义路由诱导，只允许 URL / 显式硬规则命中
+  const llmEligibleBuckets = eligibleBuckets.filter((b) => !TOOL_BUCKETS[b]?.heavy);
+
   let usedLlm = false;
   let llmBuckets = [];
-  if (smartRouterEnabled && helperClient?.quickText && textStr) {
+  if (smartRouterEnabled && helperClient?.quickText && textStr && llmEligibleBuckets.length > 0) {
     const llmRes = await classifyWithHelperLlm({
       helperClient,
       helperModel,
@@ -373,11 +397,11 @@ export async function routeToolsForTurn({
       rawText: textStr,
       senderName,
       isGroup,
-      eligibleBuckets,
+      eligibleBuckets: llmEligibleBuckets,
       timeoutMs: toolsConfig?.routerTimeoutMs ?? 2200,
     });
     usedLlm = llmRes.ok;
-    llmBuckets = llmRes.buckets;
+    llmBuckets = llmRes.buckets.filter((b) => !TOOL_BUCKETS[b]?.heavy);
   }
 
   // 合并硬规则命中 + 小模型语义命中（硬规则优先排序）
@@ -397,9 +421,10 @@ export async function routeToolsForTurn({
         allowedToolNames.add(toolName);
       }
     }
-    // 合并转发与网页链接始终开放对应读取工具
+    // 合并转发与网页/视频链接始终开放对应读取工具
     if (hasForwardTag) allowedToolNames.add('chat_get_forward_msg');
     if (hasWebUrl) allowedToolNames.add('web_fetch');
+    if (hasMediaUrl) allowedToolNames.add('watch_video');
   }
 
   // 构建最多 2 条的精炼顺手提示（严格受冷却阀与严肃场景约束）
