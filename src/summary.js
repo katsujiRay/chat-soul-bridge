@@ -510,13 +510,17 @@ export function buildSummaryPrompt({
   const aliasSection = aliasGuide ? `\n\n${aliasGuide}` : '';
   const targetCap = Math.max(140, maxChars - 40);
   const sceneLabel = isGroup ? '群聊' : '私聊';
+  const maxClauses = rows.length <= 4 ? 3 : 6;
+  const aliasRule = aliasGuide
+    ? `严格按下方【人物同一性对照】统一使用规范名（如「${cleanOwner}」「${cleanBot}」或具体群友名），绝不可把同一人的别名拆成另一个人，也不可在同段中混用规范名与其别名；`
+    : `统一使用记录里的规范人名（如「${cleanOwner}」「${cleanBot}」或具体群友名），绝不可把同一人的不同称呼拆成两个人，也不可在同段中混用简称与全称；`;
 
   return (
     `你是聊天记录整理助手。请根据下面【当前最新 ${rows.length} 条${sceneLabel}记录】，用纯第三人称客观视角从零重写一份紧凑新鲜的中文脉络摘要，供角色「${cleanBot}」精准接上当下正在聊的话题。\n` +
     `要求：\n` +
-    `1. 按时间顺序写成 2~6 条用中文分号「；」分隔的单行事件短句（不要换行分点、不要标题、不要引号），总字数控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字）；\n` +
+    `1. 按时间顺序写成 1~${maxClauses} 条用中文分号「；」分隔的单行事件短句（不要换行分点、不要标题、不要引号），总字数控制在 ${Math.round(targetCap * 0.45)}~${targetCap} 字以内（宁精勿长，绝不超过 ${maxChars} 字）；\n` +
     `2. 每条短句必须显式写出施事者与对象（谁对谁说了什么/做了什么/确认了什么），严禁使用第一/第二人称「我」「你」，严禁使用「他们」「两人」「双方」「对方」等代词合并事件，严禁照抄寒暄原句导致主语混淆；\n` +
-    `3. 严格按下方【人物同一性对照】统一使用规范名（如「${cleanOwner}」「${cleanBot}」或具体群友名），绝不可把同一人的别名拆成另一个人，也不可在同段中混用规范名与其别名；\n` +
+    `3. ${aliasRule}\n` +
     `4. 重点保留后半段最新话题、最终结论、关键细节与约定（已被纠正的误会必须写清最终事实）；遇到「---新时段---」分隔线或「（配图发言）」标注时，绝不可把不同时段合并为同一因果，也不可脑补原文未出现的动作（如凭空写「收到」）。${aliasSection}\n\n` +
     `【近期对话记录（按时间从早到晚，共 ${rows.length} 条）】\n${transcript}`
   );

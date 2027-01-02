@@ -43,6 +43,7 @@
         "forbidPronouns": ["我", "你"],
         "requireCanonical": ["余白", "星野铃音", "老大"],
         "forbidAliasSplitRegex": [
+          "(?<!星野)铃音",
           "猫猫",
           "本喵",
           "大肥鱼",

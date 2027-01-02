@@ -25,7 +25,7 @@
       "allPassCount": 6,
       "allPassPct": 66.7,
       "pronounLeakCount": 0,
-      "aliasLeakCount": 0,
+      "aliasLeakCount": 3,
       "missingCanonicalCount": 0,
       "missedFactEvals": 3,
       "forbidHitEvals": 0,
@@ -58,6 +58,7 @@
       "pronounHits": [],
       "aliasLeak": true,
       "aliasLeaks": [
+        "(?<!星野)铃音",
         "大肥鱼"
       ],
       "missingCanonical": [
@@ -116,6 +117,7 @@
       "pronounHits": [],
       "aliasLeak": true,
       "aliasLeaks": [
+        "(?<!星野)铃音",
         "大肥鱼"
       ],
       "missingCanonical": [
@@ -175,6 +177,7 @@
       "pronounHits": [],
       "aliasLeak": true,
       "aliasLeaks": [
+        "(?<!星野)铃音",
         "大肥鱼"
       ],
       "missingCanonical": [
@@ -232,8 +235,10 @@
       "charLen": 166,
       "pronounLeak": false,
       "pronounHits": [],
-      "aliasLeak": false,
-      "aliasLeaks": [],
+      "aliasLeak": true,
+      "aliasLeaks": [
+        "(?<!星野)铃音"
+      ],
       "missingCanonical": [],
       "missedFacts": [
         "星野铃音自拍闪光/百香果/回锅肉/贺图"
@@ -285,8 +290,10 @@
       "charLen": 181,
       "pronounLeak": false,
       "pronounHits": [],
-      "aliasLeak": false,
-      "aliasLeaks": [],
+      "aliasLeak": true,
+      "aliasLeaks": [
+        "(?<!星野)铃音"
+      ],
       "missingCanonical": [],
       "missedFacts": [
         "星野铃音自拍闪光/百香果/回锅肉/贺图"
@@ -338,8 +345,10 @@
       "charLen": 155,
       "pronounLeak": false,
       "pronounHits": [],
-      "aliasLeak": false,
-      "aliasLeaks": [],
+      "aliasLeak": true,
+      "aliasLeaks": [
+        "(?<!星野)铃音"
+      ],
       "missingCanonical": [],
       "missedFacts": [
         "星野铃音自拍闪光/百香果/回锅肉/贺图"

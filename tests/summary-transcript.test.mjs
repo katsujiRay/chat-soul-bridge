@@ -294,8 +294,23 @@ test('SummaryTranscript-5: buildSummaryContext reviving_raw branch (no prior sum
         aiBots: { '20001': { name: '大肥鱼', aliases: ['余白', '本鱼'] } },
       },
     });
-    assert.match(prompt, /用中文分号「；」分隔的单行事件短句/);
-    assert.match(prompt, /人物同一性对照/);
+    assert.match(prompt, /1~3 条用中文分号「；」分隔的单行事件短句/);
+    assert.match(prompt, /严格按下方【人物同一性对照】/);
+
+    // 当 aliasGuide 为空（无别名且非主人/无冲突别名）时，prompt 不引用不存在的【人物同一性对照】
+    const noAliasPrompt = buildSummaryPrompt({
+      rows: [
+        { id: 1, who: 30001, who_name: '群友甲', is_self: 0, text: '今晚吃面', ts: nowSec - 60 },
+        { id: 2, who: 30002, who_name: '群友乙', is_self: 0, text: '好呀', ts: nowSec - 40 },
+      ],
+      isGroup: true,
+      botName: '星野铃音',
+      ownerId: 10001,
+      ownerTitle: '老大',
+      identity: {},
+    });
+    assert.doesNotMatch(noAliasPrompt, /严格按下方【人物同一性对照】/);
+    assert.match(noAliasPrompt, /1~3 条用中文分号「；」分隔的单行事件短句/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
