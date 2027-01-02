@@ -137,10 +137,20 @@ async function callModel({ baseUrl, apiKey, model, systemPrompt, userPrompt, too
         throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
       }
       const j = await res.json();
-      const msg = j.choices?.[0]?.message || {};
+      const choice = j.choices?.[0] || {};
+      const msg = choice.message || {};
       const toolCalls = (msg.tool_calls || []).map((tc) => tc.function?.name).filter(Boolean);
       const content = String(msg.content || '').trim();
-      return { toolCalls, content };
+      const finishReason = String(choice.finish_reason || '');
+      // HTTP 200 返回空 content 且无 tool_calls 属于偶发 API 空响应：重试一次，避免被静默算成模型漏调
+      if (toolCalls.length === 0 && !content) {
+        if (attempt < 1) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        return { toolCalls, content, emptyResponse: true, finishReason };
+      }
+      return { toolCalls, content, emptyResponse: false, finishReason };
     } catch (err) {
       lastErr = err;
       await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
@@ -154,6 +164,17 @@ function gradeCase(tc, resp) {
   const callSet = new Set(calls);
   const forbid = new Set(tc.forbid_tools || []);
   const hitForbid = calls.filter((c) => forbid.has(c));
+
+  if (resp.emptyResponse && calls.length === 0) {
+    return {
+      ok: false,
+      kind: 'empty_response',
+      calls,
+      hitForbid,
+      companionCalls: [],
+      finishReason: resp.finishReason || '',
+    };
+  }
 
   if (tc.expect_no_tool) {
     if (calls.length === 0) {
@@ -228,16 +249,19 @@ function summarize(runs, setName) {
   const passRows = runs.map((r) => r.rows.filter((x) => x.setName === setName));
   if (!passRows.length || !passRows[0].length) return null;
   const both = passRows.flat();
-  const total = both.length;
-  const hits = both.filter((x) => x.kind === 'exact_hit').length;
-  const wrong = both.filter((x) => x.kind === 'wrong_tool').length;
-  const oobOrFp = both.filter((x) => x.kind === 'false_positive' || x.kind === 'oob_call').length;
-  const missed = both.filter((x) => x.kind === 'missed').length;
-  const negRows = both.filter((x) => x.expectNoTool);
+  const emptyResponses = both.filter((x) => x.kind === 'empty_response').length;
+  const valid = both.filter((x) => x.kind !== 'empty_response');
+  const total = valid.length || 1;
+  const hits = valid.filter((x) => x.kind === 'exact_hit').length;
+  const wrong = valid.filter((x) => x.kind === 'wrong_tool').length;
+  const oobOrFp = valid.filter((x) => x.kind === 'false_positive' || x.kind === 'oob_call').length;
+  const missed = valid.filter((x) => x.kind === 'missed').length;
+  const negRows = valid.filter((x) => x.expectNoTool);
   const negFpStrict = negRows.filter((x) => x.kind === 'false_positive').length;
   const negFpForbid = negRows.filter((x) => x.hitForbid.length > 0).length;
-  const companionTotal = both.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
-  const posCompanionTotal = both
+  const negRecentMsgsFp = negRows.filter((x) => (x.calls || []).includes('get_recent_messages')).length;
+  const companionTotal = valid.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
+  const posCompanionTotal = valid
     .filter((x) => !x.expectNoTool)
     .reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
   const negCompanionCalls = negRows.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
@@ -273,13 +297,15 @@ function summarize(runs, setName) {
   return {
     cases: passRows[0].length,
     passes: passRows.length,
-    evals: total,
+    evals: valid.length,
+    emptyResponses,
     negEvals: negRows.length,
     exactHitPct: Number(((hits / total) * 100).toFixed(1)),
     wrongToolPct: Number(((wrong / total) * 100).toFixed(1)),
     oobFpPct: Number(((oobOrFp / total) * 100).toFixed(1)),
     negFpStrictPct: negRows.length ? Number(((negFpStrict / negRows.length) * 100).toFixed(1)) : 0,
     negFpForbidPct: negRows.length ? Number(((negFpForbid / negRows.length) * 100).toFixed(1)) : 0,
+    negRecentMsgsFp,
     missedPct: Number(((missed / total) * 100).toFixed(1)),
     companionCalls: companionTotal,
     posCompanionCalls: posCompanionTotal,
@@ -464,11 +490,13 @@ async function main() {
   }
   console.log('SUMMARY_JSON:' + JSON.stringify(summary, null, 2));
 
-  console.log('\n=== AFTER PER-CASE DETAIL (micro_script_targets + holdout failures) ===');
+  console.log('\n=== AFTER PER-CASE DETAIL (guards + micro_script_targets + failures) ===');
   for (let i = 0; i < allCases.length; i++) {
     const aRuns = report.AFTER.runs.map((r) => r.rows[i]);
     const show =
       aRuns[0].setName === 'micro_script_targets' ||
+      aRuns[0].setName === 'recent_msgs_guard' ||
+      aRuns[0].id === 'A06_recent_msgs' ||
       aRuns.some((x) => !x.ok) ||
       new Set(aRuns.map((x) => JSON.stringify(x.calls))).size > 1;
     if (show) {

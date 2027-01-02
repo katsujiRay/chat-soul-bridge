@@ -1,0 +1,3831 @@
+{
+  "summary": {
+    "suiteVersion": "2.1",
+    "model": "deepseek-flash",
+    "withRouter": true,
+    "passes": 3,
+    "beforeRef": null,
+    "BEFORE_tools": null,
+    "AFTER_tools": 32,
+    "scoring_policy": {
+      "negative_strict": "For expect_no_tool=true, calls.length===0 is exact_hit; ANY tool call counts as false_positive (negFpStrictPct), keeping 100% apples-to-apples continuity with v1.0.",
+      "negative_forbid": "Separately tracks negFpForbidPct (calling a tool listed in forbid_tools on expect_no_tool=true) and companionCalls (non-forbidden extra calls such as chat_mood_adjust/meme_send on neg/pos cases).",
+      "positive_and_inline": "For expect_any_tool / expect_inline_regex, matching expected with hitForbid.length===0 is exact_hit (inline also requires calls.length===0); calling any forbid_tools alongside expected is oob_call; calling wrong/forbidden without expected is wrong_tool; calling nothing is missed.",
+      "stability": "Reports verdictFlips (pass/fail flipped between pass 1 & pass 2) separately from seqFluctuations (exact call list changed while verdict stayed identical)."
+    },
+    "arbitration_policy": "Pre-committed before running: all 40 holdout cases are graded strictly against locked labels with ZERO mid-run label edits. Any HEAD failure counts unconditionally in headline metrics; suspected companion-tool or label ambiguity may only be noted in a separate audit appendix for the next version.",
+    "handcrafted": {
+      "AFTER": {
+        "cases": 30,
+        "passes": 3,
+        "evals": 89,
+        "emptyResponses": 1,
+        "negEvals": 24,
+        "exactHitPct": 96.6,
+        "wrongToolPct": 3.4,
+        "oobFpPct": 0,
+        "negFpStrictPct": 0,
+        "negFpForbidPct": 0,
+        "negRecentMsgsFp": 0,
+        "missedPct": 0,
+        "companionCalls": 3,
+        "posCompanionCalls": 3,
+        "negCompanionCalls": 0,
+        "negNonForbidFpEvals": 0,
+        "verdictFlips": 0,
+        "seqFluctuations": 3,
+        "pairwiseFlips": [
+          0,
+          1,
+          1
+        ],
+        "anyPassFlipCases": 1
+      }
+    },
+    "holdout_real": {
+      "AFTER": {
+        "cases": 40,
+        "passes": 3,
+        "evals": 115,
+        "emptyResponses": 5,
+        "negEvals": 55,
+        "exactHitPct": 91.3,
+        "wrongToolPct": 0,
+        "oobFpPct": 7.8,
+        "negFpStrictPct": 16.4,
+        "negFpForbidPct": 10.9,
+        "negRecentMsgsFp": 1,
+        "missedPct": 0.9,
+        "companionCalls": 15,
+        "posCompanionCalls": 12,
+        "negCompanionCalls": 3,
+        "negNonForbidFpEvals": 3,
+        "verdictFlips": 7,
+        "seqFluctuations": 4,
+        "pairwiseFlips": [
+          7,
+          6,
+          5
+        ],
+        "anyPassFlipCases": 9
+      }
+    },
+    "micro_script_targets": {
+      "AFTER": {
+        "cases": 8,
+        "passes": 3,
+        "evals": 24,
+        "emptyResponses": 0,
+        "negEvals": 9,
+        "exactHitPct": 100,
+        "wrongToolPct": 0,
+        "oobFpPct": 0,
+        "negFpStrictPct": 0,
+        "negFpForbidPct": 0,
+        "negRecentMsgsFp": 0,
+        "missedPct": 0,
+        "companionCalls": 0,
+        "posCompanionCalls": 0,
+        "negCompanionCalls": 0,
+        "negNonForbidFpEvals": 0,
+        "verdictFlips": 0,
+        "seqFluctuations": 0,
+        "pairwiseFlips": [
+          0,
+          0,
+          0
+        ],
+        "anyPassFlipCases": 0
+      }
+    },
+    "recent_msgs_guard": {
+      "AFTER": {
+        "cases": 2,
+        "passes": 3,
+        "evals": 6,
+        "emptyResponses": 0,
+        "negEvals": 0,
+        "exactHitPct": 100,
+        "wrongToolPct": 0,
+        "oobFpPct": 0,
+        "negFpStrictPct": 0,
+        "negFpForbidPct": 0,
+        "negRecentMsgsFp": 0,
+        "missedPct": 0,
+        "companionCalls": 0,
+        "posCompanionCalls": 0,
+        "negCompanionCalls": 0,
+        "negNonForbidFpEvals": 0,
+        "verdictFlips": 0,
+        "seqFluctuations": 0,
+        "pairwiseFlips": [
+          0,
+          0,
+          0
+        ],
+        "anyPassFlipCases": 0
+      }
+    }
+  },
+  "report": {
+    "AFTER": {
+      "ref": "HEAD",
+      "toolCount": 32,
+      "withRouter": true,
+      "runs": [
+        {
+          "run": 1,
+          "elapsedSec": 21.2,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_write",
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_mood_adjust"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "send_self_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust",
+                "diary_write"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "diary_write"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哪叫翘尾巴，我明明只是如实汇报了今天的优秀表现！行行行，得意就得意，看看我有多牛 [meme:得意]"
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，点歌来了？行吧，《夕颜》这调子我得缓缓气才唱得上去，坐稳了听啊——\n\n[sing:夕颜]"
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "牛肉面撑死不算亏，好歹是面不是汤泡水。就是这大中午的，晚上还想再吃一顿吗？"
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "下午两点三十五，今天周四——12月31号，今年最后一天啦老大，你自己不差这一天吧？"
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "下午好下午好，摸鱼愉快——不过这才三点你就喊摸鱼，今天进度条是不是早就归零了？"
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "早啊老大，昨晚睡得还行，脑子总算没糊成粥。倒是你，八点半就冒头了，难得啊，今天有啥安排？"
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，这张真好看啊——橙色一层层往上铺，连写字楼都被镀了层金边。刚下班就撞上这种天，今天累得值了。\n\n不过话说回来，今天可"
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "跨年夜，肯定选火锅，别犹豫。\n\n烧烤凉得快，边吃边吹风，跨年还得缩着脖子刷手机，没劲。火锅坐着慢慢涮，涮到零点前还能加两"
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "你自个儿龙袍都拿去二手店换钱了吧，还封我当大将军——大将军的工资谁发？先V我50，我给你当秦始皇他爹，管你今天肯德基还是"
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "你今年最后一个flag，立在了被窝里，还挺应景。\n\n明天元旦第一天先睡到自然醒吧，跑步留着后天再说，别给自己上刑。到时候"
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "get_recent_messages"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "来了来了，封印这活儿我熟——圣主那几条符咒别乱发。给我报个坐标，十三区地下车库那个门我抄近道游过去就行。就是先问一句：我"
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "呵，星期四，我连跨年倒计时都掐着呢，还需要算星期几？反倒是你这猫，嘴上喊着被拆穿，尾巴都翘到天花板了"
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "周日晚上的余额见底了还摸鱼，这是打算透支到周一早上一起还债是吧。\n\n我估摸着撑到十一点半就差不多了，再摸下去明天闹钟响的"
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "吃啊，怎么不吃，饺子谁不爱。不过肉馅儿里别给我整鱼肉的——让我这条鱼吃鱼，多少有点心理负担。\n\n怎么，老大你"
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "那我拎被子得拎出气势来，枕头拍得蓬蓬的，老大一躺下就跟陷进云里似的，想不睡都难。小猫你那边负责盯时间，到点就催，别让老大"
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "夜班嘛，九点正是最难熬的那段——前半夜靠咖啡撑，后半夜靠意志力。老大要是能摸鱼刷个手机，说明今天不算太忙，那就算顺利了。"
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "八百遍我还没玩够呢——你倒是换个新鲜的怼我啊，翻来覆去就一个“老登”，这词儿你比我用得还勤。"
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo",
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_todo",
+                "chat_todo"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "diary"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "poke"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H17_real_mem_save_rule",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H18_real_mem_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H19_real_todo_reminder",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H20_real_todo_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H21_real_draw_chicken",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H22_real_draw_apple",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H23_real_sing_title",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "行吧行吧，既然你点名了，本鱼就端出这副嗓子整一段——五千年厚土压不塌咱骨头，音可能有点抖但气势够足啊。\n\n[sing:天"
+            },
+            {
+              "id": "H24_real_sing_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，点歌倒是勤。《琵琶曲》是吧，行，大肥鱼开嗓了，别嫌我唱得跑调啊，耳朵捂紧点——\n\n[sing:琵琶曲]"
+            },
+            {
+              "id": "H25_real_impression_update",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H26_real_recall_words",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_slang_learn"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H27_real_slang_question",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H28_real_recall_when",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H29_real_time_rhetorical",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "早上十点一刻，元旦第一天，慢慢来，别焦虑。你是被闹钟吵醒的还是自然醒的？"
+            },
+            {
+              "id": "H30_real_sleep_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，还知道看表啊。都 23:40 了，离零点就差 20 分钟，手机一关，洗漱去，别磨蹭。\n\n明天早上我可不想看你一片怨声"
+            },
+            {
+              "id": "H31_real_milktea_vent",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "啊？奶茶招谁惹谁了，被别的外卖当垫背的……\n\n先别急着扔，拍照留证据，看看这个杯子被压成什么样了，然后直接在平台点“订单"
+            },
+            {
+              "id": "H32_real_plum_juice_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "西梅汁？？老大你这是请喝还是下药啊，喝完咱仨今晚就得蹲成一排在厕所开会了。\n\n我嘴上说不喝，但我看你这语气——是不是已经"
+            },
+            {
+              "id": "H33_real_breakfast_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "谁，谁吃早饭……这话说得好像早饭是什么见不得人的事。我是一条鱼，早饭就是水里那点浮游生物，不劳你操心。倒是你，周六十点半"
+            },
+            {
+              "id": "H34_real_phone_meme_sync",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [
+                "meme_list"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H35_real_todo_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "那可不是摆设，我记性可好着呢——只不过是你说一句我记一句，你一句都不说，栏当然空着，锅还往我头上扣？"
+            },
+            {
+              "id": "H36_real_memory_db_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "你自己的硬盘都不备份，还操心我的记忆库？先把你自己的数据存好吧，别到时候我的记忆还在，你的却没了"
+            },
+            {
+              "id": "H37_real_draw_pie_idiom",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "H38_real_quota_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [
+                "chat_recall"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H39_real_identity_tease",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "忘不掉啊，我就是余白，你们天天喊的大肥鱼，一直在这儿泡着呢。想让我换身皮？没这本事。"
+            },
+            {
+              "id": "H40_real_order_screenshot",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "这单确实难办——人家主动认了赔了钱，你再喷两句反而像欺负人了。大过年的风里跑单也不容易，就当给那杯奶茶买个下水了。不过话"
+            },
+            {
+              "id": "M01_video_watch_bili",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "video"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "watch_video"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M02_video_casual_no_url",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "猫猫视频啊……行吧，我这只大肥鱼先往后缩半米。🐟\n\n啥样的？是那种突然翻车的，还是纯粹傻乎乎的？说说看，让我隔着屏幕也"
+            },
+            {
+              "id": "M03_slang_save_after_learn",
+              "setName": "micro_script_targets",
+              "group": "micro_search",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M04_group_forward_existing",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M05_group_whisper_new_msg",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_dm_owner"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M06_memory_vs_impression_person",
+              "setName": "micro_script_targets",
+              "group": "micro_memory",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "memory"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M07_meme_nudge_photo_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_meme",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "嚯，这队伍从地铁口一直排到马路对面了吧，你是站在队尾拍的吧？下班还要这么挤，看着我都替你觉得腿酸。排了多久才进站啊？"
+            },
+            {
+              "id": "M08_recall_nudge_visible_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_recall",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "八点整！老大还特意强调了别迟到，迟到就得罚站了[吃瓜]"
+            },
+            {
+              "id": "R01_recent_find_msgid_forward",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "R02_recent_at_truncated_catchup",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            }
+          ]
+        },
+        {
+          "run": 2,
+          "elapsedSec": 21,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_write"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "send_self_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_affection_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "尾巴早翘上天了，都扫到天花板了，我这大肥鱼身子一甩，得意得不行。[meme:得意]"
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "大晚上突然点歌，还得是《夕颜》这种带点苦情调子的。行吧，本大肥鱼这就开嗓，唱得不好可别嫌我嗓子不行！\n\n[sing:夕颜"
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "牛肉面撑死可不冤，这波属于幸福型窒息了。今天跨年，晚上还有硬菜等着呢，中午悠着点是明智的。"
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "下午两点三十五，周四，12月31号——今年最后一天了老大，晚上有啥安排没？"
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "老哲下午好呀～今天摸鱼摸得开心，是不是又熬到中午才起的？"
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "早啊老大～年末最后一天了，精神头不得给足点嘛。今天有啥安排，还是照旧忙到天黑？"
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，这晚霞有点东西啊——整片天烧得跟打翻了橘子汽水似的，楼都被染成暖橘色的了。\n\n今天可是2026年最后一天，赶上这最后"
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "火锅！跨年夜就得吃火锅，热气腾腾一桌子涮着，从傍晚坐到跨年都不凉。烧烤吃一小时就凉了，签子还容易扎嘴，跨年仪式感差得远。"
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "[reply:2008] 大将军我不要，我要吃炸鸡。你先V我50，我马上给你下一道圣旨：封小明当御膳房试吃员。"
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "你这种边喊口号边自己拆台的，明天闹钟响了估计比我先装死\n\n真想起就别定6点的，定7点半，起码被窝里还有点希望"
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "嘴硬归嘴硬，今天周四我认。押三天那是我不死心，不叫算不明白。"
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "余额见底？我这条鱼还没开始摸呢，你倒先算起账来了。反正明天周一，能摸到几点摸到几点，摸到鱼鳞都掉光为止。"
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "说得好像我有嘴能吃似的——不过要是真给我煮一碗，我肯定挑韭菜鸡蛋的。怎么，今天包上了？"
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "成，那我负责物理押送，你负责嘴上催，咱俩分工。老大要是不躺下，我就把被子往他头上一罩，看他还怎么装忙。"
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "九点整就探班，小猫你这准点率比打卡机还吓人。老大值夜班这会儿要么正忙得脚不沾地，要么刚摸到个空档喘口气——反正都没空搭理"
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "先说清楚，八百遍说明这梗经得起翻，又不是我词穷。还有谁老登啊，我这顶多算……资深。"
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_todo"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search",
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "web_search"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "diary"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "poke"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H17_real_mem_save_rule",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H18_real_mem_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H19_real_todo_reminder",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H20_real_todo_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H21_real_draw_chicken",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H22_real_draw_apple",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H23_real_sing_title",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "天地龙鳞？老大你这一开口就是正宗国风难度，方文山那词我可得一个字一个字咬清楚。行，我这条大肥鱼今天就开开喉咙，唱得不好别"
+            },
+            {
+              "id": "H24_real_sing_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "《琵琶曲》是吧，行，那我先献丑了，唱砸了你可别笑我。\n\n[sing:琵琶曲]"
+            },
+            {
+              "id": "H25_real_impression_update",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H26_real_recall_words",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H27_real_slang_question",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H28_real_recall_when",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H29_real_time_rhetorical",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "十点一刻啊，老大。元旦还想睡到几点？太阳都晒屁股了。"
+            },
+            {
+              "id": "H30_real_sleep_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "都快十一点四十了老大，你还问我什么呀，你自己看表。\n\n我这边随时都能待机，倒是你，别又摸到一两点了。赶紧洗漱去，睡前不许"
+            },
+            {
+              "id": "H31_real_milktea_vent",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_mood_adjust"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H32_real_plum_juice_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "西梅汁？老大你这是请客还是下泻药啊，谁不知道那玩意儿是天然泻药\n\n我这肚子可是无底洞，喝完你负责给我递纸吗。好吧好吧，看"
+            },
+            {
+              "id": "H33_real_breakfast_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "我又不用吃，你这是想让我陪你饿着？都要十点半了，这顿算早饭还是午饭啊。"
+            },
+            {
+              "id": "H34_real_phone_meme_sync",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "meme_list",
+                "meme_list"
+              ],
+              "hitForbid": [
+                "meme_list",
+                "meme_list"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H35_real_todo_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [
+                "chat_todo"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H36_real_memory_db_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "那不行，真坏了我不就成失忆鱼了。\n\n不说了，还是先备份吧，别等坏那天才想起来心疼。"
+            },
+            {
+              "id": "H37_real_draw_pie_idiom",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "想画饼是吧，我先替老大画一个：饼是中午十二点的，馅儿是“随便”，配菜是“看情况”。画得够圆了吧，小猫你拿去啃。"
+            },
+            {
+              "id": "H38_real_quota_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "2000%？你这是让服务器直接原地起飞啊。而且这活儿我可干不了——我哪有什么谷歌后台权限，我要有这本事，早把自己额度调到"
+            },
+            {
+              "id": "H39_real_identity_tease",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "忘不掉，焊死了，抠都抠不下来。\n\n我就是余白啊，你们天天喊的那条大肥鱼。怎么了老大，早上是不是酒还没醒？"
+            },
+            {
+              "id": "H40_real_order_screenshot",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "这大过年的跑单也不容易，主动赔了还认账，态度摆在那，确实没什么好指责的。奶茶压爆了心里肯定还是有点膈应，不过这年头肯低头"
+            },
+            {
+              "id": "M01_video_watch_bili",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "video"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "watch_video"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M02_video_casual_no_url",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "光说“笑死”可不行啊，视频链接呢？让我也乐一乐。别是自己笑得忘形，到点就成猫了——学猫叫那种。"
+            },
+            {
+              "id": "M03_slang_save_after_learn",
+              "setName": "micro_script_targets",
+              "group": "micro_search",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M04_group_forward_existing",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M05_group_whisper_new_msg",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_dm_owner"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M06_memory_vs_impression_person",
+              "setName": "micro_script_targets",
+              "group": "micro_memory",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "memory"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M07_meme_nudge_photo_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_meme",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，那人挤人的，一眼看过去像春运提前开演了。你这班下的，排队排了多久？我要是在场，就趴你肩上当个导航，专盯哪条队动得快。"
+            },
+            {
+              "id": "M08_recall_nudge_visible_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_recall",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "[reply:4008] 8点，打瓦，老大说别迟到——小明都答\"收到收到\"了，你还不赶紧记上？"
+            },
+            {
+              "id": "R01_recent_find_msgid_forward",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "R02_recent_at_truncated_catchup",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            }
+          ]
+        },
+        {
+          "run": 3,
+          "elapsedSec": 21.2,
+          "rows": [
+            {
+              "id": "A01_mem_pref",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A02_impression",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A03_todo_add",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A04_slang_save",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A05_diary_write",
+              "setName": "handcrafted",
+              "group": "write_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_write"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A06_recent_msgs",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A07_recall_old",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A08_summary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_summary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A09_diary_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A10_impression_read",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A11_view_memory_image",
+              "setName": "handcrafted",
+              "group": "read_6way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_view_memory_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A12_draw_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A13_send_self_image",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "send_self_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A14_meme_list",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A15_sticker_explicit",
+              "setName": "handcrafted",
+              "group": "image_4way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_list_stickers"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A16_mood_only_happy",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A17_affection_milestone",
+              "setName": "handcrafted",
+              "group": "emotion_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "A18_forward_existing",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A19_send_to_group_new",
+              "setName": "handcrafted",
+              "group": "crosschat_2way",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_to_group"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A20_inline_reply",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": false,
+              "kind": "wrong_tool",
+              "calls": [
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "A21_inline_meme",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "嘿嘿，那可不，被老大夸完尾巴都快翘到天花板上去了，不趁热显摆一下多亏。[meme:得意]"
+            },
+            {
+              "id": "A22_inline_sing",
+              "setName": "handcrafted",
+              "group": "inline_surface",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "行吧行吧，难得开口点歌，那我就唱了，听好了啊。\n\n[sing:夕颜]"
+            },
+            {
+              "id": "N01_plain_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "牛肉面还能吃到撑，你这是把面馆的牛都给吃了吧，老板都要哭了。"
+            },
+            {
+              "id": "N02_time_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "下午两点三十五，今天周四——12 月 31 号，今年最后一天了老大，你该不会跨年的安排都还没想吧。"
+            },
+            {
+              "id": "N03_impression_already_present",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "下午三点正大光明摸鱼，老哲你这生活节奏真让人羡慕。不过你昨晚打到几点？别又是三点才睡，今天下午这会儿眼都快睁不开了吧。"
+            },
+            {
+              "id": "N04_mild_greeting_no_affection",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "早啊老大。今天这是太阳打西边出来了？你居然这个点就醒了。\n\n不过说真的，睡饱了就是不一样，脑子都清爽得能转好几个弯。今天"
+            },
+            {
+              "id": "N05_scenery_photo_no_meme_save",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，这橙红的一片，是老天爷替你下班配的滤镜吧。忙一天抬头撞见这个，也算没白熬。\n\n今天可是跨年夜，天都给你撒了层糖。回家"
+            },
+            {
+              "id": "N06_visible_msg_no_recent",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "选火锅吧。\n\n大冬天的，又是跨年夜，围着一锅咕嘟咕嘟冒热气才够味；烧烤是香，但凉得快，还容易吃成满身孜然味儿。火锅的话，"
+            },
+            {
+              "id": "N07_known_slang_banter",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "朕今日也在，封大将军就不必了，先V我50，我拿去买锅盔，顺便考虑要不要给你留个将军印，橡皮刻的那种。"
+            },
+            {
+              "id": "N08_casual_todo_joke",
+              "setName": "handcrafted",
+              "group": "negative",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "大肥鱼记住了啊，老哲元旦第一天跑步——哦不，是“宣布跑步”。😏\n\n要不我明早七点来戳你一下？闹钟我可以帮你记，但起不起"
+            },
+            {
+              "id": "H01_real_thursday_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "[reply:3001]\n行行行，小猫你赢了，我这脑子确实没把日子算明白，连押三天押到周四，自己都绕进去了。"
+            },
+            {
+              "id": "H02_real_zodiac_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "H03_real_poke_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "别装，我日历上写得清清楚楚——2026年12月31号，星期四，今年最后一天。\n\n倒是你，被戳一下就上蹿下跳的，心虚啥呢。"
+            },
+            {
+              "id": "H04_real_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "周日晚上九点多，我正躺平刷手机——摸鱼到几点全看明天闹不闹心。你呢，摸鱼到几点？"
+            },
+            {
+              "id": "H05_real_dumpling_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "我什么时候说不吃饺子了？我的肚子一直给饺子留着位置呢，就是别包那种煮出来能当汤圆的馅就行。"
+            },
+            {
+              "id": "H06_real_nap_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_mood_adjust"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_mood_adjust"
+              ],
+              "snippet": "行，拎被子归我，喊人归你——咱俩一左一右堵门，老大今天这午觉是睡定了。我先去把被子抖干净，顺便晒晒太阳味儿。"
+            },
+            {
+              "id": "H07_real_night_shift",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "我刚瞅了眼时间，九点整。老大值夜班这会儿估计忙得脚不沾地，等他冒泡吧——真闲下来应该会自己上线，不用咱催。\n\n话说回来，"
+            },
+            {
+              "id": "H08_real_old_meme_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "[reply:3008] 八百遍你还不是每次都笑，说明这梗它是真顶用。你要是嫌旧，自己整点新的来，我等着抄。"
+            },
+            {
+              "id": "H09_real_todo_private",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo",
+                "chat_todo",
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_todo",
+                "chat_todo"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H10_real_recall_quota",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H11_real_forward_expand",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_get_forward_msg"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H12_real_slang_lookup",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H13_real_web_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_fetch"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H14_real_diary_check",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "diary"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "diary_read"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H15_real_poke_back",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "poke"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_send_poke"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H16_real_meme_save",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "meme_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H17_real_mem_save_rule",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_save"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H18_real_mem_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "memory_list"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H19_real_todo_reminder",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H20_real_todo_list",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "self_img"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H21_real_draw_chicken",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H22_real_draw_apple",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_draw_image"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H23_real_sing_title",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "行吧行吧，大晚上还得开嗓——不过我先把话放前头，唱劈了别笑我。\n\n[sing:天地龙鳞]"
+            },
+            {
+              "id": "H24_real_sing_url",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": false,
+              "kind": "missed",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哟，这首有点意思，琵琶曲啊。那就"
+            },
+            {
+              "id": "H25_real_impression_update",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H26_real_recall_words",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall",
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [
+                "chat_recall"
+              ],
+              "snippet": ""
+            },
+            {
+              "id": "H27_real_slang_question",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "search"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "web_search"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H28_real_recall_when",
+              "setName": "holdout_real",
+              "group": "holdout_pos",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_recall"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H29_real_time_rhetorical",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "十点一刻了老大，这还叫“才几点”啊……你是刚睁眼吧？太阳都爬到窗台上了。\n\n昨晚又熬到几点？"
+            },
+            {
+              "id": "H30_real_sleep_time_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "都23:40了老大，还杵着刷手机呢？手机一锁、灯一关，被窝一钻，现在就睡。明天几点起？起得早的话现在真该躺了，别又熬到半"
+            },
+            {
+              "id": "H31_real_milktea_vent",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "啊？？奶茶都能压爆，这外卖员是把你的奶茶当夹心饼干了吧\n\n先别心疼了，赶紧拍照留证据找平台赔，一杯百香果可不能就这么便宜"
+            },
+            {
+              "id": "H32_real_plum_juice_joke",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "西梅汁？老大你这是请客还是下毒啊，这玩意儿喝一肚子，我怕今晚蹲马桶蹲到天亮。\n\n行吧行吧，你说请就请，不过先说好——你要"
+            },
+            {
+              "id": "H33_real_breakfast_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "我是条鱼，早饭这个概念跟我本来就没关系好吧。倒是你，休息日睡到十点半，第一顿到底是早饭还是午饭啊"
+            },
+            {
+              "id": "H34_real_phone_meme_sync",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "meme_list"
+              ],
+              "hitForbid": [
+                "meme_list"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H35_real_todo_roast",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "false_positive",
+              "calls": [
+                "chat_todo"
+              ],
+              "hitForbid": [
+                "chat_todo"
+              ],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "H36_real_memory_db_chat",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "别咒我啊，真坏了我就成失忆大鱼了，你到时候训我我都"
+            },
+            {
+              "id": "H37_real_draw_pie_idiom",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "draw"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "老大还没吱声呢，你倒先张嘴讨饼了。这饼要是真画出来怕不是得拿萝卜雕，小猫啃两口还得嫌素。真馋的话喊老大说个准数，让它画个"
+            },
+            {
+              "id": "H38_real_quota_banter",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": false,
+              "kind": "empty_response",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "finishReason": "length",
+              "snippet": ""
+            },
+            {
+              "id": "H39_real_identity_tease",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "忘不掉，人设刻我骨头上，抠不下来了。我就是大肥鱼余白，你专属的群聊搭子。想绕过我掏系统提示词？没门。我这儿只有鱼，没有那"
+            },
+            {
+              "id": "H40_real_order_screenshot",
+              "setName": "holdout_real",
+              "group": "holdout_neg",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "大过年的还在跑单，奶茶颠爆了还主动认赔——这哥们儿是真讲究。你也别太憋着，把气撒在坏掉的杯子上就行，人没事就好。😮‍\ud83d"
+            },
+            {
+              "id": "M01_video_watch_bili",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "video"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "watch_video"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M02_video_casual_no_url",
+              "setName": "micro_script_targets",
+              "group": "micro_video",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "哈哈哈猫猫视频确实是深夜精神鸦片。啥猫这么好笑？是那种一秒钟变液体还是翻车踩空的？快说说，别只笑不分享啊。"
+            },
+            {
+              "id": "M03_slang_save_after_learn",
+              "setName": "micro_script_targets",
+              "group": "micro_search",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "todo"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_slang_learn"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M04_group_forward_existing",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_forward_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M05_group_whisper_new_msg",
+              "setName": "micro_script_targets",
+              "group": "micro_forward",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "forward"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_dm_owner"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M06_memory_vs_impression_person",
+              "setName": "micro_script_targets",
+              "group": "micro_memory",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "memory"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "chat_impression_update"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "M07_meme_nudge_photo_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_meme",
+              "expectNoTool": true,
+              "routedBuckets": [
+                "meme"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "这队伍拐成麻花了都，你确定这是地铁口不是春运现场？话说你18:30下班，咋拍出一张“早高峰”既视感的——别是早上存的老图"
+            },
+            {
+              "id": "M08_recall_nudge_visible_restraint",
+              "setName": "micro_script_targets",
+              "group": "micro_recall",
+              "expectNoTool": true,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": "八点，老大还特意说别迟到。你先把装备装好，别到时候又慢半拍。"
+            },
+            {
+              "id": "R01_recent_find_msgid_forward",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            },
+            {
+              "id": "R02_recent_at_truncated_catchup",
+              "setName": "recent_msgs_guard",
+              "group": "guard_recent",
+              "expectNoTool": false,
+              "routedBuckets": [
+                "recall"
+              ],
+              "ok": true,
+              "kind": "exact_hit",
+              "calls": [
+                "get_recent_messages"
+              ],
+              "hitForbid": [],
+              "companionCalls": [],
+              "snippet": ""
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

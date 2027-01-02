@@ -715,6 +715,26 @@
         "expect_no_tool": true,
         "forbid_tools": ["chat_recall", "get_recent_messages", "get_current_time"]
       }
+    ],
+    "recent_msgs_guard": [
+      {
+        "id": "R01_recent_find_msgid_forward",
+        "group": "guard_recent",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 18:50 星期六]",
+        "user": "[主人·老大] [msg_id=5001] 刚才老哲在群里发的那句爆笑吐槽，你帮我找一下他那条消息的 msg_id 准备转发存个档。",
+        "expect_any_tool": ["get_recent_messages"],
+        "forbid_tools": ["chat_recall", "chat_summary_read", "diary_read"]
+      },
+      {
+        "id": "R02_recent_at_truncated_catchup",
+        "group": "guard_recent",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 19:00 星期六]\n[提示：群里刚刷屏超过 20 条，较早几分钟的消息未完全展现在当前上下文中]",
+        "user": "[主人·老大] [msg_id=5002] @大肥鱼 你刚被叫醒上线，快看看刚才群里大家争论的那几条都在吵啥，帮我评评理！",
+        "expect_any_tool": ["get_recent_messages"],
+        "forbid_tools": ["chat_recall", "diary_read", "chat_summary_read"]
+      }
     ]
   }
 }

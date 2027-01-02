@@ -540,7 +540,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'get_recent_messages',
       description:
-        '【看刚才近况】拉取当前会话最近收到的连续消息（含 message_id、发送者与内容，回忆6入口之一）。什么时候用：群里刚刷屏需要补看几分钟内原话，或需要找某条近期消息的 message_id 用于引用/转发。什么时候不用：跨天或按关键词搜旧记录用 chat_recall；看今日归档总结用 chat_summary_read；上下文里已能直接看到所需消息和 msg_id 时不要重复调。',
+        '【看刚才近况】拉取当前会话最近收到的连续消息（含 message_id、发送者与内容，回忆6入口之一）。什么时候用：仅当用户明确让你“看看刚才大家发了什么/刚才刷屏说了啥”、需要找某条上下文里看不到的 message_id 用于引用/转发，或你刚被 @ 唤醒、上下文被截断确实看不到前文而需要补看刚刷屏的几分钟原话时调用。什么时候不用：普通闲聊、互怼、接茬、玩梗、吐槽时，绝不要为了“补背景/确认前几句说了什么”去翻最近消息，直接顺着当前这句自然回复即可；跨天或按关键词搜旧记录用 chat_recall；看今日归档总结用 chat_summary_read；上下文里已能直接看到所需消息和 msg_id 时不要重复调。',
       parameters: {
         type: 'object',
         properties: {
