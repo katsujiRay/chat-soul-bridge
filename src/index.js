@@ -173,6 +173,7 @@ import {
   stripInlineSingTag,
 } from './sing.js';
 import { processIncomingVideos, resolveFfmpegBin } from './video.js';
+import { shouldSkipVoiceAsrForSender, transcribeIncomingVoice } from './voice-asr.js';
 
 const runtime = getBotRuntime();
 const ROOT = runtime.dataRoot;
@@ -2565,8 +2566,6 @@ async function handleMessage(event) {
       );
     }
   }
-  const incomingSeqAtReceive = (chatIncomingSeq.get(chatKey) || 0) + 1;
-  chatIncomingSeq.set(chatKey, incomingSeqAtReceive);
   const senderName = event.sender?.card || event.sender?.nickname || String(event.user_id);
   const impScope = resolveImpressionScope(event, {
     ownerId: config.ownerId,
@@ -2577,6 +2576,31 @@ async function handleMessage(event) {
   const speaker = resolveSpeakerIdentity(event.user_id, senderName, config, getPersona().name, {
     dynamicRelation: dynRel,
   });
+
+  // 人类发送的 QQ 语音条（同机 Bot 台词总线未命中，且非已知 AI Bot）走免费 SenseVoiceSmall 听写
+  if (recordItems.length > 0 && !text) {
+    if (shouldSkipVoiceAsrForSender({ senderId: event.user_id, selfId, speaker })) {
+      log(`[voice-asr] 跳过已知 AI Bot (${event.user_id}) 过期语音条，直接降级 [语音消息]`);
+    } else {
+      const asrRes = await transcribeIncomingVoice(recordItems[0], {
+        videoConfig: config.video,
+        voiceAsrConfig: config.video?.voiceAsr,
+        sendOneBot,
+        log,
+      });
+      if (asrRes?.ok && asrRes.text) {
+        rawTextForTrigger = asrRes.text;
+        text = asrRes.formatted || `[语音] ${asrRes.text}`;
+        recentRecordText = text;
+        log(
+          `[voice-asr] 听懂人类语音 (${chatKey}, from=${event.user_id}, cache=${asrRes.fromCache ? 'hit' : 'miss'}, tags=${(asrRes.tags || []).join('/') || '无'}): ${asrRes.text.slice(0, 48)}`
+        );
+      }
+    }
+  }
+
+  const incomingSeqAtReceive = (chatIncomingSeq.get(chatKey) || 0) + 1;
+  chatIncomingSeq.set(chatKey, incomingSeqAtReceive);
 
   if (imageUrls.length > 0) {
     cacheMessageImages(chatKey, event.message_id, imageUrls);
