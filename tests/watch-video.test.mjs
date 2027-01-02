@@ -410,4 +410,11 @@ test('WatchVideo-7: bare media URL routes to video bucket and web_fetch media gu
     null
   );
   assert.equal(buildWebFetchMediaRedirectGuard('https://github.com/katsujiRay/chat-soul-bridge'), null);
+
+  // Portrait/vertical video format guard: width<=360/480 & worstvideo must precede bestaudio fallback
+  const pySrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'watch_video.py'), 'utf8');
+  const idxWidth = pySrc.indexOf('bestvideo[width<=360]');
+  const idxWorst = pySrc.indexOf('worstvideo+bestaudio');
+  const idxBestAudioOnly = pySrc.indexOf("'best/bestaudio'");
+  assert.ok(idxWidth > 0 && idxWorst > idxWidth && idxBestAudioOnly > idxWorst, 'vertical video formats must precede bestaudio fallback');
 });

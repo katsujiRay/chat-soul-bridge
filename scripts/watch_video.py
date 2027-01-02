@@ -78,9 +78,12 @@ def burn_timestamp_badge(img_path, clock_label, max_width=512, quality=72):
     with Image.open(img_path) as im:
         im = im.convert('RGB')
         w, h = im.size
-        if w > max_width:
-            nh = max(2, int(round(h * (max_width / float(w)))))
-            im = im.resize((max_width, nh), Image.Resampling.LANCZOS)
+        longest = max(w, h)
+        if longest > max_width:
+            scale = max_width / float(longest)
+            nw = max(2, int(round(w * scale)))
+            nh = max(2, int(round(h * scale)))
+            im = im.resize((nw, nh), Image.Resampling.LANCZOS)
             w, h = im.size
 
         draw = ImageDraw.Draw(im)
@@ -167,12 +170,21 @@ def download_url(url, out_dir, ffmpeg_bin, start_sec, max_duration_sec, timeout_
         'socket_timeout': min(15, max(5, int(timeout_sec))),
         'retries': 3,
         'fragment_retries': 3,
-        # 优先拿低清 360p 轻量流 + >=64kbps 轻量音轨（最快下载，画面够抽 512px 关键帧，音轨够压 64kbps MP3）
+        # 优先拿低清 360p/480p 轻量流 + >=64kbps 音轨（同时覆盖横屏 height<=480 与手机竖屏 width<=480，如 360x640/480x854）；
+        # 有视频流时绝不降级成纯音频 bestaudio，只有纯音频歌曲才回退到 bestaudio
         'format': (
             'bestvideo[height<=360]+worstaudio[abr>=64]/'
             'bestvideo[height<=360]+bestaudio/'
+            'bestvideo[height<=480]+worstaudio[abr>=64]/'
             'bestvideo[height<=480]+bestaudio/'
-            'best[height<=480]/bestaudio/best'
+            'bestvideo[width<=360]+worstaudio[abr>=64]/'
+            'bestvideo[width<=360]+bestaudio/'
+            'bestvideo[width<=480]+worstaudio[abr>=64]/'
+            'bestvideo[width<=480]+bestaudio/'
+            'worstvideo+worstaudio[abr>=64]/'
+            'worstvideo+bestaudio/'
+            'best[height<=480]/best[width<=480]/'
+            'best/bestaudio'
         ),
         'merge_output_format': 'mp4',
     }
