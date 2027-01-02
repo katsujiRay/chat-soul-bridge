@@ -50,9 +50,39 @@ def tokenize(s):
     return out
 
 
+def query_terms(q):
+    """构造 FTS5 查询词项：len>=2 的中文/中英混合片段仅取去重二元组（跳过冗余单字倒排表），
+    单字片段保留自身，纯英文/数字整词小写。与 tokenize() 的索引词表严格兼容。
+    """
+    out = []
+    for seg in re.split(r'[^\u4e00-\u9fa5a-zA-Z0-9]+', str(q or '')):
+        if not seg:
+            continue
+        if re.fullmatch(r'[a-zA-Z0-9]+', seg):
+            out.append(seg.lower())
+            continue
+        if len(seg) == 1:
+            out.append(seg)
+            continue
+        for i in range(len(seg) - 1):
+            out.append(seg[i:i + 2])
+    return list(dict.fromkeys(out))
+
+
 def fts_eligible(q):
-    """纯中文走 FTS5；英文/数字/含标点走 LIKE（避免英文子串与数字漏召回）。"""
-    return bool(q) and bool(re.fullmatch(r'[\u4e00-\u9fa5]+', str(q)))
+    """纯中文，或无分隔符且包含中文的中英混合词（如 B站/C盘/A股）走 FTS5；
+    纯英文/数字或含标点空格走 LIKE（避免英文子串与数字漏召回）。
+    """
+    s = str(q or '')
+    if not s:
+        return False
+    if re.fullmatch(r'[\u4e00-\u9fa5]+', s):
+        return True
+    return (
+        len(s) >= 2
+        and bool(re.fullmatch(r'[\u4e00-\u9fa5a-zA-Z0-9]+', s))
+        and bool(re.search(r'[\u4e00-\u9fa5]', s))
+    )
 
 
 # 否定词（不/没/别）和程度词（很/太/最）绝不进虚词表
@@ -112,6 +142,8 @@ def decompose_query(q):
 
     dedup = list(dict.fromkeys(chunks))
     multi = [c for c in dedup if len(c) >= 2]
+    if not multi and len(s) >= 2 and re.fullmatch(r'[\u4e00-\u9fa5a-zA-Z0-9]+', s) and ''.join(chunks) == s:
+        return [s]
     picked = multi if multi else dedup
     if not picked:
         return [s]
@@ -265,7 +297,7 @@ def _search_diary(con, kw, limit):
 
     lim = max(1, min(20, int(limit or 5)))
     if fts_eligible(kw):
-        toks = ' '.join(tokenize(kw))
+        toks = ' '.join(query_terms(kw))
         rows = con.execute(
             'SELECT c.day, c.path, c.chunk_no, c.text FROM diary_chunk c '
             'WHERE c.id IN (SELECT rowid FROM diary_fts WHERE diary_fts MATCH ?) '
@@ -358,10 +390,13 @@ def execute_recall(con, params_obj):
 
         def build_fts_rank(term):
             if fts_eligible(term) and _fts_ok:
+                q_toks = ' '.join(query_terms(term))
+                if not q_toks:
+                    return []
                 try:
                     ids = [r[0] for r in con.execute(
                         'SELECT rowid FROM msg_fts WHERE msg_fts MATCH ? ORDER BY rank LIMIT ?',
-                        (' '.join(tokenize(term)), fts_limit),
+                        (q_toks, fts_limit),
                     ).fetchall()]
                 except sqlite3.OperationalError:
                     ids = []
@@ -434,7 +469,7 @@ def execute_recall(con, params_obj):
                     'WHERE id IN (SELECT rowid FROM diary_fts WHERE diary_fts MATCH ?) '
                     'ORDER BY day DESC LIMIT ?'
                 )
-                _dparams = (' '.join(tokenize(kw)), limit)
+                _dparams = (' '.join(query_terms(kw)), limit)
             else:
                 _dsql = (
                     "SELECT day, path, chunk_no, text FROM diary_chunk "
