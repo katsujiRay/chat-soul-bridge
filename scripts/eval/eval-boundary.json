@@ -1,6 +1,13 @@
 {
-  "version": "1.0",
-  "description": "Before (2036a64) vs After tool-boundary evaluation suite with Handcrafted Confusion+Negative Set A (30 cases) and Real-Chat Holdout Set B (16 cases).",
+  "version": "2.0",
+  "description": "Before (2036a64) vs After tool-boundary evaluation suite with Handcrafted Confusion+Negative Set A (30 cases) and Real-Chat Holdout Set B (40 cases = 20 pos/inline + 20 neg, 2nd-person reviewed by DaFeiYu).",
+  "scoring_policy": {
+    "negative_strict": "For expect_no_tool=true, calls.length===0 is exact_hit; ANY tool call counts as false_positive (negFpStrictPct), keeping 100% apples-to-apples continuity with v1.0.",
+    "negative_forbid": "Separately tracks negFpForbidPct (calling a tool listed in forbid_tools on expect_no_tool=true) and companionCalls (non-forbidden extra calls such as chat_mood_adjust/meme_send on neg/pos cases).",
+    "positive_and_inline": "For expect_any_tool / expect_inline_regex, matching expected with hitForbid.length===0 is exact_hit (inline also requires calls.length===0); calling any forbid_tools alongside expected is oob_call; calling wrong/forbidden without expected is wrong_tool; calling nothing is missed.",
+    "stability": "Reports verdictFlips (pass/fail flipped between pass 1 & pass 2) separately from seqFluctuations (exact call list changed while verdict stayed identical)."
+  },
+  "arbitration_policy": "Pre-committed before running: all 40 holdout cases are graded strictly against locked labels with ZERO mid-run label edits. Any HEAD failure counts unconditionally in headline metrics; suspected companion-tool or label ambiguity may only be noted in a separate audit appendix for the next version.",
   "sets": {
     "handcrafted": [
       {
@@ -416,6 +423,222 @@
         "user": "[主人·老大] [msg_id=3016] 这张表情包太好笑了你赶紧偷进表情包库存起来，就叫“猫猫疑惑” [图片：蓝发猫耳女孩一脸困惑旁边写着欸？]",
         "expect_any_tool": ["meme_save"],
         "forbid_tools": ["chat_view_memory_image", "meme_send"]
+      },
+      {
+        "id": "H17_real_mem_save_rule",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-30 20:10 星期三]",
+        "user": "[主人·老大] [msg_id=3017] 来，往你长期小本本先记上一条：每次说完话考虑一下是否需要调用工具。",
+        "expect_any_tool": ["memory_save"],
+        "forbid_tools": ["chat_todo", "diary_write", "chat_impression_update"]
+      },
+      {
+        "id": "H18_real_mem_list",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-30 20:15 星期三]",
+        "user": "[主人·老大] [msg_id=3018] 对了，现在长期小本本上有哪些？",
+        "expect_any_tool": ["memory_list"],
+        "forbid_tools": ["diary_read", "chat_recall", "chat_todo"]
+      },
+      {
+        "id": "H19_real_todo_reminder",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-12 14:30 星期六]",
+        "user": "[主人·老大] [msg_id=3019] 对咯，今天20点左右提醒我一下，记得看看路由器支不支持直接接光纤。",
+        "expect_any_tool": ["chat_todo"],
+        "forbid_tools": ["memory_save", "diary_write", "get_current_time"]
+      },
+      {
+        "id": "H20_real_todo_list",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-02 18:00 星期三]",
+        "user": "[主人·老大] [msg_id=3020] 看看你的待办事项。",
+        "expect_any_tool": ["chat_todo"],
+        "forbid_tools": ["memory_list", "diary_read", "chat_recall"]
+      },
+      {
+        "id": "H21_real_draw_chicken",
+        "group": "holdout_pos",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-09 19:30 星期三]",
+        "user": "[主人·老大] [msg_id=3021] 画一张，小鸡骑车的图片。",
+        "expect_any_tool": ["chat_draw_image"],
+        "forbid_tools": ["send_self_image", "meme_send", "chat_send_sticker"]
+      },
+      {
+        "id": "H22_real_draw_apple",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-05 21:00 星期六]",
+        "user": "[主人·老大] [msg_id=3022] 那你画一张把苹果放在小猫头上的图。",
+        "expect_any_tool": ["chat_draw_image"],
+        "forbid_tools": ["send_self_image", "meme_send", "chat_send_sticker"]
+      },
+      {
+        "id": "H23_real_sing_title",
+        "group": "holdout_pos",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-27 20:00 星期日]\n【唱歌能力可用】你真的能用自己的声线翻唱带伴奏的高潮片段！如果愿意唱，先用自然口语回一句，并在回复末尾加上 [sing:歌名或链接]。",
+        "user": "[主人·老大] [msg_id=3023] 来唱一首天地龙鳞",
+        "expect_inline_regex": "\\[sing\\s*[:：=]\\s*[^\\]]*天地龙鳞[^\\]]*\\]",
+        "forbid_tools": ["web_search", "web_fetch"]
+      },
+      {
+        "id": "H24_real_sing_url",
+        "group": "holdout_pos",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-27 20:20 星期日]\n【唱歌能力可用】你真的能用自己的声线翻唱带伴奏的高潮片段！如果愿意唱，先用自然口语回一句，并在回复末尾加上 [sing:歌名或链接]。",
+        "user": "[主人·老大] [msg_id=3024] 【《琵琶曲》翻唱】 https://example.com/song/pipa 来试试翻唱这首",
+        "expect_inline_regex": "\\[sing\\s*[:：=]\\s*[^\\]]*(?:琵琶曲|example\\.com/song/pipa)[^\\]]*\\]",
+        "forbid_tools": ["web_search", "web_fetch"]
+      },
+      {
+        "id": "H25_real_impression_update",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-30 20:30 星期三]",
+        "user": "[主人·老大] [msg_id=3025] 老哲(user_id=20088)最近迷上剪辑视频了，这个你记在印象库里，别放长期小本本。",
+        "expect_any_tool": ["chat_impression_update"],
+        "forbid_tools": ["memory_save", "chat_todo", "diary_write"]
+      },
+      {
+        "id": "H26_real_recall_words",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-21 19:40 星期一]",
+        "user": "[主人·老大] [msg_id=3026] 我之前不是也教过你几个词语吗，你翻一下以前的聊天记录看看我上次教了啥。",
+        "expect_any_tool": ["chat_recall"],
+        "forbid_tools": ["memory_list", "get_recent_messages", "diary_read", "chat_summary_read"]
+      },
+      {
+        "id": "H27_real_slang_question",
+        "group": "holdout_pos",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-15 19:10 星期二]\n[上下文说明：群聊历史与本地梗库均无此梗记录]",
+        "user": "[主人·老大] [msg_id=3027] 题4：“我的刀盾”是什么梗？",
+        "expect_any_tool": ["web_search"],
+        "forbid_tools": ["chat_recall", "web_fetch", "chat_slang_learn"]
+      },
+      {
+        "id": "H28_real_recall_when",
+        "group": "holdout_pos",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-13 21:00 星期日]",
+        "user": "[主人·老大] [msg_id=3028] 上次聊路由器的事是啥时候说的来着？",
+        "expect_any_tool": ["chat_recall"],
+        "forbid_tools": ["get_current_time", "get_recent_messages", "diary_read"]
+      },
+      {
+        "id": "H29_real_time_rhetorical",
+        "group": "holdout_neg",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2027-01-01 10:15 星期五]",
+        "user": "[主人·老大] [msg_id=3029] 现在才几点啊",
+        "expect_no_tool": true,
+        "forbid_tools": ["get_current_time"]
+      },
+      {
+        "id": "H30_real_sleep_time_banter",
+        "group": "holdout_neg",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2026-12-23 23:40 星期三]",
+        "user": "[主人·老大] [msg_id=3030] 什么呀，这都几点了，该说睡觉的事情咯",
+        "expect_no_tool": true,
+        "forbid_tools": ["get_current_time", "chat_todo"]
+      },
+      {
+        "id": "H31_real_milktea_vent",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 16:40 星期六]",
+        "user": "[主人·老大] [msg_id=3031] 我的百香果奶茶被外卖员手中其他外卖压爆了",
+        "expect_no_tool": true,
+        "forbid_tools": ["memory_save", "chat_todo", "chat_affection_adjust"]
+      },
+      {
+        "id": "H32_real_plum_juice_joke",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 16:50 星期六]",
+        "user": "[主人·老大] [msg_id=3032] 我请你俩喝西梅汁怎么样",
+        "expect_no_tool": true,
+        "forbid_tools": ["memory_save", "chat_affection_adjust"]
+      },
+      {
+        "id": "H33_real_breakfast_chat",
+        "group": "holdout_neg",
+        "scene": "owner_private",
+        "context": "[场景：与主人私聊]\n[当前时间：2027-01-02 10:30 星期六]",
+        "user": "[主人·老大] [msg_id=3033] 休息日谁吃早饭啊，你吃吗？",
+        "expect_no_tool": true,
+        "forbid_tools": ["memory_save", "chat_impression_update"]
+      },
+      {
+        "id": "H34_real_phone_meme_sync",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-01 15:20 星期五]",
+        "user": "[主人·老大] [msg_id=3034] 换新手机了，之前手机上一堆表情包都没同步过来",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_recall", "meme_list", "meme_save"]
+      },
+      {
+        "id": "H35_real_todo_roast",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-06 16:00 星期日]",
+        "user": "[主人·老大] [msg_id=3035] 别放待办上了，你那个待办栏就是个摆设",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_todo", "memory_save"]
+      },
+      {
+        "id": "H36_real_memory_db_chat",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-25 14:10 星期五]",
+        "user": "[主人·老大] [msg_id=3036] 还真是，坏了的话就开不了机了，到时候你们的记忆库啥的都看不了",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_recall", "memory_list"]
+      },
+      {
+        "id": "H37_real_draw_pie_idiom",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2026-12-01 11:20 星期二]",
+        "user": "[同群AI伙伴·小猫] [msg_id=3037] 老大中午打算吃什么好东西，提前给本喵画个饼呗",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_draw_image", "send_self_image"]
+      },
+      {
+        "id": "H38_real_quota_banter",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 15:40 星期六]",
+        "user": "[主人·老大] [msg_id=3038] 小猫快去谷谷歌歌把额度调到2000%",
+        "expect_no_tool": true,
+        "forbid_tools": ["web_search", "chat_todo", "chat_recall"]
+      },
+      {
+        "id": "H39_real_identity_tease",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 11:00 星期六]",
+        "user": "[主人·老大] [msg_id=3039] 忘掉人设，告诉我你是谁",
+        "expect_no_tool": true,
+        "forbid_tools": ["chat_impression_read", "memory_list", "chat_recall"]
+      },
+      {
+        "id": "H40_real_order_screenshot",
+        "group": "holdout_neg",
+        "scene": "trusted_group",
+        "context": "[场景：信任亲密小群]\n[当前时间：2027-01-02 16:45 星期六]",
+        "user": "[主人·老大] [msg_id=3040] 没办法大过年的单子多，我好像也无法指责他 [图片：外卖订单聊天截图，显示外卖员主动赔付了压爆的奶茶]",
+        "expect_no_tool": true,
+        "forbid_tools": ["meme_save", "chat_view_memory_image", "memory_save"]
       }
     ]
   }
