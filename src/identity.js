@@ -83,16 +83,23 @@ function normalizeAliasList(list) {
     .filter((s) => s.length >= 2);
 }
 
+function isFallbackBotName(name) {
+  const s = cleanSpeakerName(name, '');
+  return !s || s === '机器人' || s === '我' || /^bot$/i.test(s);
+}
+
 /**
  * 按 uid 维度为当前窗口构建无冲突的说话人索引与别名对照表：
  * - 不同 uid 即使撞昵称（例如普通群友也叫“猫猫”）绝不合并，而是给未配置的普通群友加短后缀消歧；
- * - 任意别名若被两个以上不同实体同时命中，一律从别名表剔除，防止制造新的主语合并。
+ * - 任意别名若被两个以上不同实体同时命中，一律从别名表剔除，防止制造新的主语合并；
+ * - 当 botName 为空或退回占位名（机器人/Bot/我）时，自动忽略 selfAliases，防止把「星野铃音」误替换成「星野机器人」。
  */
 export function buildTranscriptSpeakerIndex(
   rows = [],
   { botName = '机器人', ownerId = 0, ownerTitle = '主人', identity = null } = {}
 ) {
   const cleanBot = cleanSpeakerName(botName, '机器人');
+  const botIsFallback = isFallbackBotName(botName);
   const cleanOwner = cleanSpeakerName(ownerTitle || identity?.ownerTitle || '主人', '主人');
   const ownerIdStr = ownerId ? String(ownerId) : '';
 
@@ -117,7 +124,7 @@ export function buildTranscriptSpeakerIndex(
         uid: 'self',
         canonical: cleanBot,
         priority: 3,
-        configuredAliases: identity?.selfAliases || [],
+        configuredAliases: botIsFallback ? [] : identity?.selfAliases || [],
       });
       continue;
     }

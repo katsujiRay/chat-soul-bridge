@@ -218,6 +218,7 @@ async function main() {
         const t0 = Date.now();
         const rawText = await callZhipu({ apiKey, baseUrl: args.baseUrl, model: args.model, prompt });
         const ms = Date.now() - t0;
+        const rawCleaned = legacyCleanSummaryOutput(rawText, 480);
         const text =
           variant === 'V2_COMMIT2'
             ? cleanSummaryOutput(rawText, 480, {
@@ -229,13 +230,18 @@ async function main() {
                   identity: sc.identity,
                 }),
               })
-            : legacyCleanSummaryOutput(rawText, 480);
+            : rawCleaned;
+        const rawGrade = gradeSummary(rawCleaned, sc, `${variant}:raw`);
         const grade = gradeSummary(text, sc, variant);
         runs.push({
           variant,
           pass,
           scenarioId: sc.id,
           ms,
+          rawText: rawCleaned,
+          rawOk: rawGrade.ok,
+          rawClausesCount: rawGrade.clausesCount,
+          rawAliasLeaks: rawGrade.aliasLeaks,
           text,
           ...grade,
         });

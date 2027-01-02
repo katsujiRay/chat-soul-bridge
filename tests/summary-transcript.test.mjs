@@ -384,4 +384,22 @@ test('SummaryTranscript-6: cleanSummaryOutput trims clauses to tail maxClauses, 
   assert.equal(cleaned.endsWith('。'), false);
   assert.equal(normalizeSummaryAliases(cleaned, aliasIndex), cleaned);
   assert.equal(cleanSummaryOutput(cleaned, 480, { maxClauses: 8, aliasIndex }), cleaned);
+
+  // 5) botName 退回占位值（空 / 机器人 / Bot / 我）时自动跳过 selfAliases，绝不把「星野铃音」误替换成「星野机器人」
+  for (const badBotName of ['', '机器人', 'Bot', '我']) {
+    const fallbackIdx = buildTranscriptSpeakerIndex(
+      [{ id: 1, who: 20001, who_name: '星野铃音', is_self: 1, text: '测试', ts: baseTs }],
+      {
+        botName: badBotName,
+        ownerId: 10001,
+        ownerTitle: '老大',
+        identity: { selfAliases: ['铃音', '猫猫', '本喵'] },
+      }
+    );
+    assert.equal(fallbackIdx.safeAliasPairs.length, 0);
+    assert.equal(
+      cleanSummaryOutput('星野铃音表示猫猫今天很开心。', 480, { maxClauses: 8, aliasIndex: fallbackIdx }),
+      '星野铃音表示猫猫今天很开心'
+    );
+  }
 });
