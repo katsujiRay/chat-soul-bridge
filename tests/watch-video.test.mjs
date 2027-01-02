@@ -152,6 +152,19 @@ test('WatchVideo-3: buildChunkOmniMessages includes ascending global timestamp m
   assert.match(txt, /图1 = \[08:30\]，图2 = \[10:00\]/);
   assert.match(txt, /稀疏截图仅作场景参考，别脑补/);
   assert.match(txt, /禁止从 00:00 重新计时/);
+  assert.match(txt, /发色、耳朵（猫耳\/人耳）、发饰/);
+  assert.doesNotMatch(txt, /已知角色外观参考/);
+
+  const msgsWithHints = buildChunkOmniMessages({
+    title: '测试视频',
+    totalDurationSec: 60,
+    chunk: { startClock: '00:00', endClock: '01:00', audioBase64: 'AAAA', frames: [] },
+    characterHints: ['角色A：蓝发、小鲸鱼尾', '角色B：紫发、猫耳、四角星发饰'],
+  });
+  const hintTxt = msgsWithHints[0].content[1].text;
+  assert.match(hintTxt, /已知角色外观参考/);
+  assert.match(hintTxt, /- 角色A：蓝发、小鲸鱼尾/);
+  assert.match(hintTxt, /- 角色B：紫发、猫耳、四角星发饰/);
 });
 
 test('WatchVideo-4: dual-bot shared atomic cache skips partial results, caches complete results, and strips tracking params', async () => {

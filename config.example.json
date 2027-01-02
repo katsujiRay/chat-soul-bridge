@@ -200,6 +200,11 @@
       "model": "FunAudioLLM/SenseVoiceSmall",
       "maxAudioSec": 120,
       "timeoutMs": 30000
+    },
+    "watchVideo": {
+      "_comment": "全模态看视频/听歌配置（qwen3.8-omni-flash）；characterHints=可选中性第三人称角色外观特征数组（双 Bot 写相同配置可继续 100% 共享缓存，仅发给看视频模型，不增加主模型提示词字数）",
+      "enabled": true,
+      "characterHints": []
     }
   },
 

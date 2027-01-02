@@ -132,12 +132,34 @@ export function planVideoChunks({
   };
 }
 
-/** 构造发往 qwen3.8-omni-flash 的单段多模态消息（含音频 64kbps MP3 + 升序时间码关键帧 + 反脑补约束） */
-export function buildChunkOmniMessages({ title = '', chunk, totalDurationSec = 0, focus = '' }) {
+function normalizeCharacterHints(raw) {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : [raw];
+  return arr
+    .map((x) => String(x || '').replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 2)
+    .slice(0, 6);
+}
+
+/** 构造发往 qwen3.8-omni-flash 的单段多模态消息（含音频 64kbps MP3 + 升序时间码关键帧 + 反脑补与角色外观细则） */
+export function buildChunkOmniMessages({
+  title = '',
+  chunk,
+  totalDurationSec = 0,
+  focus = '',
+  characterHints = [],
+}) {
   const frames = Array.isArray(chunk?.frames) ? chunk.frames : [];
   const frameMapLines = frames.map((f, i) => `图${i + 1} = [${f.clock}]`).join('，');
   const rangeStr = `[${chunk.startClock} ~ ${chunk.endClock}]`;
   const totalStr = totalDurationSec > 0 ? formatClock(totalDurationSec) : '未知';
+  const hints = normalizeCharacterHints(characterHints);
+  const hintsBlock =
+    hints.length > 0
+      ? `\n已知角色外观参考（中性第三人称；仅当画面中的二次元/Q版/玩偶/Cosplay 角色与多条特征高度吻合时，在客观外貌描述后顺带标注「外貌疑似对应XX」；不吻合或普通真人/真动物时绝不强行认人）：\n` +
+        hints.map((h) => `- ${h}`).join('\n') +
+        '\n'
+      : '';
 
   const promptText =
     `你正在帮助聊天角色观看/聆听一段媒体内容，请结合完整音轨与稀疏关键帧输出紧凑、准确的时间线观察笔记。\n` +
@@ -146,9 +168,10 @@ export function buildChunkOmniMessages({ title = '', chunk, totalDurationSec = 0
     (focus ? `- 用户重点关注：${String(focus).slice(0, 120)}\n` : '') +
     `硬性要求：\n` +
     `1. 所有时间戳必须严格使用本段全局绝对时间码（即 ${rangeStr} 内的 [MM:SS]），禁止从 00:00 重新计时。\n` +
-    `2. 稀疏截图仅作场景参考，别脑补未在画面或声音里出现的情节、字幕或歌词。\n` +
+    `2. 稀疏截图仅作场景参考，别脑补未在画面或声音里出现的情节、字幕或歌词；若画面出现二次元/Q版/玩偶/Cosplay角色，客观写清发色、耳朵（猫耳/人耳）、发饰（如四角星）、瞳色、尾巴（毛绒猫尾/鲸鱼或鱼尾）与显著道具。\n` +
     `3. 如果是歌曲/音乐，重点听清唱腔、情绪、编曲配器、高潮点与听感亮点；如果是解说/吐槽/剧情视频，按时间线提炼核心观点、名场面与画面亮点。\n` +
-    `4. 控制在 280~450 字内，直接输出分时间段的清晰笔记。`;
+    `4. 控制在 280~450 字内，直接输出分时间段的清晰笔记。` +
+    hintsBlock;
 
   const content = [];
   if (chunk?.audioBase64) {
@@ -430,8 +453,10 @@ export async function watchVideo({
   const baseUrl = expandEnvString(watchConfig.baseUrl || '') || DEFAULT_DASHSCOPE_BASE_URL;
   const model = String(watchConfig.model || DEFAULT_OMNI_MODEL).trim();
 
+  const characterHints = normalizeCharacterHints(watchConfig.characterHints);
+  const hintsSig = characterHints.length > 0 ? `|hints=${sha1Hex(characterHints.join('\n')).slice(0, 8)}` : '';
   const normKeyUrl = cleanLocal ? `local:${path.resolve(cleanLocal)}` : normalizeMediaUrlForCache(cleanUrl);
-  const cacheKey = `${normKeyUrl}|start=${start}|max=${maxDurationSec}|focus=${String(focus || '').trim().slice(0, 60)}`;
+  const cacheKey = `${normKeyUrl}|start=${start}|max=${maxDurationSec}|focus=${String(focus || '').trim().slice(0, 60)}${hintsSig}`;
   const cached = readSharedCache(cacheDir, cacheKey, cacheTtlMs);
   if (cached) {
     log(`[watch_video] 命中双 Bot 共享缓存: ${cached.title || normKeyUrl} (start=${start}s)`);
@@ -492,6 +517,7 @@ export async function watchVideo({
         chunk: { ...c, audioBase64, frames },
         totalDurationSec: prep.totalDurationSec || 0,
         focus,
+        characterHints,
       });
       return omniCallFn
         ? omniCallFn({ chunk: c, messages, timeoutMs: perChunkTimeout })

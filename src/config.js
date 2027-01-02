@@ -148,6 +148,10 @@ export const DEFAULT_CONFIG = {
       maxAudioSec: 120,
       timeoutMs: 30000,
     },
+    watchVideo: {
+      enabled: true,
+      characterHints: [],
+    },
   },
   safety: {
     enabled: true,
