@@ -202,8 +202,13 @@
       "timeoutMs": 30000
     },
     "watchVideo": {
-      "_comment": "全模态看视频/听歌配置（qwen3.8-omni-flash）；characterHints=可选中性第三人称角色外观特征数组（双 Bot 写相同配置可继续 100% 共享缓存，仅发给看视频模型，不增加主模型提示词字数）",
+      "_comment": "全模态看视频/听歌配置（qwen3.8-omni-flash）；cacheTtlMs=跨 Bot 共享缓存时长(默认7天); biliPacingMs=B站请求礼貌间隔(默认2500ms); biliCooldownMs=触发B站412风控后自动静默冷却(默认5分钟); cookiesFile=可选 Netscape cookies.txt 路径（切勿提交到 Git）; cookiesFromBrowser=可选直接读浏览器 Cookie（如 firefox，Windows 下 Chrome/Edge 打开时会被锁库）; characterHints=可选中性第三人称角色外观特征数组（双 Bot 写相同配置可继续 100% 共享缓存）",
       "enabled": true,
+      "cacheTtlMs": 604800000,
+      "biliPacingMs": 2500,
+      "biliCooldownMs": 300000,
+      "cookiesFile": "",
+      "cookiesFromBrowser": "",
       "characterHints": []
     }
   },

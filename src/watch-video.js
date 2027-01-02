@@ -19,9 +19,25 @@ import { CODE_ROOT } from './runtime.js';
 
 const DEFAULT_SCRIPT_PATH = path.join(CODE_ROOT, 'scripts', 'watch_video.py');
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), 'chat-soul-bridge-watch-video-cache');
-const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天跨 Bot 共享缓存，老视频复看不重复请求平台
+const DEFAULT_LOCK_STALE_MS = 95 * 1000; // 略高于 90s 总超时，崩溃进程遗留锁自动过期
+const DEFAULT_LOCK_POLL_MS = 400;
+const DEFAULT_BILI_PACING_MS = 2500; // B站跨 Bot 礼貌间隔，避免连发链接瞬间撞风控
+const DEFAULT_BILI_COOLDOWN_MS = 5 * 60 * 1000; // 触发 B站 412 后自动静默冷却 5 分钟保护本机 IP
 const DEFAULT_DASHSCOPE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 const DEFAULT_OMNI_MODEL = 'qwen3.8-omni-flash';
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+export function isBilibiliUrl(url) {
+  return /https?:\/\/(?:(?:www\.|m\.)?bilibili\.com|b23\.tv)\b/i.test(String(url || '').trim());
+}
+
+export function isBilibiliRateLimitError(errMsg) {
+  return /HTTP Error 412|Precondition Failed|status code 412|\b412\b/i.test(String(errMsg || ''));
+}
 
 export const WATCH_VIDEO_LIMITS = {
   maxDurationSec: 960, // 单次最多精看 16 分钟（2 段 × 8 分钟）
@@ -282,6 +298,8 @@ function runPrepareScript({
   maxDurationSec,
   chunkSec,
   downloadTimeoutMs,
+  cookiesFile = '',
+  cookiesFromBrowser = '',
 }) {
   return new Promise((resolve) => {
     const args = [
@@ -299,6 +317,8 @@ function runPrepareScript({
     ];
     if (localFile) args.push('--local-file', localFile);
     else args.push('--url', url);
+    if (cookiesFile) args.push('--cookies-file', cookiesFile);
+    else if (cookiesFromBrowser) args.push('--cookies-from-browser', cookiesFromBrowser);
 
     execFile(
       pythonBin,
@@ -390,6 +410,14 @@ function getCacheFile(cacheDir, key) {
   return path.join(cacheDir, `${sha1Hex(key)}.json`);
 }
 
+function getLockFile(cacheDir, key) {
+  return path.join(cacheDir, `${sha1Hex(key)}.lock`);
+}
+
+function getBiliStateFile(cacheDir) {
+  return path.join(cacheDir, '_bili_state.json');
+}
+
 function readSharedCache(cacheDir, key, ttlMs) {
   const file = getCacheFile(cacheDir, key);
   try {
@@ -406,6 +434,64 @@ function readSharedCache(cacheDir, key, ttlMs) {
 function writeSharedCache(cacheDir, key, data) {
   try {
     writeJsonAtomic(getCacheFile(cacheDir, key), { ...data, cachedAt: Date.now() });
+  } catch {}
+}
+
+function tryAcquireInFlightLock(cacheDir, key, staleMs = DEFAULT_LOCK_STALE_MS) {
+  const lockFile = getLockFile(cacheDir, key);
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+  } catch {}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), { flag: 'wx' });
+      return lockFile;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return null;
+      try {
+        const st = fs.statSync(lockFile);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          try {
+            fs.unlinkSync(lockFile);
+          } catch {}
+          continue;
+        }
+      } catch {
+        // 锁文件刚被对端释放，重试一次抢锁
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+function releaseInFlightLock(lockFile) {
+  if (!lockFile) return;
+  try {
+    fs.unlinkSync(lockFile);
+  } catch {}
+}
+
+function readBiliState(cacheDir) {
+  const file = getBiliStateFile(cacheDir);
+  try {
+    if (!fs.existsSync(file)) return { lastDownloadAt: 0, cooldownUntil: 0, lastError: '' };
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      lastDownloadAt: Number(data?.lastDownloadAt || 0),
+      cooldownUntil: Number(data?.cooldownUntil || 0),
+      lastError: String(data?.lastError || ''),
+    };
+  } catch {
+    return { lastDownloadAt: 0, cooldownUntil: 0, lastError: '' };
+  }
+}
+
+function writeBiliState(cacheDir, patch) {
+  try {
+    const prev = readBiliState(cacheDir);
+    writeJsonAtomic(getBiliStateFile(cacheDir), { ...prev, ...patch, updatedAt: Date.now() });
   } catch {}
 }
 
@@ -450,6 +536,12 @@ export async function watchVideo({
   const totalTimeoutMs = Math.max(15000, Number(watchConfig.totalTimeoutMs ?? WATCH_VIDEO_LIMITS.totalTimeoutMs));
   const cacheDir = String(watchConfig.cacheDir || DEFAULT_CACHE_DIR);
   const cacheTtlMs = Number(watchConfig.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS);
+  const lockStaleMs = Math.max(5000, Number(watchConfig.lockStaleMs ?? DEFAULT_LOCK_STALE_MS));
+  const lockPollMs = Math.max(20, Math.min(2000, Number(watchConfig.lockPollMs ?? DEFAULT_LOCK_POLL_MS)));
+  const biliPacingMs = Math.max(0, Number(watchConfig.biliPacingMs ?? DEFAULT_BILI_PACING_MS));
+  const biliCooldownMs = Math.max(0, Number(watchConfig.biliCooldownMs ?? DEFAULT_BILI_COOLDOWN_MS));
+  const cookiesFile = expandEnvString(watchConfig.cookiesFile || '');
+  const cookiesFromBrowser = String(watchConfig.cookiesFromBrowser || '').trim();
   const baseUrl = expandEnvString(watchConfig.baseUrl || '') || DEFAULT_DASHSCOPE_BASE_URL;
   const model = String(watchConfig.model || DEFAULT_OMNI_MODEL).trim();
 
@@ -465,14 +557,94 @@ export async function watchVideo({
 
   const startedAt = Date.now();
   const remainingMs = () => Math.max(0, totalTimeoutMs - (Date.now() - startedAt));
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soul-watch-vid-'));
 
+  // 同机跨 Bot 单飞锁：群里刚发同一链接时，后到的 Bot 等待先到的 Bot 写完共享缓存，避免 2× 并发下载+推理
+  let lockFile = tryAcquireInFlightLock(cacheDir, cacheKey, lockStaleMs);
+  if (!lockFile) {
+    const lockPath = getLockFile(cacheDir, cacheKey);
+    const waitDeadline = Date.now() + Math.min(Math.max(2000, remainingMs() - 5000), 45000);
+    log(`[watch_video] 检测到同机另一 Bot 正在解析同一链接，等待共享缓存: ${normKeyUrl}`);
+    while (Date.now() < waitDeadline) {
+      await sleep(lockPollMs);
+      const peerCached = readSharedCache(cacheDir, cacheKey, cacheTtlMs);
+      if (peerCached) {
+        log(`[watch_video] 等待单飞锁命中对端缓存: ${peerCached.title || normKeyUrl} (等待 ${Date.now() - startedAt}ms)`);
+        return { ...peerCached, fromCache: true, waitedForPeer: true };
+      }
+      if (!fs.existsSync(lockPath)) {
+        lockFile = tryAcquireInFlightLock(cacheDir, cacheKey, lockStaleMs);
+        if (lockFile) break;
+      }
+    }
+    const lastCheck = readSharedCache(cacheDir, cacheKey, cacheTtlMs);
+    if (lastCheck) {
+      releaseInFlightLock(lockFile);
+      return { ...lastCheck, fromCache: true, waitedForPeer: true };
+    }
+    if (!lockFile) {
+      return { ok: false, error: '同机另一进程正在解析该视频，等待超时，请稍后再试。' };
+    }
+  }
+
+  let tmpDir = '';
   try {
+    // 抢到锁后再复查一次缓存，消除对端“写缓存→删锁”瞬间的竞态
+    const cachedAfterLock = readSharedCache(cacheDir, cacheKey, cacheTtlMs);
+    if (cachedAfterLock) {
+      log(`[watch_video] 抢锁复查命中共享缓存: ${cachedAfterLock.title || normKeyUrl}`);
+      return { ...cachedAfterLock, fromCache: true, waitedForPeer: true };
+    }
+
+    // B站跨 Bot 礼貌节流 + 412 风控熔断保护
+    const isBili = !cleanLocal && isBilibiliUrl(cleanUrl);
+    if (isBili) {
+      let biliState = readBiliState(cacheDir);
+      if (biliCooldownMs > 0 && biliState.cooldownUntil > Date.now()) {
+        const remSec = Math.max(1, Math.ceil((biliState.cooldownUntil - Date.now()) / 1000));
+        log(`[watch_video] B站防风控冷却中（剩余 ${remSec}s），跳过下载请求`);
+        return {
+          ok: false,
+          rateLimited: true,
+          cooldownRemainingSec: remSec,
+          error: `B站当前处于临时风控冷却中（还剩约 ${remSec} 秒），为了保护本机 IP 已暂停拉取 B站视频，稍后再试吧。`,
+        };
+      }
+      if (biliPacingMs > 0 && biliState.lastDownloadAt > 0) {
+        const gapWait = biliPacingMs - (Date.now() - biliState.lastDownloadAt);
+        if (gapWait > 0 && gapWait < remainingMs() - 3000) {
+          log(`[watch_video] B站礼貌间隔等待 ${gapWait}ms`);
+          await sleep(gapWait);
+          biliState = readBiliState(cacheDir);
+          if (biliCooldownMs > 0 && biliState.cooldownUntil > Date.now()) {
+            const remSec = Math.max(1, Math.ceil((biliState.cooldownUntil - Date.now()) / 1000));
+            return {
+              ok: false,
+              rateLimited: true,
+              cooldownRemainingSec: remSec,
+              error: `B站当前处于临时风控冷却中（还剩约 ${remSec} 秒），为了保护本机 IP 已暂停拉取 B站视频，稍后再试吧。`,
+            };
+          }
+        }
+      }
+      writeBiliState(cacheDir, { lastDownloadAt: Date.now() });
+    }
+
     const dlBudget = Math.min(downloadTimeoutMs, remainingMs());
     if (dlBudget < 3000) return { ok: false, error: '工具总超时预算耗尽' };
 
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soul-watch-vid-'));
     const prep = prepareFn
-      ? await prepareFn({ url: cleanUrl, localFile: cleanLocal, outDir: tmpDir, startSec: start, maxDurationSec, chunkSec, downloadTimeoutMs: dlBudget })
+      ? await prepareFn({
+          url: cleanUrl,
+          localFile: cleanLocal,
+          outDir: tmpDir,
+          startSec: start,
+          maxDurationSec,
+          chunkSec,
+          downloadTimeoutMs: dlBudget,
+          cookiesFile,
+          cookiesFromBrowser,
+        })
       : await runPrepareScript({
           pythonBin: resolvePythonBin(pythonBin),
           scriptPath,
@@ -483,10 +655,25 @@ export async function watchVideo({
           maxDurationSec,
           chunkSec,
           downloadTimeoutMs: dlBudget,
+          cookiesFile,
+          cookiesFromBrowser,
         });
 
     if (!prep?.ok || !Array.isArray(prep.chunks) || prep.chunks.length === 0) {
-      return { ok: false, error: prep?.error || '媒体下载或分片失败' };
+      const errMsg = prep?.error || '媒体下载或分片失败';
+      if (isBili && biliCooldownMs > 0 && isBilibiliRateLimitError(errMsg)) {
+        const until = Date.now() + biliCooldownMs;
+        writeBiliState(cacheDir, { cooldownUntil: until, lastError: String(errMsg).slice(0, 160) });
+        const coolSec = Math.max(1, Math.round(biliCooldownMs / 1000));
+        log(`[watch_video] 检测到 B站 412 风控，已自动开启 ${coolSec}s 同机冷却保护`);
+        return {
+          ok: false,
+          rateLimited: true,
+          cooldownRemainingSec: coolSec,
+          error: `B站返回 412 临时风控，已自动进入 ${coolSec} 秒保护冷却避免本机 IP 被封；稍后再试或配一份 cookiesFile。`,
+        };
+      }
+      return { ok: false, error: errMsg };
     }
 
     const omniRem = remainingMs();
@@ -579,8 +766,11 @@ export async function watchVideo({
     );
     return finalRes;
   } finally {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch {}
+    releaseInFlightLock(lockFile);
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
   }
 }

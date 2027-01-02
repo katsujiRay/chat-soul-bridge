@@ -148,31 +148,33 @@ def ensure_ytdlp_ffmpeg_dir(ffmpeg_bin, out_dir):
     return shim_dir
 
 
-def download_url(url, out_dir, ffmpeg_bin, start_sec, max_duration_sec, timeout_sec):
+def download_url(
+    url,
+    out_dir,
+    ffmpeg_bin,
+    start_sec,
+    max_duration_sec,
+    timeout_sec,
+    cookies_file='',
+    cookies_from_browser='',
+):
     import yt_dlp
 
     t0 = time.perf_counter()
     ff_dir = ensure_ytdlp_ffmpeg_dir(ffmpeg_bin, out_dir)
     if ff_dir:
         os.environ['PATH'] = ff_dir + os.pathsep + os.environ.get('PATH', '')
-    # 先快速探测元信息（避免对超长视频全量拉流）
-    meta_opts = {
-        'quiet': True,
-        'no_warnings': True,
-        'noplaylist': True,
-        'socket_timeout': min(15, max(5, int(timeout_sec))),
+
+    is_bili = bool(re.search(r'(?:bilibili\.com|b23\.tv)', str(url or ''), re.I))
+    http_headers = {
+        'User-Agent': (
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) '
+            'Chrome/131.0.0.0 Safari/537.36'
+        ),
     }
-    title = ''
-    uploader = ''
-    meta_dur = 0.0
-    webpage_url = url
-    with yt_dlp.YoutubeDL(meta_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        if info:
-            title = str(info.get('title') or '').strip()
-            uploader = str(info.get('uploader') or info.get('channel') or '').strip()
-            meta_dur = float(info.get('duration') or 0.0)
-            webpage_url = str(info.get('webpage_url') or url).strip()
+    if is_bili:
+        http_headers['Referer'] = 'https://www.bilibili.com/'
 
     out_tmpl = os.path.join(out_dir, 'source.%(ext)s')
     dl_opts = {
@@ -185,6 +187,8 @@ def download_url(url, out_dir, ffmpeg_bin, start_sec, max_duration_sec, timeout_
         'socket_timeout': min(15, max(5, int(timeout_sec))),
         'retries': 3,
         'fragment_retries': 3,
+        'sleep_interval_requests': 1,
+        'http_headers': http_headers,
         # 优先拿低清 360p/480p 轻量流 + >=64kbps 音轨（同时覆盖横屏 height<=480 与手机竖屏 width<=480，如 360x640/480x854）；
         # 有视频流时绝不降级成纯音频 bestaudio，只有纯音频歌曲才回退到 bestaudio
         'format': (
@@ -203,9 +207,36 @@ def download_url(url, out_dir, ffmpeg_bin, start_sec, max_duration_sec, timeout_
         ),
         'merge_output_format': 'mp4',
     }
+    clean_cookie_file = str(cookies_file or '').strip()
+    clean_browser = str(cookies_from_browser or '').strip()
+    if clean_cookie_file and os.path.exists(clean_cookie_file):
+        dl_opts['cookiefile'] = clean_cookie_file
+    elif clean_browser:
+        parts = tuple(p.strip() for p in clean_browser.split(':', 1) if p.strip())
+        if parts:
+            dl_opts['cookiesfrombrowser'] = parts
 
-    # B站 DASH 走 ffmpeg 远程切段极慢；仅对 >45 分钟超长视频才启用 download_ranges，45 分钟内直接拉 360p 更快
+    title = ''
+    uploader = ''
+    meta_dur = 0.0
+    webpage_url = url
     sliced_offset = 0.0
+
+    # 单次提取元信息并在同一 YoutubeDL 实例上直接 process_ie_result 下载，省去第二次元信息 API 请求（B站风控压力减半）
+    with yt_dlp.YoutubeDL(dl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        if info:
+            title = str(info.get('title') or '').strip()
+            uploader = str(info.get('uploader') or info.get('channel') or '').strip()
+            meta_dur = float(info.get('duration') or 0.0)
+            webpage_url = str(info.get('webpage_url') or url).strip()
+        if meta_dur <= 2700:
+            if info:
+                ydl.process_ie_result(info, download=True)
+            else:
+                ydl.download([url])
+
+    # B站 DASH 走 ffmpeg 远程切段极慢；仅对 >45 分钟超长视频才启用 download_ranges，45 分钟内已通过上方单次会话拉取完毕
     if meta_dur > 2700:
         win_end = min(meta_dur, start_sec + max_duration_sec + 5)
         try:
@@ -226,9 +257,6 @@ def download_url(url, out_dir, ffmpeg_bin, start_sec, max_duration_sec, timeout_
             with yt_dlp.YoutubeDL(dl_opts) as ydl:
                 ydl.download([url])
             sliced_offset = 0.0
-    else:
-        with yt_dlp.YoutubeDL(dl_opts) as ydl:
-            ydl.download([url])
 
     downloaded = ''
     for fn in sorted(os.listdir(out_dir)):
@@ -364,6 +392,8 @@ def main():
     ap.add_argument('--chunk-sec', type=float, default=480.0)
     ap.add_argument('--download-timeout-sec', type=float, default=25.0)
     ap.add_argument('--ffmpeg', default='')
+    ap.add_argument('--cookies-file', default='')
+    ap.add_argument('--cookies-from-browser', default='')
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -387,6 +417,8 @@ def main():
             dl = download_url(
                 args.url, args.out_dir, ffmpeg_bin,
                 args.start_sec, args.max_duration_sec, args.download_timeout_sec,
+                cookies_file=args.cookies_file,
+                cookies_from_browser=args.cookies_from_browser,
             )
             local_path = dl['localPath']
             title = dl['title']

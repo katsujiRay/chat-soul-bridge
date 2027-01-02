@@ -208,7 +208,7 @@ test('WatchVideo-4: dual-bot shared atomic cache skips partial results, caches c
     // 1. Partial run (chunk 1 fails) must NOT populate cache
     const rPartial = await watchVideo({
       url: 'https://www.bilibili.com/video/BV1test123?vd_source=aaa',
-      watchConfig: { cacheDir },
+      watchConfig: { cacheDir, biliPacingMs: 0 },
       prepareFn: mockPrep,
       omniCallFn: async ({ chunk }) => {
         omniCalls += 1;
@@ -219,13 +219,16 @@ test('WatchVideo-4: dual-bot shared atomic cache skips partial results, caches c
     assert.equal(rPartial.ok, true);
     assert.equal(rPartial.partial, true);
     assert.equal(rPartial.next_start_sec, 480);
-    assert.equal(fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).length : 0, 0);
+    const cacheEntriesAfterPartial = fs.existsSync(cacheDir)
+      ? fs.readdirSync(cacheDir).filter((f) => f.endsWith('.json') && !f.startsWith('_'))
+      : [];
+    assert.equal(cacheEntriesAfterPartial.length, 0);
 
     // 2. Full success writes atomic shared cache; second bot with different vd_source hits cache (0 extra calls)
     omniCalls = 0;
     const rFull1 = await watchVideo({
       url: 'https://www.bilibili.com/video/BV1test123?vd_source=botA',
-      watchConfig: { cacheDir },
+      watchConfig: { cacheDir, biliPacingMs: 0 },
       prepareFn: mockPrep,
       omniCallFn: async ({ chunk }) => {
         omniCalls += 1;
@@ -430,4 +433,126 @@ test('WatchVideo-7: bare media URL routes to video bucket and web_fetch media gu
   const idxWorst = pySrc.indexOf('worstvideo+bestaudio');
   const idxBestAudioOnly = pySrc.indexOf("'best/bestaudio'");
   assert.ok(idxWidth > 0 && idxWorst > idxWidth && idxBestAudioOnly > idxWorst, 'vertical video formats must precede bestaudio fallback');
+});
+
+test('WatchVideo-8: cross-bot single-flight lock deduplicates concurrent calls, 412 breaker protects Bilibili only, and single-pass cookies args exist', async () => {
+  const tmpDir = makeTmpDir('soul-watch-resilience-');
+  try {
+    // 1) Concurrent dual-bot single-flight lock: 2 simultaneous calls on same BV -> only 1 prepare + 1 omni
+    let prepareCalls = 0;
+    let omniCalls = 0;
+    let seenCookiesFile = '';
+    const sharedPrepare = async ({ cookiesFile }) => {
+      prepareCalls += 1;
+      seenCookiesFile = cookiesFile;
+      await new Promise((r) => setTimeout(r, 120));
+      return {
+        ok: true,
+        title: '双Bot并发测试',
+        totalDurationSec: 30,
+        windowStartSec: 0,
+        windowEndSec: 30,
+        hasMore: false,
+        nextStartSec: null,
+        chunks: [{ chunkIndex: 0, startSec: 0, endSec: 30, startClock: '00:00', endClock: '00:30', audioBase64: 'QQ==', frames: [] }],
+      };
+    };
+    const sharedOmni = async () => {
+      omniCalls += 1;
+      await new Promise((r) => setTimeout(r, 80));
+      return { ok: true, notes: '[00:05] 画面流畅', latencyMs: 80 };
+    };
+    const cfg = {
+      cacheDir: tmpDir,
+      lockPollMs: 30,
+      biliPacingMs: 0,
+      biliCooldownMs: 60000,
+      cookiesFile: 'C:\\fake\\bili_cookies.txt',
+    };
+    const [r1, r2] = await Promise.all([
+      watchVideo({
+        url: 'https://www.bilibili.com/video/BV1singleflight?vd_source=aaa',
+        watchConfig: cfg,
+        prepareFn: sharedPrepare,
+        omniCallFn: sharedOmni,
+      }),
+      watchVideo({
+        url: 'https://www.bilibili.com/video/BV1singleflight',
+        watchConfig: cfg,
+        prepareFn: sharedPrepare,
+        omniCallFn: sharedOmni,
+      }),
+    ]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(prepareCalls, 1, 'single-flight lock must deduplicate concurrent prepare calls');
+    assert.equal(omniCalls, 1, 'single-flight lock must deduplicate concurrent omni calls');
+    assert.equal(seenCookiesFile, 'C:\\fake\\bili_cookies.txt');
+    const waitedCount = [r1, r2].filter((r) => r.fromCache && r.waitedForPeer).length;
+    assert.equal(waitedCount, 1, 'peer caller should hit shared cache after waiting for lock');
+    // Lock file must be cleaned up
+    const remainingLocks = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.lock'));
+    assert.equal(remainingLocks.length, 0, 'in-flight lock must be unlinked in finally');
+
+    // 2) Bilibili 412 breaker: trips cooldown on 412, blocks subsequent Bilibili with 0 prepare calls, but does NOT block YouTube
+    let bili412PrepareCalls = 0;
+    const r412 = await watchVideo({
+      url: 'https://www.bilibili.com/video/BV1rateLimitHit1',
+      watchConfig: { cacheDir: tmpDir, biliPacingMs: 0, biliCooldownMs: 60000 },
+      prepareFn: async () => {
+        bili412PrepareCalls += 1;
+        return { ok: false, error: 'ERROR: [BiliBili] Unable to download webpage: HTTP Error 412: Precondition Failed' };
+      },
+      omniCallFn: sharedOmni,
+    });
+    assert.equal(r412.ok, false);
+    assert.equal(r412.rateLimited, true);
+    assert.equal(bili412PrepareCalls, 1);
+
+    // Immediate second Bilibili link must short-circuit with 0 prepare calls
+    const rBlocked = await watchVideo({
+      url: 'https://www.bilibili.com/video/BV1rateLimitHit2',
+      watchConfig: { cacheDir: tmpDir, biliPacingMs: 0, biliCooldownMs: 60000 },
+      prepareFn: async () => {
+        bili412PrepareCalls += 1;
+        return { ok: false, error: 'should not be called during cooldown' };
+      },
+      omniCallFn: sharedOmni,
+    });
+    assert.equal(rBlocked.ok, false);
+    assert.equal(rBlocked.rateLimited, true);
+    assert.equal(bili412PrepareCalls, 1, 'cooldown breaker must prevent hitting Bilibili during cooldown');
+
+    // YouTube link must NOT be blocked by Bilibili cooldown
+    let ytPrepareCalls = 0;
+    const rYt = await watchVideo({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      watchConfig: { cacheDir: tmpDir, biliPacingMs: 0, biliCooldownMs: 60000 },
+      prepareFn: async () => {
+        ytPrepareCalls += 1;
+        return {
+          ok: true,
+          title: 'YT不受B站熔断影响',
+          totalDurationSec: 20,
+          windowStartSec: 0,
+          windowEndSec: 20,
+          hasMore: false,
+          nextStartSec: null,
+          chunks: [{ chunkIndex: 0, startSec: 0, endSec: 20, startClock: '00:00', endClock: '00:20', audioBase64: 'QQ==', frames: [] }],
+        };
+      },
+      omniCallFn: async () => ({ ok: true, notes: '[00:03] 正常播放', latencyMs: 10 }),
+    });
+    assert.equal(rYt.ok, true);
+    assert.equal(ytPrepareCalls, 1);
+
+    // 3) Python script single-pass + cookies flags guard
+    const pySrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'watch_video.py'), 'utf8');
+    assert.match(pySrc, /process_ie_result\(info,\s*download=True\)/);
+    assert.match(pySrc, /--cookies-file/);
+    assert.match(pySrc, /--cookies-from-browser/);
+    assert.match(pySrc, /sleep_interval_requests/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

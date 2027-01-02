@@ -150,6 +150,11 @@ export const DEFAULT_CONFIG = {
     },
     watchVideo: {
       enabled: true,
+      cacheTtlMs: 604800000,
+      biliPacingMs: 2500,
+      biliCooldownMs: 300000,
+      cookiesFile: '',
+      cookiesFromBrowser: '',
       characterHints: [],
     },
   },
