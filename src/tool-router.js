@@ -167,6 +167,55 @@ export function resetRouterCooldowns() {
   nudgeCooldownMap.clear();
 }
 
+/**
+ * 启动期 fail-fast 注册表自检：
+ * 校验 CORE_ALWAYS_TOOLS 与 TOOL_BUCKETS 中所有工具名均真实存在于 buildTools() 全量注册表中，
+ * 且每个桶的 tools 数组非空；任意不匹配直接抛错拒绝启动。
+ */
+export function validateToolBucketsRegistry(
+  allTools,
+  { buckets = TOOL_BUCKETS, coreTools = CORE_ALWAYS_TOOLS } = {}
+) {
+  const registered = new Set(
+    (Array.isArray(allTools) ? allTools : [])
+      .map((t) => t?.name)
+      .filter((name) => typeof name === 'string' && name.trim().length > 0)
+  );
+  const errors = [];
+
+  if (!Array.isArray(coreTools) || coreTools.length === 0) {
+    errors.push('CORE_ALWAYS_TOOLS 不能为空');
+  } else {
+    for (const name of coreTools) {
+      if (!registered.has(name)) {
+        errors.push(`CORE_ALWAYS_TOOLS 包含未注册工具: ${name}`);
+      }
+    }
+  }
+
+  for (const [bucketName, spec] of Object.entries(buckets || {})) {
+    if (!spec || !Array.isArray(spec.tools) || spec.tools.length === 0) {
+      errors.push(`TOOL_BUCKETS.${bucketName}.tools 不能为空`);
+      continue;
+    }
+    for (const name of spec.tools) {
+      if (!registered.has(name)) {
+        errors.push(`TOOL_BUCKETS.${bucketName} 包含未注册工具: ${name}`);
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`[tool-router] 启动期工具注册表自检失败:\n- ${errors.join('\n- ')}`);
+  }
+  return {
+    ok: true,
+    registeredCount: registered.size,
+    bucketCount: Object.keys(buckets || {}).length,
+    coreCount: coreTools.length,
+  };
+}
+
 function getCooldownKey(chatKey, bucket) {
   return `${String(chatKey || '')}::${bucket}`;
 }

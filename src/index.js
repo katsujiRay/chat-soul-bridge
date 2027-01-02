@@ -139,7 +139,7 @@ import {
   removeTodosByIds,
 } from './todos.js';
 import { buildTools, createToolExecutor, freeWebSearch, selectToolsForContext } from './tools.js';
-import { routeToolsForTurn } from './tool-router.js';
+import { routeToolsForTurn, validateToolBucketsRegistry } from './tool-router.js';
 import {
   archiveSentVoice,
   decideVoiceHint,
@@ -316,6 +316,8 @@ const tools = buildTools({
   enableGoogleSearch: config.tools?.googleSearch === true,
   enableWebSearch: config.tools?.webSearch !== false,
 });
+// 启动期 fail-fast 校验：对照 buildTools() 全量注册表核验 CORE_ALWAYS_TOOLS 与 TOOL_BUCKETS
+validateToolBucketsRegistry(buildTools({ enableWebSearch: true }));
 const memeDir = path.resolve(ROOT, config.paths.memeDir || 'tools/meme');
 const diaryDir = path.resolve(ROOT, config.paths.diaryDir || 'tools/Diary');
 const imageGenConfig = resolveImageGenConfig(config);
