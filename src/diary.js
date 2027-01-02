@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getBotRuntime } from './runtime.js';
+import { buildTranscriptSpeakerIndex } from './identity.js';
 import { formatNow, readDiary, writeDiary } from './memory.js';
 
 const ROOT = getBotRuntime().dataRoot;
@@ -372,12 +373,14 @@ export function cleanDiaryOutput(raw, maxChars = 650) {
   return s;
 }
 
-function buildDiaryPrompt({
+export function buildDiaryPrompt({
   day,
   weekday,
   isBackfill = false,
   botName = '我',
+  ownerId = 0,
   ownerTitle = '主人',
+  identity = null,
   rows = [],
   slotStats = [],
   totalCount = 0,
@@ -387,6 +390,12 @@ function buildDiaryPrompt({
   maxChars = 340,
 }) {
   const statMap = new Map((slotStats || []).map((s) => [s.id, s]));
+  const { getDisplayName, aliasGuide } = buildTranscriptSpeakerIndex(rows, {
+    botName,
+    ownerId,
+    ownerTitle,
+    identity,
+  });
   const sections = [];
   let currentSlotId = '';
   for (const r of rows) {
@@ -401,10 +410,11 @@ function buildDiaryPrompt({
     }
     const t = formatClock(r.ts);
     const place = r.scope === 'private' ? '私聊' : '亲密小群';
-    const speaker = r.is_self ? botName : String(r.who_name || r.who || '对方').trim();
+    const speaker = getDisplayName(r);
     const content = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
     sections.push(`[${t} ${place}] ${speaker}: ${content}`);
   }
+  const aliasBlock = aliasGuide ? `\n\n${aliasGuide}` : '';
 
   const prevBlock =
     recentDiaries.length > 0
@@ -431,6 +441,7 @@ function buildDiaryPrompt({
     moodBlock +
     earlierBlock +
     prevBlock +
+    aliasBlock +
     `\n\n【${day} 全天分时段聊天节选（全天共 ${totalCount} 条，均衡节选 ${rows.length} 条）】\n${sections.join('\n')}`
   );
 }
@@ -449,6 +460,7 @@ export async function generateDailyDiary({
   trustedGroups = [],
   botName = '我',
   ownerTitle = '主人',
+  identity = null,
   personaPrompt = '',
   emotionHint = '',
   llm = null,
@@ -497,7 +509,9 @@ export async function generateDailyDiary({
       weekday,
       isBackfill,
       botName,
+      ownerId,
       ownerTitle,
+      identity,
       rows,
       slotStats,
       totalCount: total,

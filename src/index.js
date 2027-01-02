@@ -325,6 +325,8 @@ const executeTool = createToolExecutor({
   sendOneBot,
   log,
   ownerId: config.ownerId,
+  ownerTitle: config.identity?.ownerTitle || '主人',
+  identity: config.identity || null,
   botId: config.snowluma?.botId,
   allowGroups: config.allow?.groups || [],
   trustedGroups: config.memoryPrivacy?.trustedGroups || [],
@@ -658,6 +660,7 @@ function notifySummaryOnMessage(chatKey, { isProactive = false, isOwnerSender = 
       botName,
       ownerId: config.ownerId,
       ownerTitle: config.identity?.ownerTitle || '主人',
+      identity: config.identity || null,
       isProactive,
       log,
     });
@@ -754,6 +757,7 @@ function triggerBackgroundSummaryWarmup() {
       botName,
       ownerId: config.ownerId,
       ownerTitle: config.identity?.ownerTitle || '主人',
+      identity: config.identity || null,
       log,
     });
   }
@@ -2101,6 +2105,9 @@ async function maybeSendProactive(chatKey, targetEvent) {
       const summaryCtx = buildSummaryContext({
         chatKey,
         ownerId: config.ownerId,
+        ownerTitle: config.identity?.ownerTitle || '主人',
+        botName: getPersona().name,
+        identity: config.identity || null,
         allowGroups: config.allow?.groups || [],
         trustedGroups: config.memoryPrivacy?.trustedGroups || [],
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
@@ -2985,6 +2992,9 @@ async function handleCompiledIntakeBatch(chatKey, compiled) {
       const summaryCtx = buildSummaryContext({
         chatKey,
         ownerId: config.ownerId,
+        ownerTitle: config.identity?.ownerTitle || '主人',
+        botName: getPersona().name,
+        identity: config.identity || null,
         allowGroups: config.allow?.groups || [],
         trustedGroups: config.memoryPrivacy?.trustedGroups || [],
         privateMemoryGroups: config.memoryPrivacy?.privateMemoryGroups || [],
@@ -3860,6 +3870,7 @@ initMemoryDb()
           trustedGroups: config.memoryPrivacy?.trustedGroups || [],
           botName: persona.name,
           ownerTitle: config.identity?.ownerTitle || '主人',
+          identity: config.identity || null,
           personaPrompt: persona.prompt,
           emotionHint: config.emotion?.enabled !== false ? formatMoodForPrompt({ inGroup: false, includeHint: false }) : '',
           llm,

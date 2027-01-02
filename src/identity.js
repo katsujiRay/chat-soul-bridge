@@ -13,6 +13,221 @@ export function getOwnerTitle(config) {
   return raw || '主人';
 }
 
+const INVISIBLE_CONTROL_RE = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g;
+
+/** 清洗昵称中的 BiDi/不可见控制字符并规范空白（供摘要、日记、原话兜底共用） */
+export function cleanSpeakerName(raw, fallback = '对方') {
+  const s = String(raw ?? '')
+    .replace(INVISIBLE_CONTROL_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (s || fallback).slice(0, 16);
+}
+
+function getConfiguredIdentityEntry(identity, userId) {
+  const uid = String(userId || '').trim();
+  if (!uid || !identity || typeof identity !== 'object') return null;
+
+  const aiBots = identity.aiBots;
+  if (aiBots && typeof aiBots === 'object' && !Array.isArray(aiBots) && Object.prototype.hasOwnProperty.call(aiBots, uid)) {
+    const val = aiBots[uid];
+    if (typeof val === 'string') {
+      return { name: val.trim(), aliases: [] };
+    }
+    if (val && typeof val === 'object') {
+      return {
+        name: String(val.name || '').trim(),
+        aliases: Array.isArray(val.aliases) ? val.aliases : [],
+      };
+    }
+  }
+
+  const knownMap = identity.knownUsers;
+  if (knownMap && typeof knownMap === 'object' && Object.prototype.hasOwnProperty.call(knownMap, uid)) {
+    const entry = knownMap[uid];
+    if (entry && typeof entry === 'object') {
+      return {
+        name: String(entry.name || '').trim(),
+        aliases: Array.isArray(entry.aliases) ? entry.aliases : [],
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 统一解析对话记录（summary / diary / raw digest）的规范说话人名称：
+ * 优先级：is_self(botName) > ownerId(ownerTitle) > identity.aiBots/knownUsers > cleaned who_name
+ */
+export function resolveCanonicalSpeakerName(
+  row,
+  { botName = '机器人', ownerId = 0, ownerTitle = '主人', identity = null } = {}
+) {
+  if (row?.is_self) return cleanSpeakerName(botName, '机器人');
+  const uid = String(row?.who || '').trim();
+  if (ownerId && uid && uid === String(ownerId)) {
+    return cleanSpeakerName(ownerTitle || identity?.ownerTitle || '主人', '主人');
+  }
+  const configured = getConfiguredIdentityEntry(identity, uid);
+  if (configured?.name) {
+    return cleanSpeakerName(configured.name, '对方');
+  }
+  return cleanSpeakerName(row?.who_name || uid, '对方');
+}
+
+function normalizeAliasList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((x) => cleanSpeakerName(x, ''))
+    .filter((s) => s.length >= 2);
+}
+
+/**
+ * 按 uid 维度为当前窗口构建无冲突的说话人索引与别名对照表：
+ * - 不同 uid 即使撞昵称（例如普通群友也叫“猫猫”）绝不合并，而是给未配置的普通群友加短后缀消歧；
+ * - 任意别名若被两个以上不同实体同时命中，一律从别名表剔除，防止制造新的主语合并。
+ */
+export function buildTranscriptSpeakerIndex(
+  rows = [],
+  { botName = '机器人', ownerId = 0, ownerTitle = '主人', identity = null } = {}
+) {
+  const cleanBot = cleanSpeakerName(botName, '机器人');
+  const cleanOwner = cleanSpeakerName(ownerTitle || identity?.ownerTitle || '主人', '主人');
+  const ownerIdStr = ownerId ? String(ownerId) : '';
+
+  const entities = new Map();
+  const ensureEntity = (entityKey, { uid = '', canonical, priority = 0, configuredAliases = [] }) => {
+    if (!entities.has(entityKey)) {
+      entities.set(entityKey, {
+        key: entityKey,
+        uid,
+        canonical,
+        displayName: canonical,
+        priority,
+        aliases: new Set(normalizeAliasList(configuredAliases)),
+      });
+    }
+    return entities.get(entityKey);
+  };
+
+  for (const r of rows || []) {
+    if (r?.is_self) {
+      ensureEntity('self', {
+        uid: 'self',
+        canonical: cleanBot,
+        priority: 3,
+        configuredAliases: identity?.selfAliases || [],
+      });
+      continue;
+    }
+    const uid = String(r?.who || '').trim();
+    if (ownerIdStr && uid === ownerIdStr) {
+      const ownerEnt = ensureEntity('owner', {
+        uid: ownerIdStr,
+        canonical: cleanOwner,
+        priority: 3,
+        configuredAliases: [
+          identity?.ownerNickname || '',
+          ...(Array.isArray(identity?.ownerAliases) ? identity.ownerAliases : []),
+        ],
+      });
+      // 若正文习惯互称“主人/老大”，自动补上默认互补别名（仅当不与自己重名）
+      if (cleanOwner === '老大') ownerEnt.aliases.add('主人');
+      else if (cleanOwner === '主人') ownerEnt.aliases.add('老大');
+      continue;
+    }
+    const entityKey = uid ? `uid:${uid}` : `anon:${cleanSpeakerName(r?.who_name, '对方')}`;
+    const configured = getConfiguredIdentityEntry(identity, uid);
+    const canonical = resolveCanonicalSpeakerName(r, {
+      botName: cleanBot,
+      ownerId,
+      ownerTitle: cleanOwner,
+      identity,
+    });
+    const ent = ensureEntity(entityKey, {
+      uid,
+      canonical,
+      priority: configured?.name ? 2 : 1,
+      configuredAliases: configured?.aliases || [],
+    });
+    const rawClean = cleanSpeakerName(r?.who_name, '');
+    if (rawClean.length >= 2 && rawClean !== ent.canonical) {
+      ent.aliases.add(rawClean);
+    }
+  }
+
+  // 1) canonical 撞名消歧：同一规范名对应多个不同实体时，低优先级实体加短 uid 后缀，绝不合并
+  const byCanonicalLower = new Map();
+  for (const ent of entities.values()) {
+    const lk = ent.canonical.toLowerCase();
+    if (!byCanonicalLower.has(lk)) byCanonicalLower.set(lk, []);
+    byCanonicalLower.get(lk).push(ent);
+  }
+  for (const group of byCanonicalLower.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => b.priority - a.priority);
+    for (let i = 1; i < group.length; i++) {
+      const ent = group[i];
+      const suffix = ent.uid && /^\d+$/.test(ent.uid) ? ent.uid.slice(-4) : String(i + 1);
+      ent.displayName = `${ent.canonical}(${suffix})`;
+    }
+  }
+
+  // 2) 别名跨实体冲突检测：凡是被 >=2 个实体（含其他实体的 canonical/displayName）占用的词一律剔除
+  const termOwners = new Map();
+  const markTerm = (term, entityKey) => {
+    const lk = String(term || '').trim().toLowerCase();
+    if (!lk) return;
+    if (!termOwners.has(lk)) termOwners.set(lk, new Set());
+    termOwners.get(lk).add(entityKey);
+  };
+  for (const ent of entities.values()) {
+    markTerm(ent.canonical, ent.key);
+    markTerm(ent.displayName, ent.key);
+    for (const a of ent.aliases) markTerm(a, ent.key);
+  }
+
+  const guideLines = [];
+  for (const ent of entities.values()) {
+    const safeAliases = [];
+    for (const a of ent.aliases) {
+      const lk = a.toLowerCase();
+      if (lk === ent.displayName.toLowerCase() || lk === ent.canonical.toLowerCase()) continue;
+      const owners = termOwners.get(lk);
+      if (owners && owners.size > 1) continue; // 跨 uid 冲突，绝不合并
+      safeAliases.push(a);
+    }
+    if (safeAliases.length > 0) {
+      guideLines.push(`- ${ent.displayName} = ${safeAliases.slice(0, 5).join(' / ')}（同一人，统一写「${ent.displayName}」）`);
+      if (guideLines.length >= 6) break;
+    }
+  }
+
+  const getDisplayName = (row) => {
+    if (row?.is_self) return entities.get('self')?.displayName || cleanBot;
+    const uid = String(row?.who || '').trim();
+    if (ownerIdStr && uid === ownerIdStr) return entities.get('owner')?.displayName || cleanOwner;
+    const entityKey = uid ? `uid:${uid}` : `anon:${cleanSpeakerName(row?.who_name, '对方')}`;
+    return (
+      entities.get(entityKey)?.displayName ||
+      resolveCanonicalSpeakerName(row, { botName: cleanBot, ownerId, ownerTitle: cleanOwner, identity })
+    );
+  };
+
+  const aliasGuide =
+    guideLines.length > 0
+      ? `【人物同一性对照（严禁把同一人的不同称呼拆成两个人）】\n${guideLines.join('\n')}`
+      : '';
+
+  return { entities, getDisplayName, aliasGuide };
+}
+
+/** 便捷导出：仅获取当前窗口的冲突安全人物别名对照表 */
+export function buildSpeakerAliasGuide(rows = [], opts = {}) {
+  return buildTranscriptSpeakerIndex(rows, opts).aliasGuide;
+}
+
 /** 查找静态配置的同群 AI 伙伴（兼容新版 identity.aiBots 与旧版 identity.knownUsers） */
 export function resolveAiBotEntry(config, userId) {
   const uid = String(userId || '').trim();

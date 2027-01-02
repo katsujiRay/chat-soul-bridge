@@ -40,6 +40,8 @@ export const DEFAULT_CONFIG = {
   identity: {
     ownerTitle: '主人',
     ownerNickname: '',
+    ownerAliases: [],
+    selfAliases: [],
     aiBots: {},
     knownUsers: {},
   },

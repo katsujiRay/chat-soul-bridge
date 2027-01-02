@@ -89,9 +89,11 @@
   "ownerId": 1234567890,
 
   "identity": {
-    "_comment": "【5. 身份认知与防冒充】程序按 账号硬校验身份前缀（如「主人·昵称」「同群AI伙伴·昵称」「群友·昵称」）防改群名片冒充；ownerTitle=对管理员称呼; ownerNickname=固定昵称(留空读账号昵称); aiBots=静态标记同群其他AI机器人的账号与简称（仅用于防双AI死循环互怼，init 多开会自动互填）；所有人类熟人与好友关系均为动态增减，统一存入 state/impressions.db（聊天中通过 chat_impression_update 实时热增删，无需改本文件）",
+    "_comment": "【5. 身份认知与防冒充】程序按 账号硬校验身份前缀（如「主人·昵称」「同群AI伙伴·昵称」「群友·昵称」）防改群名片冒充；ownerTitle=对管理员称呼; ownerNickname=固定昵称(留空读账号昵称); ownerAliases/selfAliases=供后台摘要与日记统一人物称呼的别名数组（如 [\"猫猫\",\"本喵\"]，不增加主模型提示词字数）; aiBots=静态标记同群其他AI机器人的账号、简称与可选 aliases（仅用于防双AI死循环互怼及摘要主语归一化，init 多开会自动互填）；所有人类熟人与好友关系均为动态增减，统一存入 state/impressions.db（聊天中通过 chat_impression_update 实时热增删，无需改本文件）",
     "ownerTitle": "主人",
     "ownerNickname": "",
+    "ownerAliases": [],
+    "selfAliases": [],
     "aiBots": {}
   },
 
