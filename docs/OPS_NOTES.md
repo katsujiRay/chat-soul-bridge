@@ -31,7 +31,12 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
   - `多余伴随调用数` 按“调用次数 + 涉及场次”写清（`a7fe50e` 改前 `34` = 正 9 次 / 负 25 次共 18 场；改后 `14` = 正 8 次 / 负 6 次共 4 场）。
   - 剩余负样本严格误报主要集中在 `get_recent_messages`（占 `10/15`），下一轮压误报优先收紧其描述触发门槛。
 - **`H25_real_impression_update` 审计备忘**：模型常先调 `chat_impression_read`（生产多轮循环中第 2 轮会再调 `chat_impression_update`），属单轮评测设定与生产多轮的差异，而非边界写错；下一版评测集考虑是否允许 `read → update` 两轮序列。
-- **`get_recent_messages` 收紧后的线上漏调观测线索**：因离线正样本护栏仅 3 题（`A06` + `R01` + `R02`），上线后在 `2027-01-07` 复查时顺手查一次 `memory.db` 中 `is_self=1` 回复是否出现被 `@` 后答非所问或含 `没看到前面 / 刚才说了啥 / 漏看了 / 不知道你们在聊啥` 等漏翻症状；若出现该类症状，优先放宽 `get_recent_messages` 的“被 @ 唤醒上下文截断”窄口子。
+- **`get_recent_messages` 收紧结果（`37919fd`，v2 口径 `max_tokens=280`）**：
+  - 同口径对照（均剔除 `finish=length` 空响应）：`holdout_real` 精确命中 **`102/119 (85.7%) → 105/115 (91.3%)`（`+5.6pp`）**；按原始 120 场分母为 `85.0% → 87.5%`（`+2.5pp`）；`get_recent_messages` 负样本误报 **`10/60 → 1/55`（-90%）**；防过严护栏 `A06 + R01 + R02 = 9/9`、`M01~M08 = 24/24`。
+  - 线上漏调观测线索：因离线正样本护栏仅 3 题（`A06` + `R01` + `R02`），上线后在 `2027-01-07` 复查时顺手查一次 `memory.db` 中 `is_self=1` 回复是否出现被 `@` 后答非所问或含 `没看到前面 / 刚才说了啥 / 漏看了 / 不知道你们在聊啥` 等漏翻症状；若出现该类症状，优先放宽 `get_recent_messages` 的“被 @ 唤醒上下文截断”窄口子。
+- **评测脚本 v3 口径边界（`max_tokens=1024` + `truncated` 统一归类）**：
+  - 自硬正则体检轮起，`scripts/eval/run-eval-boundary.mjs` 升级为 `max_tokens=1024`（对齐线上生产配置）并对所有 `finish_reason === 'length'` 统一归类为 `truncated`（不计入有效分母），同时在结果 JSON 归档按正/负题拆分的每桶硬路由命中分布 `bucketHitStats`。因此 v3 结果不可与 v2（`419ccec`、`37919fd`，`max_tokens=280`）直接跨口径硬比，应与同批 v3 的 BEFORE/AFTER 对照。
+  - 首轮 v3 同批对照（`eval-results-v3-router-audit.json`，480 次调用 `truncated=0, empty=0`）：`holdout_real` 精确命中 `90.8% → 90.8%`、`negFpStrict` `16.7% → 15.0%`、`anyPassFlipCases` `5 → 4`；`handcrafted` `A20` 假 `todo` 消除后从 `0/3` 恢复 `3/3`（`wrongToolPct 4.4% → 0.0%`）；按桶命中分布同步验证了 `H34(recall)/H37(draw)/H20(self_img)/A20(todo)/M03(todo)` 全部消除误注，并借 `bucketHitStats` 抓出修复了 `H14(diary)` 窗口过窄（`.{0,6} → .{0,14}`）。
 
 ## 3. 全 Key 探活记录（2027-01-02，远端生产机）
 - `DASHSCOPE_API_KEY`（根 `.env`，供 `qwen3.8-omni-flash` / `qwen-audio-3.1-tts-plus`）：**HTTP 200 正常**，`qwen3.8-omni-flash` 已确认在线。

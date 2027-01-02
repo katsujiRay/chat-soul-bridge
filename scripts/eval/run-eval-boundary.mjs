@@ -23,6 +23,7 @@ function parseArgs(argv) {
     beforeTools: '',
     beforePersona: '',
     beforeRouter: '',
+    afterRouter: '',
     onlyAfter: false,
     withRouter: false,
     sets: '',
@@ -40,6 +41,7 @@ function parseArgs(argv) {
     else if (a === '--before-tools' && argv[i + 1]) out.beforeTools = argv[++i];
     else if (a === '--before-persona' && argv[i + 1]) out.beforePersona = argv[++i];
     else if (a === '--before-router' && argv[i + 1]) out.beforeRouter = argv[++i];
+    else if (a === '--after-router' && argv[i + 1]) out.afterRouter = argv[++i];
     else if (a === '--only-after') out.onlyAfter = true;
     else if (a === '--with-router') out.withRouter = true;
     else if (a === '--sets' && argv[i + 1]) out.sets = argv[++i];
@@ -108,7 +110,7 @@ async function callModel({ baseUrl, apiKey, model, systemPrompt, userPrompt, too
   const body = {
     model,
     temperature: 0,
-    max_tokens: 280,
+    max_tokens: 1024,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
@@ -142,15 +144,21 @@ async function callModel({ baseUrl, apiKey, model, systemPrompt, userPrompt, too
       const toolCalls = (msg.tool_calls || []).map((tc) => tc.function?.name).filter(Boolean);
       const content = String(msg.content || '').trim();
       const finishReason = String(choice.finish_reason || '');
-      // HTTP 200 返回空 content 且无 tool_calls 属于偶发 API 空响应：重试一次，避免被静默算成模型漏调
-      if (toolCalls.length === 0 && !content) {
+      // 无论空或非空，只要无 tool_calls 且因 max_tokens 截断（finish_reason === 'length'），先重试一次，仍截断则统一归为 truncated
+      if (toolCalls.length === 0 && (finishReason === 'length' || !content)) {
         if (attempt < 1) {
           await new Promise((r) => setTimeout(r, 800));
           continue;
         }
-        return { toolCalls, content, emptyResponse: true, finishReason };
+        return {
+          toolCalls,
+          content,
+          truncated: finishReason === 'length',
+          emptyResponse: !content && finishReason !== 'length',
+          finishReason,
+        };
       }
-      return { toolCalls, content, emptyResponse: false, finishReason };
+      return { toolCalls, content, truncated: false, emptyResponse: false, finishReason };
     } catch (err) {
       lastErr = err;
       await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
@@ -165,6 +173,16 @@ function gradeCase(tc, resp) {
   const forbid = new Set(tc.forbid_tools || []);
   const hitForbid = calls.filter((c) => forbid.has(c));
 
+  if (resp.truncated && calls.length === 0) {
+    return {
+      ok: false,
+      kind: 'truncated',
+      calls,
+      hitForbid,
+      companionCalls: [],
+      finishReason: resp.finishReason || 'length',
+    };
+  }
   if (resp.emptyResponse && calls.length === 0) {
     return {
       ok: false,
@@ -249,8 +267,9 @@ function summarize(runs, setName) {
   const passRows = runs.map((r) => r.rows.filter((x) => x.setName === setName));
   if (!passRows.length || !passRows[0].length) return null;
   const both = passRows.flat();
+  const truncatedResponses = both.filter((x) => x.kind === 'truncated').length;
   const emptyResponses = both.filter((x) => x.kind === 'empty_response').length;
-  const valid = both.filter((x) => x.kind !== 'empty_response');
+  const valid = both.filter((x) => x.kind !== 'truncated' && x.kind !== 'empty_response');
   const total = valid.length || 1;
   const hits = valid.filter((x) => x.kind === 'exact_hit').length;
   const wrong = valid.filter((x) => x.kind === 'wrong_tool').length;
@@ -266,6 +285,16 @@ function summarize(runs, setName) {
     .reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
   const negCompanionCalls = negRows.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
   const negNonForbidFpEvals = negRows.filter((x) => x.kind === 'false_positive' && x.hitForbid.length === 0).length;
+
+  // 按题面类型（正例 vs 负例）统计每个桶的硬路由命中次数（单轮确定性计数）
+  const bucketHitStats = {};
+  for (const row of passRows[0]) {
+    for (const b of row.routedBuckets || []) {
+      if (!bucketHitStats[b]) bucketHitStats[b] = { posCases: 0, negCases: 0 };
+      if (row.expectNoTool) bucketHitStats[b].negCases += 1;
+      else bucketHitStats[b].posCases += 1;
+    }
+  }
 
   let verdictFlips = 0;
   let seqFluctuations = 0;
@@ -298,6 +327,7 @@ function summarize(runs, setName) {
     cases: passRows[0].length,
     passes: passRows.length,
     evals: valid.length,
+    truncatedResponses,
     emptyResponses,
     negEvals: negRows.length,
     exactHitPct: Number(((hits / total) * 100).toFixed(1)),
@@ -315,6 +345,7 @@ function summarize(runs, setName) {
     seqFluctuations,
     pairwiseFlips,
     anyPassFlipCases,
+    bucketHitStats,
   };
 }
 
@@ -371,7 +402,7 @@ async function main() {
   const afterToolsSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'tools.js'), 'utf8');
   const afterPersonaSrc = fs.readFileSync(path.join(REPO_ROOT, 'roles', 'persona-tools-detail.txt'), 'utf8');
   const afterRouterMod = args.withRouter
-    ? await import(pathToFileURL(path.join(REPO_ROOT, 'src', 'tool-router.js')).href)
+    ? await import(pathToFileURL(args.afterRouter ? path.resolve(args.afterRouter) : path.join(REPO_ROOT, 'src', 'tool-router.js')).href)
     : null;
 
   const personaBase =

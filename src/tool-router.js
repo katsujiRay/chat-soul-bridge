@@ -31,16 +31,63 @@ const SING_COVER_INTENT_RE = /(?:翻唱|唱一首|唱这首|唱首|唱个|唱一
 const SERIOUS_RE = /(?:报错|崩溃|异常|stack\s*trace|生病|发烧|住院|难过|难受|焦虑|抑郁|分手|吵架|去世|求助|急事|帮帮我|救命.*bug|怎么修)/i;
 
 const EXPLICIT_PATTERNS = {
-  draw: /(?:画一张|画个|帮我画|给我画|生图|画幅|画只|画出来|画一幅|画成)/i,
-  self_img: /(?:长什么样|长啥样|看看你|发张自拍|自拍照|你什么样子|立绘|人设图|三视图|发张照片)/i,
-  recall: /(?:上次|之前|前几天|还记得|答应过|跟你说过|刚才群里|之前聊|翻翻记录|查查记录)/i,
-  todo: /(?:提醒我|记个待办|记一下待办|加个待办|晚点喊我|别忘了|待办清单|有什么待办|做完了.*待办)/i,
-  diary: /(?:写进日记|记进日记|记到日记|写篇日记|看看.*日记|翻.*日记|写了什么日记)/i,
-  search: /(?:天气|多少钱|股价|汇率|攻略|什么梗|啥梗|啥意思|什么意思|查一下|搜一下|帮我查|帮我搜|最新消息|新闻|谁演的|哪里买)/i,
-  forward: /(?:转发给|转给|打包转|去群里说|帮我带句话|打个小报告|合并转发)/i,
-  poke: /(?:戳一戳|戳我|戳一下|拍一拍)/i,
-  memory: /(?:记在小本本|记小本本|记住我|记住他|记住她|别忘.*偏好|忘了.*小本本|改一下印象)/i,
+  draw: {
+    include: /(?:画一张|画个(?!大?饼|句号|叉|重点|圈|问号|感叹号)|帮我画|给我画|生图|画幅|画只|画出来|画一幅|画成)/i,
+  },
+  self_img: {
+    include: /(?:长什么样|长啥样|看看你(?:长啥样|长什么样|的样子|本人|照片|自拍)|发张自拍|自拍照|你什么样子|(?:发|看|给|来).*立绘|人设图|三视图|发张照片)/i,
+  },
+  recall: {
+    include:
+      /(?:还记得|答应过|跟你说过|刚才群里|之前聊|翻翻记录|查查记录|(?:翻|查)一下.{0,8}(?:聊天记录|记录|记忆库)|(?:上次|之前|前几天).{0,24}(?:说过|聊过|提过|问过|教过|发过|买过|记不记得|来着|是啥|是什么|哪款|哪个|几天|多久|什么时候|啥时候|[？?])|(?:查|翻|找|看).{0,8}(?:上次|之前|前几天))/i,
+  },
+  todo: {
+    include:
+      /(?:记个待办|记一下待办|加个待办|记到待办|待办清单|待办事项|有什么待办|做完了.*待办|晚点喊我|记得喊我|(?:帮我|记得|今天|明天|后天|今晚|明早|周[一二三四五六日天]|下周|\d+\s*[点分时]|半小时|稍后|过会儿).{0,12}提醒我|提醒我一下|(?:今天|明天|后天|今晚|明早|\d+\s*[点分时]).{0,10}别忘了(?:喊我|叫我|提醒))/i,
+    exclude: /(?:引用回复|精准引用).{0,35}提醒我|待办栏就是个摆设/i,
+  },
+  diary: {
+    include: /(?:写进日记|记进日记|记到日记|写篇日记|看看.*日记|翻(?:几篇|两篇|看|一下|翻).{0,14}日记|翻日记|写了什么日记)/i,
+  },
+  search: {
+    include:
+      /(?:(?:查|看|问|今天|明天|周末|本地|这边|外面).{0,6}天气(?:咋样|怎么样|好不好|预报|几度|[？?])|天气预报|(?:卖|要|大概|现在|目前|一台|一个).{0,8}多少钱|多少钱(?:一台|一个|一斤|买|啊|[？?])|股价|汇率|攻略|什么梗|啥梗|啥意思|什么意思|查一下|搜一下|帮我查|帮我搜|最新消息|谁演的|哪里买)/i,
+    exclude: /(?:你这|这话|你到底|搞|没)是?(?:什么意思|啥意思)|(?:查一下|搜一下|帮我查).{0,6}(?:记忆库|聊天记录|记录|印象)/i,
+  },
+  forward: {
+    include: /(?:转发给|转给|打包转|去群里说|帮我带句话|打个小报告|合并转发)/i,
+    exclude: /(?:别|不要|不用)(?:转发给|转给|打小报告)/i,
+  },
+  poke: {
+    include: /(?:戳一戳|戳我|戳一下|拍一拍)/i,
+    exclude: /(?:别|不要|再也别|怎么又).{0,4}(?:戳|拍)/i,
+  },
+  memory: {
+    include:
+      /(?:记在(?:长期)?小本本|记(?:长期)?小本本|往.*小本本.*记|记在印象库|更新.*印象|改一下印象|别忘.*偏好|忘了.*小本本|(?:帮我|请|你)?记住(?:我|他|她)(?:的|一下|喜欢|讨厌|过敏|怕|爱|不吃|不喝|其实|平时))/i,
+    exclude: /我记住你了/i,
+  },
 };
+
+function matchesBucketPattern(bucket, text) {
+  const rule = EXPLICIT_PATTERNS[bucket];
+  const s = String(text || '').trim();
+  if (!rule || !s) return false;
+  if (!rule.include.test(s)) return false;
+  if (rule.exclude && rule.exclude.test(s)) return false;
+  return true;
+}
+
+/** 纯函数：返回文本直接命中的显式硬规则桶列表（便于单测与体检，不暴露内部正则对象） */
+export function matchExplicitBuckets(text) {
+  const s = String(text || '').trim();
+  if (!s) return [];
+  const hits = [];
+  for (const bucket of Object.keys(EXPLICIT_PATTERNS)) {
+    if (matchesBucketPattern(bucket, s)) hits.push(bucket);
+  }
+  return hits;
+}
 
 export const TOOL_BUCKETS = {
   video: {
@@ -271,18 +318,19 @@ function getEligibleBuckets({
 }
 
 /** 第一层：0ms 硬事件与明确关键词检测 */
-function detectHardBuckets({ rawText, hasImages, hasWebUrl, hasMediaUrl, hasForwardTag, eligibleSet }) {
+export function detectHardBuckets({ rawText, hasImages = false, hasWebUrl = false, hasMediaUrl = false, hasForwardTag = false, eligibleSet = null }) {
   const hits = new Set();
   const text = String(rawText || '').trim();
+  const allow = (b) => !eligibleSet || eligibleSet.has(b);
 
-  if (hasMediaUrl && eligibleSet.has('video')) hits.add('video');
-  if (hasWebUrl && eligibleSet.has('search')) hits.add('search');
-  if (hasForwardTag && eligibleSet.has('forward')) hits.add('forward');
-  if (hasImages && eligibleSet.has('meme')) hits.add('meme');
+  if (hasMediaUrl && allow('video')) hits.add('video');
+  if (hasWebUrl && allow('search')) hits.add('search');
+  if (hasForwardTag && allow('forward')) hits.add('forward');
+  if (hasImages && allow('meme')) hits.add('meme');
 
   if (text) {
-    for (const [bucket, re] of Object.entries(EXPLICIT_PATTERNS)) {
-      if (eligibleSet.has(bucket) && re.test(text)) {
+    for (const bucket of matchExplicitBuckets(text)) {
+      if (allow(bucket)) {
         hits.add(bucket);
       }
     }
@@ -491,7 +539,7 @@ export async function routeToolsForTurn({
       const spec = TOOL_BUCKETS[b];
       if (!spec || typeof spec.nudge !== 'function') continue;
 
-      const isExplicitHard = hardSet.has(b) && EXPLICIT_PATTERNS[b]?.test(textStr);
+      const isExplicitHard = hardSet.has(b) && matchesBucketPattern(b, textStr);
       // 严肃报错/难过场景自动静音非明确请求的玩乐类轻推
       if (isSerious && spec.playful && !isExplicitHard) continue;
       // 非明确关键词触发的桶受冷却闸门约束（防止变成多动症）
