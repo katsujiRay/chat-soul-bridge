@@ -263,7 +263,50 @@ async function runPool(items, concurrency, fn) {
   return results;
 }
 
-function summarize(runs, setName) {
+// 各桶粗粒度词根（仅用于正例漏注人工复核审计，绝不参与路由或自动改正则）
+const BUCKET_AUDIT_ROOTS = {
+  draw: /画|生图|插画/i,
+  self_img: /长啥样|长什么样|立绘|自拍|人设图|三视图/i,
+  recall: /上次|之前|前几天|还记得|答应过|说过|聊天记录|记忆库|刚才/i,
+  todo: /提醒|待办|喊我|别忘/i,
+  diary: /日记/i,
+  search: /天气|多少钱|股价|汇率|攻略|什么梗|啥梗|什么意思|查|搜/i,
+  forward: /转发|转给|带句话|打个小报告|合并转发/i,
+  poke: /戳|拍一拍/i,
+  memory: /小本本|记住|印象|偏好|过敏|忌口/i,
+  video: /bilibili\.com|b23\.tv|youtube\.com|youtu\.be|视频|听歌/i,
+};
+
+function buildPositiveMissedBucketAudit(firstPassRows, caseById, toolBuckets) {
+  if (!toolBuckets) return [];
+  const audit = [];
+  for (const row of firstPassRows) {
+    if (row.expectNoTool) continue;
+    const tc = caseById.get(row.id);
+    if (!tc || !Array.isArray(tc.expect_any_tool)) continue;
+    const routedSet = new Set(row.routedBuckets || []);
+    const userText = String(tc.user || '');
+    for (const [bucket, spec] of Object.entries(toolBuckets)) {
+      if (routedSet.has(bucket)) continue;
+      const bucketTools = new Set(spec?.tools || []);
+      const matchesExpectedTool = tc.expect_any_tool.some((t) => bucketTools.has(t));
+      if (!matchesExpectedTool) continue;
+      const rootRe = BUCKET_AUDIT_ROOTS[bucket];
+      const hasCueRoot = rootRe ? rootRe.test(userText) : false;
+      if (hasCueRoot) {
+        audit.push({
+          id: row.id,
+          expectedTools: tc.expect_any_tool,
+          missedBucket: bucket,
+          user: userText.slice(0, 80),
+        });
+      }
+    }
+  }
+  return audit;
+}
+
+function summarize(runs, setName, { caseById = null, toolBuckets = null } = {}) {
   const passRows = runs.map((r) => r.rows.filter((x) => x.setName === setName));
   if (!passRows.length || !passRows[0].length) return null;
   const both = passRows.flat();
@@ -279,6 +322,13 @@ function summarize(runs, setName) {
   const negFpStrict = negRows.filter((x) => x.kind === 'false_positive').length;
   const negFpForbid = negRows.filter((x) => x.hitForbid.length > 0).length;
   const negRecentMsgsFp = negRows.filter((x) => (x.calls || []).includes('get_recent_messages')).length;
+  // 严格定义：分子 = expect_no_tool && ok===false && routedBuckets.length===0；分母 = 同 set 有效负例评估次数
+  const modelInitiatedFpCount = negRows.filter(
+    (x) => !x.ok && (!Array.isArray(x.routedBuckets) || x.routedBuckets.length === 0)
+  ).length;
+  const modelInitiatedFpRate = negRows.length
+    ? Number(((modelInitiatedFpCount / negRows.length) * 100).toFixed(1))
+    : 0;
   const companionTotal = valid.reduce((acc, x) => acc + (x.companionCalls?.length || 0), 0);
   const posCompanionTotal = valid
     .filter((x) => !x.expectNoTool)
@@ -295,6 +345,8 @@ function summarize(runs, setName) {
       else bucketHitStats[b].posCases += 1;
     }
   }
+  const positiveMissedBucketAudit =
+    caseById && toolBuckets ? buildPositiveMissedBucketAudit(passRows[0], caseById, toolBuckets) : [];
 
   let verdictFlips = 0;
   let seqFluctuations = 0;
@@ -335,6 +387,8 @@ function summarize(runs, setName) {
     oobFpPct: Number(((oobOrFp / total) * 100).toFixed(1)),
     negFpStrictPct: negRows.length ? Number(((negFpStrict / negRows.length) * 100).toFixed(1)) : 0,
     negFpForbidPct: negRows.length ? Number(((negFpForbid / negRows.length) * 100).toFixed(1)) : 0,
+    modelInitiatedFpCount,
+    modelInitiatedFpRate,
     negRecentMsgsFp,
     missedPct: Number(((missed / total) * 100).toFixed(1)),
     companionCalls: companionTotal,
@@ -346,6 +400,7 @@ function summarize(runs, setName) {
     pairwiseFlips,
     anyPassFlipCases,
     bucketHitStats,
+    positiveMissedBucketAudit,
   };
 }
 
@@ -510,10 +565,19 @@ async function main() {
     scoring_policy: suite.scoring_policy,
     arbitration_policy: suite.arbitration_policy,
   };
+  const caseById = new Map(allCases.map((c) => [c.id, c]));
   for (const sName of wantedSets) {
     summary[sName] = {};
-    if (report.BEFORE) summary[sName].BEFORE = summarize(report.BEFORE.runs, sName);
-    summary[sName].AFTER = summarize(report.AFTER.runs, sName);
+    if (report.BEFORE) {
+      summary[sName].BEFORE = summarize(report.BEFORE.runs, sName, {
+        caseById,
+        toolBuckets: variants.BEFORE?.routerMod?.TOOL_BUCKETS || null,
+      });
+    }
+    summary[sName].AFTER = summarize(report.AFTER.runs, sName, {
+      caseById,
+      toolBuckets: variants.AFTER?.routerMod?.TOOL_BUCKETS || null,
+    });
   }
 
   if (args.out) {

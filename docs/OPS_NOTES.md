@@ -37,6 +37,7 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
 - **评测脚本 v3 口径边界（`max_tokens=1024` + `truncated` 统一归类）**：
   - 自硬正则体检轮起，`scripts/eval/run-eval-boundary.mjs` 升级为 `max_tokens=1024`（对齐线上生产配置）并对所有 `finish_reason === 'length'` 统一归类为 `truncated`（不计入有效分母），同时在结果 JSON 归档按正/负题拆分的每桶硬路由命中分布 `bucketHitStats`。因此 v3 结果不可与 v2（`419ccec`、`37919fd`，`max_tokens=280`）直接跨口径硬比，应与同批 v3 的 BEFORE/AFTER 对照。
   - 首轮 v3 同批对照（`eval-results-v3-router-audit.json`，480 次调用 `truncated=0, empty=0`）：`holdout_real` 精确命中 `90.8% → 90.8%`、`negFpStrict` `16.7% → 15.0%`、`anyPassFlipCases` `5 → 4`；`handcrafted` `A20` 假 `todo` 消除后从 `0/3` 恢复 `3/3`（`wrongToolPct 4.4% → 0.0%`）；按桶命中分布同步验证了 `H34(recall)/H37(draw)/H20(self_img)/A20(todo)/M03(todo)` 全部消除误注，并借 `bucketHitStats` 抓出修复了 `H14(diary)` 窗口过窄（`.{0,6} → .{0,14}`）。
+  - **结构性结论（带严格限定前提）**：在**当前 4 个 set（80 题）、3 轮 0 截断、`routedBuckets` 为确定性硬路由快照、且 `dynamicFilter=false`** 的前提下，AFTER 所有剩余负例误报（`holdout` 9 场 + `handcrafted` 2 场）的 `routedBuckets` 均为 `[]`——即**硬正则层误伤已归零，剩余 100% 为模型自发误调**（若未来开启 `dynamicFilter=true` 或更换评测集，须重新验证，不可直接外推）。
 
 ## 3. 全 Key 探活记录（2027-01-02，远端生产机）
 - `DASHSCOPE_API_KEY`（根 `.env`，供 `qwen3.8-omni-flash` / `qwen-audio-3.1-tts-plus`）：**HTTP 200 正常**，`qwen3.8-omni-flash` 已确认在线。
@@ -45,4 +46,11 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
 - `imageGen.active`（双 Bot `config.json`）：均为 `antigravity`（未依赖硅基流动）。
 - ⚠️ **`SILICONFLOW_API_KEY`（双 Bot `.env` 共用，供 `FunAudioLLM/SenseVoiceSmall` 语音听写与 `BAAI/bge-m3` 语义向量召回）**：**HTTP 401 `Token is invalid`**（待老大更换有效 Key；换完后同时验证 `voice-asr`、语义向量召回 `bge-m3` 恢复，旧 `vectors.db` 同模型无需重建）。
 - 远端运行身份确认：两只 Bot 同属 Windows 用户 `lee`，`os.tmpdir()` 共享缓存目录互通。
+
+## 4. 后续待办（仓内唯一待办源，取代仓外临时 backlog.md）
+- [ ] **停止继续收紧正则，改为收紧 `chat_todo` 工具描述门槛**（分两笔独立 commit：先落 `modelInitiatedFpRate` + 正例漏注审计清单并跑基线，再收紧 `chat_todo` 描述跑 3 轮对照，专打 `H35` 吐槽待办栏 3/3 与 `N08` 嘴炮立 flag，同时护住现有 4 条 `chat_todo` 正例 `A03 / H09 / H19 / H20` 全部 `3/3`）。
+- [ ] **更换 `SILICONFLOW_API_KEY` 后补跑实网闭环**：验证真实 QQ 语音条 `voice-asr` 准确度/耗时，以及 `BAAI/bge-m3` 语义向量召回恢复（同模型兼容旧 `vectors.db`，无需重建）。
+- [ ] **2027-01-07 满周运维复查**：重开两只 Bot `start.bat` 满一周后，核验 `state/memory-metrics.json`（按 `updatedAt + staleAfterMs` 判活）、`memory.db-wal <= 8~10 MB`、`scripts/eval/bench-recall.py` 固定压测尺子，以及 `memory.db` 中 `get_recent_messages` 收紧后的线上漏翻线索。
+- [ ] **唱歌二期（待确定全频带真唱干声素材来源后启动）**：`15~20` 分钟 `44.1/48k` 无混响真唱干声 + `TTS 12k+` 高频空带 loss mask + 社区 `48k` 底模许可与稳定性验证。
+
 
