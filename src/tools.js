@@ -1000,7 +1000,7 @@ export function buildTools({ enableGoogleSearch = false, enableWebSearch = true 
       type: 'function',
       name: 'chat_todo',
       description:
-        '【管一次性待办与定时提醒】新增、查询或划掉答应主人要办的事与定时提醒（记事4分法之一）。什么时候用：主人让你“提醒我/记个待办/晚点喊我”、约定要做的具体事项，或办完/取消时用 action="done" 删掉。什么时候不用：记录主人长期不变的偏好习惯用 memory_save；记人物性格用 chat_impression_update；写心情故事用 diary_write。',
+        '【管一次性待办与定时提醒】新增、查询或划掉答应主人要办的事与定时提醒（记事4分法之一）。什么时候用：仅当用户明确托付你“提醒我/记个待办/晚点喊我”、明确让你查看待办清单，或办完/取消具体事项时用 action="done" 划掉。什么时候不用：对方只是吐槽否定待办功能、随口自嘲立 flag 开玩笑或纯口嗨计划而未真正托付提醒/查询时，绝不要调用本工具；记录主人长期不变的偏好习惯用 memory_save；记人物性格用 chat_impression_update；写心情故事用 diary_write。',
       parameters: {
         type: 'object',
         properties: {
