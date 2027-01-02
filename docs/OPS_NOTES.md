@@ -47,9 +47,9 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
     - `N08_casual_todo_joke`：**`3/3 → 3/3`**（全 3 轮 0 误调，稳住 `3/3` 硬门槛）；
     - 全部 4 条真实 `chat_todo` 正例护栏（`A03_todo_add` / `H09_real_todo_private` / `H19_real_todo_reminder` / `H20_real_todo_list`）：**`12/12 → 12/12`**（每题 `3/3`，零过严退化）；`A20`、`M03` 均保持 `3/3`；
     - 全 4 集负例 `chat_todo` 误调净额：**`3 → 1`**（但剩余这 1 场为**改后新出现的 `H30_real_sleep_time_banter` r2**，非 `H35` 残留，故不可宣称 `chat_todo` 误调已收口，仅记为 H35 定点修复）。
-  - **分集 `modelInitiatedFpRate` 对照（按修正后的“工具-桶不相交”口径离线重算，零重跑）**：
-    - `holdout_real`：`exactHitPct` `88.3% (106/120) → 89.2% (107/120)`、`negFpStrict` `21.7% (13/60) → 20.0% (12/60)`、`negFpForbid` `11.7% (7/60) → 10.0% (6/60)`、**修正后 `modelInitiatedFpRate` `21.7% (13/60) → 20.0% (12/60)`（`-1.7pp`；归档内旧公式 `routedBuckets=[]` 读数为 `18.3% (11/60)`，差异来自 `H40 r2` 路由 `['meme']` 却调 `chat_mood_adjust`）**、`routerAssistedFp` `0 → 0`、`anyPassFlipCases` `6 → 4`；
-    - `handcrafted`：`exactHitPct` `100.0% (90/90) → 96.7% (87/90)`、`negFpStrict` `0.0% → 8.3% (2/24)`、`negFpForbid` `0.0% → 0.0%`、**修正后 `modelInitiatedFpRate` `0.0% (0/24) → 8.3% (2/24)`（归档内旧公式读数为 `4.2% (1/24)`，差异来自 `N05 r1` 路由 `['meme']` 却调 `chat_mood_adjust`）**、`routerAssistedFp` `0 → 0`（单轮方差：`N06 r1 memory_list`、`N05 r1 chat_mood_adjust`、`A22 r2 missed`，均不涉及 `chat_todo`）。
+  - **分集 `modelInitiatedFpRate` 对照（按修正后的“工具-桶不相交”口径离线重算并已回填两份归档 `summary`，原始 `runs` 未改，零重跑）**：
+    - `holdout_real`：`exactHitPct` `88.3% (106/120) → 89.2% (107/120)`、`negFpStrict` `21.7% (13/60) → 20.0% (12/60)`、`negFpForbid` `11.7% (7/60) → 10.0% (6/60)`、**修正后 `modelInitiatedFpRate` `21.7% (13/60) → 20.0% (12/60)`（`-1.7pp`；原 `routedBuckets=[]` 旧公式曾读出 `18.3% (11/60)`，差异来自 `H40 r2` 路由 `['meme']` 却调 `chat_mood_adjust`）**、`routerAssistedFpCount` `0 → 0`、`anyPassFlipCases` `6 → 4`；
+    - `handcrafted`：`exactHitPct` `100.0% (90/90) → 96.7% (87/90)`、`negFpStrict` `0.0% → 8.3% (2/24)`、`negFpForbid` `0.0% → 0.0%`、**修正后 `modelInitiatedFpRate` `0.0% (0/24) → 8.3% (2/24)`（原旧公式曾读出 `4.2% (1/24)`，差异来自 `N05 r1` 路由 `['meme']` 却调 `chat_mood_adjust`）**、`routerAssistedFpCount` `0 → 0`（单轮方差：`N06 r1 memory_list`、`N05 r1 chat_mood_adjust`、`A22 r2 missed`，均不涉及 `chat_todo`）。
     - `micro_script_targets`：`24/24 → 23/24`（`M06 r2` 旧有 `chat_impression_read` 单轮模式），`modelInitiatedFpRate` `0/9 → 0/9`、`routerAssistedFp` `0 → 0`；`recent_msgs_guard`：`6/6 → 5/6`（`R02 r3` 多伴随 `chat_summary_read`）。
   - 只读 `positiveMissedBucketAudit` 注记：使用 `BUCKET_AUDIT_ROOTS` **粗筛代理词根**（非 `EXPLICIT_PATTERNS` 原样 `include`），检出 7 条**粗筛出的脆弱点候选**（`A01/A05/A09/A10/A19/H18/R01`）；7 题在改前改后均保持 `3/3` 全中，价值在于后续改提示词时作为回归观察点、防止无意打坏。
 
@@ -62,7 +62,8 @@ python scripts/eval/bench-recall.py --db path/to/state/memory.db
 - 远端运行身份确认：两只 Bot 同属 Windows 用户 `lee`，`os.tmpdir()` 共享缓存目录互通。
 
 ## 4. 后续待办（仓内唯一待办源，取代仓外临时 backlog.md）
-- [x] **停止继续收紧正则，改为收紧 `chat_todo` 工具描述门槛**（独立提交落地：`578f845` 落指标与基线，`cf0ad36` 收紧 `chat_todo` 描述，后续补口径修正为工具-桶不相交判据；`H35` `0/3 → 3/3` 定点修复、同类泛化未证实，`N08` `3/3`，4 条 `chat_todo` 正例 `12/12`，修正后 `holdout_real` `modelInitiatedFpRate` `21.7% (13/60) → 20.0% (12/60)`、`routerAssistedFp = 0/93`）。
+- [x] **停止继续收紧正则，改为收紧 `chat_todo` 工具描述门槛**（独立提交落地：`578f845` 落指标与基线，`cf0ad36` 收紧 `chat_todo` 描述，`e05fca3` + 回填提交收口口径；`H35` `0/3 → 3/3` 定点修复、同类泛化未证实，`N08` `3/3`，4 条 `chat_todo` 正例 `12/12`，修正后 `holdout_real` `modelInitiatedFpRate` `21.7% (13/60) → 20.0% (12/60)`、`routerAssistedFp = 0/93`）。
+- [ ] **下一轮模型自发误调大头治理（不追 `H30` 1/3 边际噪声）**：`chat_todo` 描述层已到边际收益，后续优先处理两次基线均稳定 `3/3` 误调的更大头——`H34`（闲聊提“手机一堆表情包”却调 `meme_list` 3/3）与 `H01`（闲聊玩梗却调 `get_recent_messages` 3/3）。
 - [ ] **更换 `SILICONFLOW_API_KEY` 后补跑实网闭环**：验证真实 QQ 语音条 `voice-asr` 准确度/耗时，以及 `BAAI/bge-m3` 语义向量召回恢复（同模型兼容旧 `vectors.db`，无需重建）。
 - [ ] **2027-01-07 满周运维复查**：重开两只 Bot `start.bat` 满一周后，核验 `state/memory-metrics.json`（按 `updatedAt + staleAfterMs` 判活）、`memory.db-wal <= 8~10 MB`、`scripts/eval/bench-recall.py` 固定压测尺子，以及 `memory.db` 中 `get_recent_messages` 收紧后的线上漏翻线索。
 - [ ] **唱歌二期（待确定全频带真唱干声素材来源后启动）**：`15~20` 分钟 `44.1/48k` 无混响真唱干声 + `TTS 12k+` 高频空带 loss mask + 社区 `48k` 底模许可与稳定性验证。

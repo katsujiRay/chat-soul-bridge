@@ -312,7 +312,9 @@ function isModelInitiatedNegFp(row, toolBuckets) {
   if (!calls.length) return false;
   const routed = Array.isArray(row.routedBuckets) ? row.routedBuckets : [];
   if (!routed.length) return true;
-  if (!toolBuckets) return false;
+  if (!toolBuckets) {
+    throw new Error('isModelInitiatedNegFp requires toolBuckets when routedBuckets is non-empty');
+  }
   const routedToolSet = new Set();
   for (const b of routed) {
     for (const t of toolBuckets[b]?.tools || []) routedToolSet.add(t);
